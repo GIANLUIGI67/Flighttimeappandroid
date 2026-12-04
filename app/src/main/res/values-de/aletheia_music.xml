@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aletheia_music_title">Aletheia Music</string>
+    <string name="aletheia_music_intro">Höre die Aletheia-YouTube-Playlist.</string>
+    <string name="aletheia_music_playlist">Playlist auf YouTube öffnen</string>
+    <string name="aletheia_music_offline_section">Offline-Wiedergabe</string>
+    <string name="aletheia_music_offline_question">Möchtest du die Musikvideos ebenfalls offline in FlightTimeApp verfügbar haben? Deine Ja/Nein-Präferenz wird nur auf diesem Gerät gespeichert.</string>
+    <string name="aletheia_music_offline_status">Die vollständige Audiokompilation ist für die Offline-Wiedergabe enthalten und für alle kostenlos. Vollständige Videodateien sind nicht enthalten.</string>
+    <string name="aletheia_music_tracks">Vollständige Compilation</string>
+    <string name="aletheia_music_now_playing">Wird abgespielt</string>
+    <string name="aletheia_music_play">Wiedergabe</string>
+    <string name="aletheia_music_pause">Pause</string>
+    <string name="aletheia_music_next">Nächster</string>
+    <string name="aletheia_music_previous">Vorheriger</string>
+    <string name="aletheia_music_stop">Stopp</string>
+    <string name="aletheia_music_beta_label">Aletheia Beta</string>
+    <string name="aletheia_music_subtitle">Musik und Offline-Wiedergabe</string>
+    <string name="aletheia_music_play_error">Dieser Titel konnte nicht wiedergegeben werden.</string>
+</resources>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aletheia_music_title">Aletheia Music</string>
+    <string name="aletheia_music_intro">Escucha la playlist de Aletheia en YouTube.</string>
+    <string name="aletheia_music_playlist">Abrir la playlist en YouTube</string>
+    <string name="aletheia_music_offline_section">Escucha sin conexión</string>
+    <string name="aletheia_music_offline_question">¿Quieres tener también los vídeos musicales disponibles sin conexión en FlightTimeApp? Tu preferencia de sí/no se guarda solo en este dispositivo.</string>
+    <string name="aletheia_music_offline_status">La compilación de audio completa está incluida para escuchar sin conexión y es gratis para todos. Los archivos de vídeo completos no están incluidos.</string>
+    <string name="aletheia_music_tracks">Compilación completa</string>
+    <string name="aletheia_music_now_playing">Reproduciendo</string>
+    <string name="aletheia_music_play">Reproducir</string>
+    <string name="aletheia_music_pause">Pausa</string>
+    <string name="aletheia_music_next">Siguiente</string>
+    <string name="aletheia_music_previous">Anterior</string>
+    <string name="aletheia_music_stop">Detener</string>
+    <string name="aletheia_music_beta_label">Aletheia Beta</string>
+    <string name="aletheia_music_subtitle">Música y escucha sin conexión</string>
+    <string name="aletheia_music_play_error">No se ha podido reproducir esta pista.</string>
+</resources>

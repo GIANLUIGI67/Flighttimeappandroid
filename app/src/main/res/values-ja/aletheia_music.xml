@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aletheia_music_title">Aletheia Music</string>
+    <string name="aletheia_music_intro">YouTube の Aletheia プレイリストを聴く。</string>
+    <string name="aletheia_music_playlist">YouTube でプレイリストを開く</string>
+    <string name="aletheia_music_offline_section">オフライン再生</string>
+    <string name="aletheia_music_offline_question">FlightTimeApp で音楽ビデオもオフラインで利用しますか？ はい/いいえの設定はこのデバイスだけに保存されます。</string>
+    <string name="aletheia_music_offline_status">コンピレーション全体の音声はオフライン再生用に含まれており、すべてのユーザーが無料で利用できます。動画ファイル全体は含まれません。</string>
+    <string name="aletheia_music_tracks">コンピレーション全体</string>
+    <string name="aletheia_music_now_playing">再生中</string>
+    <string name="aletheia_music_play">再生</string>
+    <string name="aletheia_music_pause">一時停止</string>
+    <string name="aletheia_music_next">次へ</string>
+    <string name="aletheia_music_previous">前へ</string>
+    <string name="aletheia_music_stop">停止</string>
+    <string name="aletheia_music_beta_label">Aletheia Beta</string>
+    <string name="aletheia_music_subtitle">音楽とオフライン再生</string>
+    <string name="aletheia_music_play_error">このトラックを再生できませんでした。</string>
+</resources>

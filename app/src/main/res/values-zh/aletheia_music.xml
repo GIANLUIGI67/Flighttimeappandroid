@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aletheia_music_title">Aletheia Music</string>
+    <string name="aletheia_music_intro">在 YouTube 上收听 Aletheia 播放列表。</string>
+    <string name="aletheia_music_playlist">在 YouTube 打开播放列表</string>
+    <string name="aletheia_music_offline_section">离线收听</string>
+    <string name="aletheia_music_offline_question">你还希望在 FlightTimeApp 中离线使用音乐视频吗？你的“是/否”偏好仅保存在此设备上。</string>
+    <string name="aletheia_music_offline_status">完整音频合辑已包含，可供离线收听，所有用户均可免费使用。不包含完整视频文件。</string>
+    <string name="aletheia_music_tracks">完整合辑</string>
+    <string name="aletheia_music_now_playing">正在播放</string>
+    <string name="aletheia_music_play">播放</string>
+    <string name="aletheia_music_pause">暂停</string>
+    <string name="aletheia_music_next">下一首</string>
+    <string name="aletheia_music_previous">上一首</string>
+    <string name="aletheia_music_stop">停止</string>
+    <string name="aletheia_music_beta_label">Aletheia Beta</string>
+    <string name="aletheia_music_subtitle">音乐与离线收听</string>
+    <string name="aletheia_music_play_error">无法播放此曲目。</string>
+</resources>

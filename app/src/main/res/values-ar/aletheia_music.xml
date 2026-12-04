@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aletheia_music_title">موسيقى Aletheia</string>
+    <string name="aletheia_music_intro">استمع إلى قائمة تشغيل Aletheia على YouTube.</string>
+    <string name="aletheia_music_playlist">فتح قائمة التشغيل على YouTube</string>
+    <string name="aletheia_music_offline_section">الاستماع دون اتصال</string>
+    <string name="aletheia_music_offline_question">هل تريد إتاحة مقاطع الفيديو الموسيقية أيضًا دون اتصال في FlightTimeApp؟ سيتم حفظ تفضيلك بنعم/لا على هذا الجهاز فقط.</string>
+    <string name="aletheia_music_offline_status">المجموعة الصوتية الكاملة مضمّنة للاستماع دون اتصال وهي مجانية للجميع. لا يتم تضمين ملفات الفيديو الكاملة.</string>
+    <string name="aletheia_music_tracks">المجموعة الكاملة</string>
+    <string name="aletheia_music_now_playing">قيد التشغيل</string>
+    <string name="aletheia_music_play">تشغيل</string>
+    <string name="aletheia_music_pause">إيقاف مؤقت</string>
+    <string name="aletheia_music_next">التالي</string>
+    <string name="aletheia_music_previous">السابق</string>
+    <string name="aletheia_music_stop">إيقاف</string>
+    <string name="aletheia_music_beta_label">Aletheia Beta</string>
+    <string name="aletheia_music_subtitle">الموسيقى والاستماع دون اتصال</string>
+    <string name="aletheia_music_play_error">تعذّر تشغيل هذا المقطع.</string>
+</resources>

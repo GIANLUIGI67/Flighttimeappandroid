@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aletheia_music_title">Aletheia Music</string>
+    <string name="aletheia_music_intro">Poslouchejte playlist Aletheia na YouTube.</string>
+    <string name="aletheia_music_playlist">Otevřít playlist na YouTube</string>
+    <string name="aletheia_music_offline_section">Poslech offline</string>
+    <string name="aletheia_music_offline_question">Chcete mít ve FlightTimeApp offline k dispozici také hudební videa? Vaše volba ano/ne se uloží pouze v tomto zařízení.</string>
+    <string name="aletheia_music_offline_status">Kompletní audio kompilace je součástí offline poslechu a je zdarma pro všechny. Kompletní video soubory nejsou zahrnuty.</string>
+    <string name="aletheia_music_tracks">Kompletní kompilace</string>
+    <string name="aletheia_music_now_playing">Právě hraje</string>
+    <string name="aletheia_music_play">Přehrát</string>
+    <string name="aletheia_music_pause">Pozastavit</string>
+    <string name="aletheia_music_next">Další</string>
+    <string name="aletheia_music_previous">Předchozí</string>
+    <string name="aletheia_music_stop">Zastavit</string>
+    <string name="aletheia_music_beta_label">Aletheia Beta</string>
+    <string name="aletheia_music_subtitle">Hudba a poslech offline</string>
+    <string name="aletheia_music_play_error">Tuto skladbu se nepodařilo přehrát.</string>
+</resources>

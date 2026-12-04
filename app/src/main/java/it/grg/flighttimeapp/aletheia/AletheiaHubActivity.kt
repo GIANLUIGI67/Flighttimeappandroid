@@ -8,6 +8,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.card.MaterialCardView
 import kotlinx.coroutines.launch
+import it.grg.flighttimeapp.CrewToolsMusicDialog
 import it.grg.flighttimeapp.R
 
 class AletheiaHubActivity : AppCompatActivity() {
@@ -33,6 +34,9 @@ class AletheiaHubActivity : AppCompatActivity() {
 
         findViewById<MaterialCardView>(R.id.aletheiaOpenChatCard).setOnClickListener {
             startActivity(Intent(this, AletheiaChatActivity::class.java))
+        }
+        findViewById<MaterialCardView>(R.id.aletheiaMusicCard).setOnClickListener {
+            CrewToolsMusicDialog.showMusic(this)
         }
         findViewById<MaterialCardView>(R.id.aletheiaPlansCard).setOnClickListener {
             startActivity(Intent(this, AletheiaPaywallActivity::class.java))

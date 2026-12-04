@@ -67,11 +67,9 @@ android {
         minSdk = 24
         targetSdk = 36
 
-        // Must exceed every code already on Play: production 35 (1.12.13),
-        // internal test 37 (1.12.15). 1.12.16/38 = API 36 production line + Aletheia
-        // Crew Tools aligned with iOS (Billing 8.3.0).
-        versionCode = 40
-        versionName = "1.12.18"
+        // The live Play release is 1.12.18 (40); this release advances to 1.12.19 (41).
+        versionCode = 41
+        versionName = "1.12.19"
 
         // Aletheia Beta (Crew Tools). Product ships enabled.
         // Rollback: set this AND every buildType override below to false (buildType fields win).
