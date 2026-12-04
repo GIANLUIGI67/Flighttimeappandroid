@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -12,16 +13,20 @@ import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
 import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.action.ViewActions.scrollTo
 import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.grg.flighttimeapp.BuildConfig
+import it.grg.flighttimeapp.MainActivity
 import it.grg.flighttimeapp.R
 import org.hamcrest.CoreMatchers.containsString
+import org.hamcrest.CoreMatchers.not
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -146,6 +151,51 @@ class AletheiaCrewToolsUiTest {
     private fun send(text: String) {
         onView(withId(R.id.aletheiaInput)).perform(replaceText(text), closeSoftKeyboard())
         onView(withId(R.id.aletheiaSend)).perform(click())
+    }
+
+    @Test
+    fun crewTools_playsEveryMusicTrackOffline_andPersistsVideoInterest() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        assumeTrue("This playback check requires an offline test device", connectivity.activeNetwork == null)
+        val preferences = context.getSharedPreferences("aletheia_music_preferences", Context.MODE_PRIVATE)
+        val originalPreference = preferences.getBoolean("offline_interest", false)
+        val hadPreference = preferences.contains("offline_interest")
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                onView(withId(R.id.cardCrewTools)).perform(click())
+                onView(withId(R.id.aletheiaMusicCard)).perform(click())
+                onView(withText(R.string.aletheia_music_playlist)).check(matches(isDisplayed()))
+
+                val songs = listOf(
+                    "Don't Panic, Pay Attention",
+                    "Airplane Mode",
+                    "Was This Helpful?",
+                    "I Am Made of Everyone",
+                    "The Part Before",
+                    "God on a Leash"
+                )
+                for (song in songs) {
+                    onView(withText(song)).perform(scrollTo(), click())
+                    onView(withText(R.string.aletheia_music_stop)).perform(scrollTo())
+                    waitForText(context.getString(R.string.aletheia_music_pause))
+                    waitForText("${context.getString(R.string.aletheia_music_now_playing)}: $song")
+                    onView(withText(R.string.aletheia_music_pause)).perform(click())
+                    onView(withText(R.string.aletheia_music_play)).check(matches(isDisplayed()))
+                }
+
+                val question = onView(withText(R.string.aletheia_music_offline_question))
+                question.perform(scrollTo(), click())
+                pressBack()
+                onView(withId(R.id.aletheiaMusicCard)).perform(click())
+                question.perform(scrollTo())
+                    .check(matches(if (originalPreference) not(isChecked()) else isChecked()))
+            }
+        } finally {
+            preferences.edit().apply {
+                if (hadPreference) putBoolean("offline_interest", originalPreference) else remove("offline_interest")
+            }.commit()
+        }
     }
 
     @Test
