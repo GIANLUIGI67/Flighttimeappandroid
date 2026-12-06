@@ -25,12 +25,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.FlightTimeApp">
 
-        <!-- Analytics collection stays enabled by default once the SDK is present.
-             Do not set firebase_analytics_collection_deactivated / enabled=false here:
-             that would silently zero GA4. Advertising ID is off to match the privacy policy. -->
+        <!-- Collection starts off until AnalyticsConsent.applyToSdk() succeeds, so a failed
+             startup apply cannot leave an opted-out user collecting. Default preference is
+             allowed (opt-out); Advertising ID stays off per privacy policy. -->
         <meta-data
             android:name="firebase_analytics_collection_enabled"
-            android:value="true" />
+            android:value="false" />
         <meta-data
             android:name="google_analytics_adid_collection_enabled"
             android:value="false" />
