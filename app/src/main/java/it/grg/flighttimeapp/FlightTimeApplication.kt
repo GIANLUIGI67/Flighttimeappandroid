@@ -2,6 +2,7 @@ package it.grg.flighttimeapp
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.content.res.Resources
 import android.os.Bundle
 import android.os.Handler
@@ -12,6 +13,7 @@ import androidx.core.os.LocaleListCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import android.util.Log
+import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.appcheck.AppCheckProviderFactory
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
@@ -25,6 +27,7 @@ class FlightTimeApplication : Application() {
         super.onCreate()
         AppLanguageFallback.apply()
         installAppCheckProvider()
+        configureAnalyticsCollection()
         scheduleStartupDiagnostics()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
@@ -59,6 +62,31 @@ class FlightTimeApplication : Application() {
         }, 1_500L)
     }
 
+    /**
+     * Ensures Analytics is not silently left off.
+     *
+     * Collection follows the user's stored consent preference when present
+     * ([PREFS_ANALYTICS_CONSENT] / [KEY_ANALYTICS_COLLECTION_ALLOWED]);
+     * otherwise it defaults to enabled. Advertising ID collection remains
+     * disabled via AndroidManifest meta-data.
+     */
+    private fun configureAnalyticsCollection() {
+        try {
+            val analytics = FirebaseAnalytics.getInstance(this)
+            val allowed = analyticsCollectionAllowed()
+            analytics.setAnalyticsCollectionEnabled(allowed)
+            Log.d("FlightTimeApp", "Analytics collection enabled=$allowed")
+        } catch (e: Exception) {
+            Log.w("FlightTimeApp", "Analytics configuration failed: ${e.message}")
+        }
+    }
+
+    private fun analyticsCollectionAllowed(): Boolean {
+        val prefs = getSharedPreferences(PREFS_ANALYTICS_CONSENT, Context.MODE_PRIVATE)
+        // Default true: do not silently disable collection when the user has not opted out.
+        return prefs.getBoolean(KEY_ANALYTICS_COLLECTION_ALLOWED, true)
+    }
+
     private fun logFirebaseDbUrl() {
         try {
             val url = FirebaseDatabase.getInstance().reference.toString()
@@ -66,6 +94,11 @@ class FlightTimeApplication : Application() {
         } catch (e: Exception) {
             Log.e("FlightTimeApp", "Failed to read Firebase DB URL: ${e.message}")
         }
+    }
+
+    companion object {
+        const val PREFS_ANALYTICS_CONSENT = "analytics_consent"
+        const val KEY_ANALYTICS_COLLECTION_ALLOWED = "analytics_collection_allowed"
     }
 
     private fun installAppCheckProvider() {

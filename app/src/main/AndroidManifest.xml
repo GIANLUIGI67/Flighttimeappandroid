@@ -24,6 +24,17 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.FlightTimeApp">
+
+        <!-- Analytics collection stays enabled by default once the SDK is present.
+             Do not set firebase_analytics_collection_deactivated / enabled=false here:
+             that would silently zero GA4. Advertising ID is off to match the privacy policy. -->
+        <meta-data
+            android:name="firebase_analytics_collection_enabled"
+            android:value="true" />
+        <meta-data
+            android:name="google_analytics_adid_collection_enabled"
+            android:value="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
