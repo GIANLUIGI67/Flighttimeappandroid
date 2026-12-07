@@ -173,7 +173,9 @@ class AletheiaCrewToolsUiTest {
                     "Was This Helpful?",
                     "I Am Made of Everyone",
                     "The Part Before",
-                    "God on a Leash"
+                    "God on a Leash",
+                    "Earworm",
+                    "Keep the Lesson"
                 )
                 for (song in songs) {
                     onView(withText(song)).perform(scrollTo(), click())
