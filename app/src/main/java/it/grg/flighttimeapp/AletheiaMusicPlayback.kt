@@ -17,7 +17,8 @@ class AletheiaMusicPlayback(context: Context) {
         AletheiaMusicTrack("The Part Before", "05-the-part-before.m4a"),
         AletheiaMusicTrack("God on a Leash", "06-god-on-a-leash.m4a"),
         AletheiaMusicTrack("Earworm", "07-earworm.m4a"),
-        AletheiaMusicTrack("Keep the Lesson", "08-keep-the-lesson.m4a")
+        AletheiaMusicTrack("Keep the Lesson", "08-keep-the-lesson.m4a"),
+        AletheiaMusicTrack("Watch Us", "09-watch-us.m4a")
     )
 
     private val appContext = context.applicationContext
