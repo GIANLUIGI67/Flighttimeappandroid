@@ -22,6 +22,8 @@ object CrewToolsMusicDialog {
 
     fun showMusic(context: Context) {
         val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        // New catalog songs appear the next time the dialog opens.
+        AletheiaMusicRemoteSync.refreshInBackground(context)
         val playback = AletheiaMusicPlayback(context)
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL

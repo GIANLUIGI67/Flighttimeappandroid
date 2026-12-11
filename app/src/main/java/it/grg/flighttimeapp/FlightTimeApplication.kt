@@ -26,6 +26,7 @@ class FlightTimeApplication : Application() {
         AppLanguageFallback.apply()
         installAppCheckProvider()
         scheduleStartupDiagnostics()
+        if (BuildConfig.ALETHEIA_ENABLED) AletheiaMusicRemoteSync.refreshInBackground(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 val root = activity.findViewById<View>(android.R.id.content) ?: return

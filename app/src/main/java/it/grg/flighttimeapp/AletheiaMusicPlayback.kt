@@ -5,22 +5,12 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import java.io.File
 
-data class AletheiaMusicTrack(val title: String, val assetName: String)
-
-/** Plays bundled Aletheia Music tracks offline on Android. */
+/**
+ * Plays Aletheia Music on Android: bundled songs offline from assets, server-catalog songs
+ * from their verified files in filesDir (see [AletheiaMusicRemoteSync]).
+ */
 class AletheiaMusicPlayback(context: Context) {
-    val tracks = listOf(
-        AletheiaMusicTrack("Don't Panic, Pay Attention", "01-dont-panic-pay-attention.m4a"),
-        AletheiaMusicTrack("Airplane Mode", "02-airplane-mode.m4a"),
-        AletheiaMusicTrack("Was This Helpful?", "03-was-this-helpful.m4a"),
-        AletheiaMusicTrack("I Am Made of Everyone", "04-i-am-made-of-everyone.m4a"),
-        AletheiaMusicTrack("The Part Before", "05-the-part-before.m4a"),
-        AletheiaMusicTrack("God on a Leash", "06-god-on-a-leash.m4a"),
-        AletheiaMusicTrack("Earworm", "07-earworm.m4a"),
-        AletheiaMusicTrack("Keep the Lesson", "08-keep-the-lesson.m4a"),
-        AletheiaMusicTrack("Watch Us", "09-watch-us.m4a"),
-        AletheiaMusicTrack("Press Start", "10-press-start.m4a")
-    )
+    val tracks: List<AletheiaMusicTrack> = AletheiaMusicRemoteSync.playlist(context)
 
     private val appContext = context.applicationContext
     private val cacheDirectory = File(appContext.cacheDir, "aletheia_music")
@@ -52,12 +42,14 @@ class AletheiaMusicPlayback(context: Context) {
                 ?.filter { it.name != track.assetName }
                 ?.forEach { it.delete() }
 
-            val cachedFile = File(cacheDirectory, track.assetName)
-            if (!cachedFile.exists() || cachedFile.length() == 0L) {
-                appContext.assets.open("aletheia_music/${track.assetName}").use { input ->
-                    cachedFile.outputStream().use { output -> input.copyTo(output) }
+            val sourceFile = track.localPath?.let { File(it) }
+                ?: File(cacheDirectory, track.assetName).also { cachedFile ->
+                    if (!cachedFile.exists() || cachedFile.length() == 0L) {
+                        appContext.assets.open("aletheia_music/${track.assetName}").use { input ->
+                            cachedFile.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    }
                 }
-            }
 
             player = MediaPlayer().apply {
                 setAudioAttributes(
@@ -66,7 +58,7 @@ class AletheiaMusicPlayback(context: Context) {
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
                 )
-                setDataSource(cachedFile.absolutePath)
+                setDataSource(sourceFile.absolutePath)
                 setOnPreparedListener {
                     prepared = true
                     if (playWhenReady) {
