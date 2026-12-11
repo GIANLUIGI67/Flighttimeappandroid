@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.materialswitch.MaterialSwitch
 
 class SubscriptionDetailsActivity : AppCompatActivity() {
 
@@ -15,6 +16,12 @@ class SubscriptionDetailsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_subscription_details)
 
         findViewById<TextView>(R.id.subDetailsClose).setOnClickListener { finish() }
+
+        val analyticsSwitch = findViewById<MaterialSwitch>(R.id.subDetailsAnalyticsSwitch)
+        analyticsSwitch.isChecked = AnalyticsConsent.isCollectionAllowed(this)
+        analyticsSwitch.setOnCheckedChangeListener { _, isChecked ->
+            AnalyticsConsent.setCollectionAllowed(this, isChecked)
+        }
 
         findViewById<TextView>(R.id.subDetailsPrivacy).setOnClickListener {
             openUrl("https://gianluigi67.github.io/flighttime-legal/privacy.html")

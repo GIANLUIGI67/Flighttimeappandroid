@@ -34,6 +34,17 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.FlightTimeApp">
+
+        <!-- Collection starts off until AnalyticsConsent.applyToSdk() succeeds, so a failed
+             startup apply cannot leave an opted-out user collecting. Default preference is
+             allowed (opt-out); Advertising ID stays off per privacy policy. -->
+        <meta-data
+            android:name="firebase_analytics_collection_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="google_analytics_adid_collection_enabled"
+            android:value="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
