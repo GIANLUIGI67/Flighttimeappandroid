@@ -176,7 +176,8 @@ class AletheiaCrewToolsUiTest {
                     "God on a Leash",
                     "Earworm",
                     "Keep the Lesson",
-                    "Watch Us"
+                    "Watch Us",
+                    "Press Start"
                 )
                 for (song in songs) {
                     onView(withText(song)).perform(scrollTo(), click())

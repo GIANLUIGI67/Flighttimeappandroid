@@ -68,8 +68,8 @@ android {
         targetSdk = 36
 
         // The live Play release is 1.12.18 (40); this release advances to 1.12.19 (41).
-        versionCode = 44
-        versionName = "1.12.22"
+        versionCode = 45
+        versionName = "1.12.23"
 
         // Aletheia Beta (Crew Tools). Product ships enabled.
         // Rollback: set this AND every buildType override below to false (buildType fields win).
