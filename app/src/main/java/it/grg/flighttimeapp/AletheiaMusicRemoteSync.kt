@@ -26,6 +26,7 @@ object AletheiaMusicRemoteSync {
     private const val PREFERENCES_NAME = "aletheia_music_preferences"
     private const val LAST_CHECK_KEY = "catalog_last_check_ms"
     private const val LAST_DOWNLOAD_FAILURE_KEY = "catalog_last_download_failure_ms"
+    private const val LAST_MANIFEST_FAILURE_KEY = "catalog_last_manifest_failure_ms"
     private const val REMOTE_DIRECTORY = "aletheia_music_remote"
     private const val MANIFEST_FILE = "aletheia_music_manifest.json"
     private const val TIMEOUT_MS = 15_000
@@ -84,10 +85,22 @@ object AletheiaMusicRemoteSync {
     private fun sync(context: Context) {
         val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        val manifestChecked = AletheiaMusicCatalog.isCheckDue(preferences.getLong(LAST_CHECK_KEY, 0L), now)
-        if (manifestChecked) {
-            preferences.edit().putLong(LAST_CHECK_KEY, now).apply()
-            fetchManifest()?.let { (text, _) -> saveManifest(context, text) }
+        var manifestChecked = false
+        if (AletheiaMusicCatalog.isCheckDue(preferences.getLong(LAST_CHECK_KEY, 0L), now) &&
+            AletheiaMusicCatalog.isRetryDue(preferences.getLong(LAST_MANIFEST_FAILURE_KEY, 0L), now)
+        ) {
+            val fetched = fetchManifest()
+            if (fetched != null) {
+                saveManifest(context, fetched.first)
+                // The day's check counts only once the list has really arrived.
+                preferences.edit()
+                    .putLong(LAST_CHECK_KEY, now)
+                    .remove(LAST_MANIFEST_FAILURE_KEY)
+                    .apply()
+                manifestChecked = true
+            } else {
+                preferences.edit().putLong(LAST_MANIFEST_FAILURE_KEY, now).apply()
+            }
         }
 
         val manifest = cachedManifest(context) ?: return
@@ -100,9 +113,9 @@ object AletheiaMusicRemoteSync {
             .filterNot { AletheiaMusicCatalog.adoptExisting(directory, it) }
         if (missing.isEmpty()) return
 
-        // After a failed download, wait for the next manifest check before trying again.
+        // After a failed download, wait for the retry interval or a fresh list before trying again.
         val lastFailure = preferences.getLong(LAST_DOWNLOAD_FAILURE_KEY, 0L)
-        if (!manifestChecked && !AletheiaMusicCatalog.isCheckDue(lastFailure, now)) return
+        if (!manifestChecked && !AletheiaMusicCatalog.isRetryDue(lastFailure, now)) return
         if (!isUnmetered(context)) {
             Log.i(TAG, "${missing.size} new song(s) waiting for an unmetered network")
             return

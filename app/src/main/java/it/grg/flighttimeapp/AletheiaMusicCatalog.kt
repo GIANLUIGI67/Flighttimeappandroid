@@ -59,6 +59,9 @@ object AletheiaMusicCatalog {
     const val MAX_MANIFEST_BYTES = 256 * 1024L
     const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
 
+    /** After a failed manifest fetch or download, wait this long before trying again. */
+    const val RETRY_INTERVAL_MS = 6L * 60 * 60 * 1000
+
     const val SHA_SIDECAR_SUFFIX = ".sha256"
     const val TEMP_SUFFIX = ".tmp"
 
@@ -83,6 +86,9 @@ object AletheiaMusicCatalog {
     /** True when the last manifest check is older than 24 h, missing, or in the future. */
     fun isCheckDue(lastCheckMs: Long, nowMs: Long): Boolean =
         lastCheckMs <= 0L || nowMs < lastCheckMs || nowMs - lastCheckMs >= CHECK_INTERVAL_MS
+
+    fun isRetryDue(lastFailureMs: Long, nowMs: Long): Boolean =
+        lastFailureMs <= 0L || nowMs < lastFailureMs || nowMs - lastFailureMs >= RETRY_INTERVAL_MS
 
     /** Only https URLs on the catalog host and under the music folder are ever fetched. */
     fun isAllowedUrl(url: String): Boolean = try {

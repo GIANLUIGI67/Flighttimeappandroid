@@ -212,6 +212,18 @@ class AletheiaMusicCatalogTest {
         assertTrue("clock moved back", AletheiaMusicCatalog.isCheckDue(now + 60_000, now))
     }
 
+    @Test
+    fun retryWaitsSixHoursAfterAFailure() {
+        val wait = AletheiaMusicCatalog.RETRY_INTERVAL_MS
+        val now = 1_800_000_000_000L
+        assertEquals(6L * 60 * 60 * 1000, wait)
+        assertTrue(AletheiaMusicCatalog.isRetryDue(0L, now))
+        assertFalse("no retry on the next start", AletheiaMusicCatalog.isRetryDue(now - 60_000, now))
+        assertFalse(AletheiaMusicCatalog.isRetryDue(now - wait + 1, now))
+        assertTrue(AletheiaMusicCatalog.isRetryDue(now - wait, now))
+        assertTrue("clock moved back", AletheiaMusicCatalog.isRetryDue(now + 60_000, now))
+    }
+
     // ---- playlist merge ----
 
     private val bundled = listOf(
