@@ -17,9 +17,15 @@ import it.grg.flighttimeapp.crewl.CrewAuthManager
 import it.grg.flighttimeapp.salary.SalaryGate
 import it.grg.flighttimeapp.salary.SalaryStorage
 
-/** Pro gate for Crew Jobs (same as iOS CrewJobsAccess): only turning «I am actively looking» ON needs Pro. */
+/**
+ * Crew Jobs access (same as iOS CrewJobsAccess). Founder 18 Dec 2026: the weekly job search is
+ * free on iPhone and Android for now. To put «I am actively looking» behind Pro again, set
+ * [LOOKING_NEEDS_PRO] to true and restore the Pro wording in the strings.
+ */
 object CrewJobsAccess {
-    fun requiresProToLook(isPro: Boolean): Boolean = !isPro
+    const val LOOKING_NEEDS_PRO = false
+
+    fun requiresProToLook(isPro: Boolean): Boolean = LOOKING_NEEDS_PRO && !isPro
 
     /** The app's Pro check (SalaryGate). Debug builds report Pro, like iOS Debug `hasProAccess()`. */
     fun isPro(activity: AppCompatActivity): Boolean =

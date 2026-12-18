@@ -2,13 +2,13 @@
 <!-- Crew Jobs (Android 1.12.25). Generated from one table so every language has every key. -->
 <resources>
     <string name="crew_jobs_title">Crew Jobs</string>
-    <string name="crew_jobs_home_intro_v2">احفظ رخصك وشهاداتك في أرشيف خاص وأنشئ سيرة ذاتية باللغة الإنجليزية، وكلاهما مجاني. مع Pro، يبدأ خيار «أبحث بنشاط عن عمل» بحثًا أسبوعيًا عن وظائف تناسب أنواع طائراتك ومناصبك.</string>
+    <string name="crew_jobs_home_intro_v2">الأرشيف الخاص والسيرة الذاتية بالإنجليزية والبحث الأسبوعي عن الوظائف مجانية حاليًا. فعّل “أبحث عن عمل بنشاط” لتصلك وظائف تناسب مناصبك وطرازات طائراتك.</string>
     <string name="crew_jobs_section_tools">المستندات</string>
     <string name="crew_jobs_section_looking">البحث عن عمل</string>
     <string name="crew_jobs_archive">أرشيف المستندات</string>
     <string name="crew_jobs_cv">السيرة الذاتية (CV)</string>
     <string name="crew_jobs_actively_looking">أبحث بنشاط عن عمل</string>
-    <string name="crew_jobs_looking_caption_v2">يلزم Pro لتفعيل هذا الخيار. يبحث بحث أسبوعي عن وظائف تناسب ساعاتك وفئاتك.</string>
+    <string name="crew_jobs_looking_caption_v2">مجاني حاليًا. يمكنك إيقافه في أي وقت.</string>
     <string name="crew_jobs_search_pending_v2">لا توجد وظائف مطابقة بعد. سيضيفها البحث الأسبوعي هنا. لا يُرسل أي شيء إلى أصحاب العمل دون تأكيدك.</string>
     <string name="crew_jobs_locked_title_v2">FlightTime Pro</string>
     <string name="crew_jobs_looking_pro_required">يتطلب تفعيل «أبحث بنشاط عن عمل» اشتراك FlightTime Pro. يبقى الأرشيف والسيرة الذاتية مجانيين.</string>

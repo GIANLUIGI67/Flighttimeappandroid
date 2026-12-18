@@ -2,13 +2,13 @@
 <!-- Crew Jobs (Android 1.12.25). Generated from one table so every language has every key. -->
 <resources>
     <string name="crew_jobs_title">Crew Jobs</string>
-    <string name="crew_jobs_home_intro_v2">Keep licences and certificates in a private archive and build an English resume, both free. With Pro, “I am actively looking” starts a weekly search for jobs that match your aircraft types and positions.</string>
+    <string name="crew_jobs_home_intro_v2">Private archive, English resume and the weekly job search are free for now. Turn on “I am actively looking” to get jobs that match your positions and aircraft types.</string>
     <string name="crew_jobs_section_tools">Documents</string>
     <string name="crew_jobs_section_looking">Job search</string>
     <string name="crew_jobs_archive">Document archive</string>
     <string name="crew_jobs_cv">Resume (CV)</string>
     <string name="crew_jobs_actively_looking">I am actively looking</string>
-    <string name="crew_jobs_looking_caption_v2">Pro required to turn this on. A weekly search looks for jobs that match your hours and categories.</string>
+    <string name="crew_jobs_looking_caption_v2">Free for now. Turn it off at any time.</string>
     <string name="crew_jobs_search_pending_v2">No job matches yet. The weekly search adds them here. Nothing is sent to employers without your confirmation.</string>
     <string name="crew_jobs_locked_title_v2">FlightTime Pro</string>
     <string name="crew_jobs_looking_pro_required">Turning on “I am actively looking” needs FlightTime Pro. The archive and the resume stay free.</string>

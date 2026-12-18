@@ -2,13 +2,13 @@
 <!-- Crew Jobs (Android 1.12.25). Generated from one table so every language has every key. -->
 <resources>
     <string name="crew_jobs_title">Crew Jobs</string>
-    <string name="crew_jobs_home_intro_v2">ライセンスや証明書をプライベートアーカイブに保管し、英語の履歴書を作成できます（いずれも無料）。Pro では「積極的に求職中」をオンにすると、あなたの機種とポジションに合う求人を毎週検索します。</string>
+    <string name="crew_jobs_home_intro_v2">個人アーカイブ、英文履歴書、毎週の求人検索は現在無料です。「積極的に求職中」をオンにすると、あなたの職位と機種に合う求人が届きます。</string>
     <string name="crew_jobs_section_tools">書類</string>
     <string name="crew_jobs_section_looking">求職</string>
     <string name="crew_jobs_archive">書類アーカイブ</string>
     <string name="crew_jobs_cv">履歴書（CV）</string>
     <string name="crew_jobs_actively_looking">積極的に求職中</string>
-    <string name="crew_jobs_looking_caption_v2">オンにするには Pro が必要です。毎週、あなたの飛行時間とカテゴリーに合う求人を検索します。</string>
+    <string name="crew_jobs_looking_caption_v2">現在は無料です。いつでもオフにできます。</string>
     <string name="crew_jobs_search_pending_v2">まだ該当する求人はありません。毎週の検索でここに追加されます。あなたの確認なしに雇用主へ何かが送信されることはありません。</string>
     <string name="crew_jobs_locked_title_v2">FlightTime Pro</string>
     <string name="crew_jobs_looking_pro_required">「積極的に求職中」をオンにするには FlightTime Pro が必要です。アーカイブと履歴書は引き続き無料です。</string>

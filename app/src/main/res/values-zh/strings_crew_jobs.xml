@@ -2,13 +2,13 @@
 <!-- Crew Jobs (Android 1.12.25). Generated from one table so every language has every key. -->
 <resources>
     <string name="crew_jobs_title">Crew Jobs</string>
-    <string name="crew_jobs_home_intro_v2">将执照和证书保存在私人档案中，并制作英文简历，均免费。开通 Pro 后，“正在积极求职”会每周搜索符合你机型和职位的招聘。</string>
+    <string name="crew_jobs_home_intro_v2">私人档案、英文简历和每周职位搜索目前免费。开启“我正在积极求职”，即可收到与你的职位和机型匹配的职位。</string>
     <string name="crew_jobs_section_tools">文件</string>
     <string name="crew_jobs_section_looking">求职</string>
     <string name="crew_jobs_archive">文件档案</string>
     <string name="crew_jobs_cv">简历（CV）</string>
     <string name="crew_jobs_actively_looking">正在积极求职</string>
-    <string name="crew_jobs_looking_caption_v2">开启此项需要 Pro。系统每周搜索符合你飞行小时和类别的职位。</string>
+    <string name="crew_jobs_looking_caption_v2">目前免费。可随时关闭。</string>
     <string name="crew_jobs_search_pending_v2">暂无匹配职位。每周搜索结果会显示在这里。未经你确认，不会向雇主发送任何内容。</string>
     <string name="crew_jobs_locked_title_v2">FlightTime Pro</string>
     <string name="crew_jobs_looking_pro_required">开启“正在积极求职”需要 FlightTime Pro。档案和简历仍然免费。</string>

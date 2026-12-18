@@ -2,13 +2,13 @@
 <!-- Crew Jobs (Android 1.12.25). Generated from one table so every language has every key. -->
 <resources>
     <string name="crew_jobs_title">Crew Jobs</string>
-    <string name="crew_jobs_home_intro_v2">Uchovávejte průkazy a osvědčení v soukromém archivu a vytvořte si anglický životopis – obojí zdarma. S Pro spustí „Aktivně hledám práci“ týdenní hledání nabídek pro vaše typy letadel a pozice.</string>
+    <string name="crew_jobs_home_intro_v2">Soukromý archiv, anglický životopis a týdenní hledání nabídek jsou zatím zdarma. Zapněte „Aktivně hledám práci“ a dostávejte nabídky pro své pozice a typy letadel.</string>
     <string name="crew_jobs_section_tools">Dokumenty</string>
     <string name="crew_jobs_section_looking">Hledání práce</string>
     <string name="crew_jobs_archive">Archiv dokumentů</string>
     <string name="crew_jobs_cv">Životopis (CV)</string>
     <string name="crew_jobs_actively_looking">Aktivně hledám práci</string>
-    <string name="crew_jobs_looking_caption_v2">K zapnutí je potřeba Pro. Týdenní hledání najde nabídky odpovídající vašim hodinám a kategoriím.</string>
+    <string name="crew_jobs_looking_caption_v2">Zatím zdarma. Můžete to kdykoli vypnout.</string>
     <string name="crew_jobs_search_pending_v2">Zatím žádné nabídky. Týdenní hledání je přidá sem. Bez vašeho potvrzení se zaměstnavatelům nic neodešle.</string>
     <string name="crew_jobs_locked_title_v2">FlightTime Pro</string>
     <string name="crew_jobs_looking_pro_required">Zapnutí „Aktivně hledám práci“ vyžaduje FlightTime Pro. Archiv a životopis zůstávají zdarma.</string>

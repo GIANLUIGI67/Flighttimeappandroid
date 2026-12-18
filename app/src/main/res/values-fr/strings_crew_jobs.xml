@@ -2,13 +2,13 @@
 <!-- Crew Jobs (Android 1.12.25). Generated from one table so every language has every key. -->
 <resources>
     <string name="crew_jobs_title">Crew Jobs</string>
-    <string name="crew_jobs_home_intro_v2">Conservez licences et certificats dans une archive privée et créez un CV en anglais, gratuitement. Avec Pro, « Je cherche activement » lance une recherche hebdomadaire d’offres adaptées à vos types d’avion et à vos postes.</string>
+    <string name="crew_jobs_home_intro_v2">L’archive privée, le CV en anglais et la recherche hebdomadaire d’offres sont gratuits pour l’instant. Activez « Je recherche activement » pour recevoir des offres adaptées à vos fonctions et types d’avion.</string>
     <string name="crew_jobs_section_tools">Documents</string>
     <string name="crew_jobs_section_looking">Recherche d’emploi</string>
     <string name="crew_jobs_archive">Archive de documents</string>
     <string name="crew_jobs_cv">CV</string>
     <string name="crew_jobs_actively_looking">Je cherche activement</string>
-    <string name="crew_jobs_looking_caption_v2">Pro est nécessaire pour l’activer. Une recherche hebdomadaire trouve les offres adaptées à vos heures et catégories.</string>
+    <string name="crew_jobs_looking_caption_v2">Gratuit pour l’instant. Vous pouvez le désactiver à tout moment.</string>
     <string name="crew_jobs_search_pending_v2">Aucune offre pour l’instant. La recherche hebdomadaire les ajoutera ici. Rien n’est envoyé aux employeurs sans votre confirmation.</string>
     <string name="crew_jobs_locked_title_v2">FlightTime Pro</string>
     <string name="crew_jobs_looking_pro_required">Pour activer « Je cherche activement », il faut FlightTime Pro. L’archive et le CV restent gratuits.</string>

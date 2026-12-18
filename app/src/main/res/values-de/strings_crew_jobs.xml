@@ -2,13 +2,13 @@
 <!-- Crew Jobs (Android 1.12.25). Generated from one table so every language has every key. -->
 <resources>
     <string name="crew_jobs_title">Crew Jobs</string>
-    <string name="crew_jobs_home_intro_v2">Lizenzen und Zeugnisse im privaten Archiv aufbewahren und einen englischen Lebenslauf erstellen – beides kostenlos. Mit Pro startet „Ich suche aktiv“ eine wöchentliche Suche nach Stellen für deine Flugzeugmuster und Positionen.</string>
+    <string name="crew_jobs_home_intro_v2">Privates Archiv, englischer Lebenslauf und die wöchentliche Stellensuche sind vorerst kostenlos. Schalte „Ich suche aktiv“ ein, um Stellen zu erhalten, die zu deinen Positionen und Flugzeugtypen passen.</string>
     <string name="crew_jobs_section_tools">Dokumente</string>
     <string name="crew_jobs_section_looking">Jobsuche</string>
     <string name="crew_jobs_archive">Dokumentenarchiv</string>
     <string name="crew_jobs_cv">Lebenslauf (CV)</string>
     <string name="crew_jobs_actively_looking">Ich suche aktiv</string>
-    <string name="crew_jobs_looking_caption_v2">Zum Aktivieren ist Pro nötig. Eine wöchentliche Suche findet Stellen, die zu deinen Stunden und Kategorien passen.</string>
+    <string name="crew_jobs_looking_caption_v2">Vorerst kostenlos. Du kannst es jederzeit ausschalten.</string>
     <string name="crew_jobs_search_pending_v2">Noch keine passenden Stellen. Die wöchentliche Suche fügt sie hier hinzu. Ohne deine Bestätigung wird nichts an Arbeitgeber gesendet.</string>
     <string name="crew_jobs_locked_title_v2">FlightTime Pro</string>
     <string name="crew_jobs_looking_pro_required">Für „Ich suche aktiv“ brauchst du FlightTime Pro. Archiv und Lebenslauf bleiben kostenlos.</string>

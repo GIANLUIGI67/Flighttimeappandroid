@@ -137,3 +137,10 @@ Kind regards,
 ## 7. Strings
 
 All new labels in every app language (iOS: en, it, es, fr, de, de-DE, ar, cs, ja, zh-Hans; Android: values, en, it, es, fr, de, ar, cs, ja, zh). The CV and the cover letter stay in English.
+
+## Access (founder, 18 Dec 2026)
+
+The weekly job search («I am actively looking») is **free on iPhone and Android for now**.
+Both apps keep one switch, `CrewJobsAccess.lookingNeedsPro` (iOS) and
+`CrewJobsAccess.LOOKING_NEEDS_PRO` (Android), both `false`. The server does not check Pro:
+it searches for every profile with `activelyLooking == true`.
