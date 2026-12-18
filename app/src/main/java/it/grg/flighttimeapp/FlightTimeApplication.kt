@@ -25,6 +25,8 @@ class FlightTimeApplication : Application() {
         super.onCreate()
         AppLanguageFallback.apply()
         installAppCheckProvider()
+        // Manifest keeps Analytics off until this apply succeeds (privacy fail-safe).
+        AnalyticsConsent.applyToSdk(this)
         scheduleStartupDiagnostics()
         if (BuildConfig.ALETHEIA_ENABLED) AletheiaMusicRemoteSync.refreshInBackground(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {

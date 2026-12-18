@@ -156,6 +156,7 @@
     <string name="sub_details_body">L’abbonamento si rinnova automaticamente finché non viene annullato almeno 24 ore prima della scadenza. Puoi gestire o annullare l’abbonamento nelle impostazioni del Google Play Store.</string>
     <string name="sub_details_info_header">Informazioni Abbonamento</string>
     <string name="sub_details_done">Fine</string>
+    <string name="sub_details_analytics">Condividi analitiche d\'uso anonime</string>
     <string name="sub_details_privacy">Privacy Policy</string>
     <string name="sub_details_terms">Termini di utilizzo</string>
     <string name="sub_details_google_terms">Termini e condizioni Google (in arrivo)</string>

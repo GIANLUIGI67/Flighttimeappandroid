@@ -39,6 +39,7 @@
     <string name="sub_details_body">The subscription renews automatically unless canceled at least 24 hours before expiration. You can manage or cancel the subscription in the Google Play Store settings.</string>
     <string name="sub_details_info_header">Subscription Information</string>
     <string name="sub_details_done">Done</string>
+    <string name="sub_details_analytics">Share anonymous usage analytics</string>
     <string name="sub_details_privacy">Privacy Policy</string>
     <string name="sub_details_terms">Terms of Use</string>
     <string name="sub_details_google_terms">Google Terms and Conditions (coming soon)</string>
