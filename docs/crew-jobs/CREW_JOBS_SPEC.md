@@ -144,3 +144,20 @@ The weekly job search («I am actively looking») is **free on iPhone and Androi
 Both apps keep one switch, `CrewJobsAccess.lookingNeedsPro` (iOS) and
 `CrewJobsAccess.LOOKING_NEEDS_PRO` (Android), both `false`. The server does not check Pro:
 it searches for every profile with `activelyLooking == true`.
+
+## Fixes after the independent review (18 Dec 2026)
+
+- **Numbers typed by people** (hours fields, old `totalHours` migration, old cloud `hours`): groups of
+  exactly three digits are thousands — `12,500` and `12.500` are 12500, `1,234.5` and `1.234,5` are
+  1234.5. Otherwise a comma or dot is the decimal mark (`1,5`, `12,50`, `1500.5`). Anything else is
+  not a number. Logbook cells keep the import rule of §7.
+- **Cloud first:** neither app uploads the profile until it has read the cloud one on this device
+  (new install or new phone). It fills only what is still empty locally (CV; looking and
+  categories only when they are still off/empty). Offline: nothing is uploaded until it can read.
+- **Hours on save (both apps):** rows with a blank type or hours ≤ 0 are dropped, types upper case,
+  same type + position merged, sorted by type then CPT, FO, SO, CC, OTHER. Override ≤ 0 = none.
+  «Replace my hours» on import also clears the override.
+- **Server:** only `new` postings older than 90 days are deleted (dismissed and applied stay, so a
+  dismissed ad never returns as new); a profile with type ratings but no category or positioned
+  hours searches pilot jobs (CPT, FO); a profile with nothing gets `lastSearchNote: "no_positions"`;
+  at most 12 LinkedIn requests per run; one user's error does not stop the others; timeout 30 min.
