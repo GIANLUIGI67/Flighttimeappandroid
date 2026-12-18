@@ -1,0 +1,28 @@
+{
+ "delimiter": "comma",
+ "unit": "decimal",
+ "flights": 4,
+ "totalHours": 8.2,
+ "entries": [
+  {
+   "type": "A320",
+   "position": "CPT",
+   "hours": 2.5
+  },
+  {
+   "type": "A320",
+   "position": "FO",
+   "hours": 1.5
+  },
+  {
+   "type": "B738",
+   "position": "FO",
+   "hours": 3.0
+  },
+  {
+   "type": "C172",
+   "position": "OTHER",
+   "hours": 1.2
+  }
+ ]
+}

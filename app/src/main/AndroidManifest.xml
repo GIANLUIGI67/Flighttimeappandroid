@@ -126,6 +126,25 @@
             android:name=".aletheia.AletheiaSettingsActivity"
             android:exported="false" />
         <activity
+            android:name=".crewjobs.CrewJobsHomeActivity"
+            android:exported="false" />
+        <activity
+            android:name=".crewjobs.CrewArchiveActivity"
+            android:exported="false" />
+        <activity
+            android:name=".crewjobs.CrewCvFormActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".crewjobs.CrewCvPreviewActivity"
+            android:exported="false" />
+        <activity
+            android:name=".crewjobs.CrewLogbookImportActivity"
+            android:exported="false" />
+        <activity
+            android:name=".crewjobs.CrewJobMatchActivity"
+            android:exported="false" />
+        <activity
             android:name=".FlightTimeCalculatorActivity"
             android:exported="false" />
         <activity

@@ -1,0 +1,271 @@
+package it.grg.flighttimeapp.crewjobs
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
+import kotlin.math.min
+
+/**
+ * Local-first Crew Jobs data (CV, archive metadata, looking toggle, categories) on this device.
+ * Everything here lives in `crew_jobs.xml` and `filesDir/CrewJobs/`, which the backup rules do not
+ * include, so identity documents and the CV photo never go to Android backups.
+ * Cloud copies go through [CrewJobsCloud] only when a Firebase user exists.
+ */
+class CrewJobsStore private constructor(context: Context) {
+
+    private val app = context.applicationContext
+    private val prefs: SharedPreferences = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val gson = Gson()
+
+    val baseDir: File get() = File(app.filesDir, "CrewJobs").apply { mkdirs() }
+    val archiveDir: File get() = File(baseDir, "archive").apply { mkdirs() }
+    val photoFile: File get() = File(baseDir, "cv_photo.jpg")
+
+    // ---- CV ----
+
+    var cv: CrewCv
+        get() {
+            prefs.getString(KEY_CV, null)?.let { json ->
+                runCatching { gson.fromJson(json, CrewCv::class.java) }.getOrNull()?.let { return sanitize(it) }
+            }
+            // Migration from the old all-strings format (spec §2).
+            prefs.getString(KEY_CV_LEGACY, null)?.let { json ->
+                runCatching { gson.fromJson(json, CrewCvMigration.LegacyCv::class.java) }.getOrNull()?.let { old ->
+                    val migrated = CrewCvMigration.migrate(sanitizeLegacy(old))
+                    prefs.edit().putString(KEY_CV, gson.toJson(migrated)).remove(KEY_CV_LEGACY).apply()
+                    return migrated
+                }
+            }
+            return CrewCv()
+        }
+        private set(value) {
+            prefs.edit().putString(KEY_CV, gson.toJson(value)).apply()
+        }
+
+    val hasLocalCv: Boolean get() = prefs.contains(KEY_CV) || prefs.contains(KEY_CV_LEGACY)
+
+    /** Saves the CV (lists cleaned, hours merged) and syncs it when signed in. */
+    fun saveCv(value: CrewCv, sync: Boolean = true) {
+        val clean = value.copy(
+            licences = value.licences.map { it.trim() }.filter { it.isNotEmpty() },
+            typeRatings = value.typeRatings.map { it.trim() }.filter { it.isNotEmpty() },
+            employers = value.employers.map { it.trim() }.filter { it.isNotEmpty() },
+            training = value.training.map { it.trim() }.filter { it.isNotEmpty() },
+            languages = value.languages.map { it.trim() }.filter { it.isNotEmpty() },
+            hoursEntries = CrewHours.merge(value.hoursEntries)
+        )
+        cv = clean
+        if (sync) syncProfile()
+    }
+
+    // Gson may leave nulls in non-null fields for JSON written by older builds.
+    @Suppress("SENSELESS_COMPARISON", "USELESS_ELVIS")
+    private fun sanitize(c: CrewCv): CrewCv = CrewCv(
+        fullName = c.fullName ?: "", email = c.email ?: "", phone = c.phone ?: "", base = c.base ?: "",
+        roleTitle = c.roleTitle ?: "", summary = c.summary ?: "",
+        licences = c.licences ?: emptyList(), typeRatings = c.typeRatings ?: emptyList(),
+        employers = c.employers ?: emptyList(), training = c.training ?: emptyList(),
+        languages = c.languages ?: emptyList(),
+        hoursEntries = (c.hoursEntries ?: emptyList()).filter { it != null && it.type != null && it.position != null },
+        hoursTotalOverride = c.hoursTotalOverride,
+        hoursNote = c.hoursNote ?: "",
+        photoStoragePath = c.photoStoragePath ?: ""
+    )
+
+    @Suppress("SENSELESS_COMPARISON", "USELESS_ELVIS")
+    private fun sanitizeLegacy(o: CrewCvMigration.LegacyCv) = CrewCvMigration.LegacyCv(
+        o.fullName ?: "", o.email ?: "", o.phone ?: "", o.base ?: "", o.roleTitle ?: "", o.licences ?: "",
+        o.typeRatings ?: "", o.totalHours ?: "", o.employers ?: "", o.training ?: "", o.languages ?: "", o.summary ?: ""
+    )
+
+    // ---- Job search ----
+
+    var activelyLooking: Boolean
+        get() = prefs.getBoolean(KEY_LOOKING, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_LOOKING, value).apply()
+            syncProfile()
+        }
+
+    var categories: Set<CrewJobCategory>
+        get() = prefs.getStringSet(KEY_CATEGORIES, emptySet()).orEmpty().mapNotNull { CrewJobCategory.fromRaw(it) }.toSet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_CATEGORIES, value.map { it.raw }.toSet()).apply()
+            syncProfile()
+        }
+
+    fun syncProfile() {
+        // Never push an empty local profile over a cloud copy that has not been read yet (new device).
+        if (!hasLocalCv && !prefs.getBoolean(KEY_RESTORED, false)) return
+        CrewJobsCloud.syncProfile(cv, activelyLooking, categories)
+    }
+
+    /**
+     * New device / reinstall: when nothing is stored locally, take the CV, the looking toggle and the
+     * categories from `crew_jobs/{uid}` once, then download the CV photo if it is missing.
+     */
+    fun restoreFromCloudIfNeeded(onChanged: () -> Unit) {
+        if (!hasLocalCv && !prefs.getBoolean(KEY_RESTORED, false)) {
+            CrewJobsCloud.fetchProfile { remote ->
+                if (remote == null) return@fetchProfile
+                prefs.edit().putBoolean(KEY_RESTORED, true).apply()
+                if (hasLocalCv) return@fetchProfile
+                if (!remote.cv.isEmpty) cv = remote.cv
+                prefs.edit()
+                    .putBoolean(KEY_LOOKING, remote.activelyLooking)
+                    .putStringSet(KEY_CATEGORIES, remote.categories.map { it.raw }.toSet())
+                    .apply()
+                downloadPhotoIfMissing(onChanged)
+                onChanged()
+            }
+        } else {
+            downloadPhotoIfMissing(onChanged)
+            // A photo picked while offline is uploaded once a Firebase user exists.
+            if (photoFile.exists() && cv.photoStoragePath.isEmpty()) uploadPhoto(onChanged)
+        }
+    }
+
+    private fun downloadPhotoIfMissing(onChanged: () -> Unit) {
+        val path = cv.photoStoragePath
+        if (path.isEmpty() || photoFile.exists()) return
+        if (prefs.getString(KEY_PHOTO_DOWNLOADED, null) == path) return
+        prefs.edit().putString(KEY_PHOTO_DOWNLOADED, path).apply()
+        CrewJobsCloud.downloadFile(path, photoFile) { ok -> if (ok) onChanged() }
+    }
+
+    // ---- CV photo (spec §2b) ----
+
+    /** Centre-crops [uri] to a square, scales it to 600 × 600, saves JPEG q 0.85 locally. */
+    fun importPhoto(uri: Uri): Boolean {
+        val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+        var sample = 1
+        while (min(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PHOTO_SIZE) sample *= 2
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return false
+        val rotation = runCatching {
+            ExifInterface(bytes.inputStream()).rotationDegrees
+        }.getOrDefault(0)
+        val oriented = if (rotation != 0) {
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+        } else decoded
+        val side = min(oriented.width, oriented.height)
+        val square = Bitmap.createBitmap(oriented, (oriented.width - side) / 2, (oriented.height - side) / 2, side, side)
+        val scaled = Bitmap.createScaledBitmap(square, PHOTO_SIZE, PHOTO_SIZE, true)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        photoFile.writeBytes(out.toByteArray())
+        return true
+    }
+
+    fun photoBitmap(): Bitmap? = if (photoFile.exists()) BitmapFactory.decodeFile(photoFile.absolutePath) else null
+
+    /** Uploads the local photo when signed in and records its Storage path in the CV. */
+    fun uploadPhoto(onDone: () -> Unit) {
+        if (!photoFile.exists()) { onDone(); return }
+        CrewJobsCloud.uploadPhoto(photoFile.readBytes()) { path ->
+            if (path != null) {
+                prefs.edit().putString(KEY_PHOTO_DOWNLOADED, path).apply()
+                saveCv(cv.copy(photoStoragePath = path))
+            }
+            onDone()
+        }
+    }
+
+    fun removePhoto() {
+        photoFile.delete()
+        val old = cv.photoStoragePath
+        saveCv(cv.copy(photoStoragePath = ""))
+        CrewJobsCloud.deletePhoto(old)
+    }
+
+    // ---- Document archive (spec §4) ----
+
+    val archive: List<CrewArchiveItem>
+        get() {
+            val json = prefs.getString(KEY_ARCHIVE, null) ?: return emptyList()
+            val type = object : TypeToken<List<CrewArchiveItem>>() {}.type
+            return runCatching { gson.fromJson<List<CrewArchiveItem>>(json, type) }.getOrNull().orEmpty()
+                .sortedByDescending { it.updatedAt }
+        }
+
+    private fun saveArchive(items: List<CrewArchiveItem>) {
+        prefs.edit().putString(KEY_ARCHIVE, gson.toJson(items)).apply()
+    }
+
+    fun fileFor(item: CrewArchiveItem): File = File(archiveDir, item.localFileName)
+
+    /** Saves the file locally, then uploads it and its metadata when signed in. */
+    fun addArchiveFile(
+        bytes: ByteArray,
+        kind: CrewArchiveKind,
+        title: String,
+        contentType: String,
+        expiresAt: Long?,
+        onCloudDone: () -> Unit
+    ): CrewArchiveItem {
+        require(!(kind.requiresExpiry && expiresAt == null)) { "medical_requires_expiry" }
+        val id = UUID.randomUUID().toString().uppercase()
+        val ext = when {
+            contentType.contains("pdf") -> "pdf"
+            contentType.contains("png") -> "png"
+            contentType.contains("jpeg") || contentType.contains("jpg") -> "jpg"
+            else -> "bin"
+        }
+        val fileName = "$id.$ext"
+        File(archiveDir, fileName).writeBytes(bytes)
+        val now = System.currentTimeMillis()
+        val item = CrewArchiveItem(
+            id = id,
+            kind = kind.raw,
+            title = title.trim().ifEmpty { kind.raw },
+            localFileName = fileName,
+            contentType = contentType,
+            expiresAt = expiresAt,
+            createdAt = now,
+            updatedAt = now
+        )
+        saveArchive(listOf(item) + archive)
+        CrewJobsCloud.uploadDocument(item, bytes) { storagePath ->
+            if (storagePath != null) {
+                saveArchive(archive.map { if (it.id == item.id) it.copy(storagePath = storagePath) else it })
+            }
+            onCloudDone()
+        }
+        return item
+    }
+
+    fun deleteArchiveItem(item: CrewArchiveItem) {
+        fileFor(item).delete()
+        saveArchive(archive.filter { it.id != item.id })
+        CrewJobsCloud.deleteDocument(item)
+    }
+
+    companion object {
+        private const val PREFS = "crew_jobs"
+        private const val KEY_CV = "crew_jobs_cv_v2"
+        private const val KEY_CV_LEGACY = "crew_jobs_cv_v1"
+        private const val KEY_ARCHIVE = "crew_jobs_archive_meta_v1"
+        private const val KEY_LOOKING = "crew_jobs_actively_looking_v1"
+        private const val KEY_CATEGORIES = "crew_jobs_categories_v1"
+        private const val KEY_RESTORED = "crew_jobs_cloud_restored_v1"
+        private const val KEY_PHOTO_DOWNLOADED = "crew_jobs_photo_downloaded_path"
+        const val PHOTO_SIZE = 600
+
+        @Volatile private var instance: CrewJobsStore? = null
+
+        fun get(context: Context): CrewJobsStore =
+            instance ?: synchronized(this) { instance ?: CrewJobsStore(context).also { instance = it } }
+    }
+}

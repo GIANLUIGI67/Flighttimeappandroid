@@ -1,0 +1,23 @@
+{
+ "delimiter": "tab",
+ "unit": "decimal",
+ "flights": 3,
+ "totalHours": 17.1,
+ "entries": [
+  {
+   "type": "A388",
+   "position": "CPT",
+   "hours": 8.3
+  },
+  {
+   "type": "A388",
+   "position": "FO",
+   "hours": 7.8
+  },
+  {
+   "type": "E190",
+   "position": "OTHER",
+   "hours": 1.1
+  }
+ ]
+}

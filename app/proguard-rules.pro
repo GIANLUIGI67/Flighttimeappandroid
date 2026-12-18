@@ -23,6 +23,8 @@
 # Keep Salary Calculator classes to avoid release-only ClassCastException.
 -keep class it.grg.flighttimeapp.salary.** { *; }
 -keepclassmembers class it.grg.flighttimeapp.salary.** { *; }
+# Crew Jobs models are stored with Gson (CV, archive metadata).
+-keep class it.grg.flighttimeapp.crewjobs.** { *; }
 
 # Gson models rely on reflection and type signatures.
 -keepattributes Signature

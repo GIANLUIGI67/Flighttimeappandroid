@@ -1,0 +1,23 @@
+{
+ "delimiter": "semicolon",
+ "unit": "minutes",
+ "flights": 3,
+ "totalHours": 14.0,
+ "entries": [
+  {
+   "type": "A320",
+   "position": "CPT",
+   "hours": 2.5
+  },
+  {
+   "type": "A320",
+   "position": "FO",
+   "hours": 1.5
+  },
+  {
+   "type": "A330",
+   "position": "FO",
+   "hours": 10.0
+  }
+ ]
+}

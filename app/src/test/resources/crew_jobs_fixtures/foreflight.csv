@@ -1,0 +1,12 @@
+ForeFlight Logbook Import,,,,,,
+,,,,,,
+Aircraft Table,,,,,,
+AircraftID,TypeCode,Year,Make,Model,,
+N123AB,C172,1998,Cessna,172S,,
+N777XY,B77W,2015,Boeing,777-300ER,,
+,,,,,,
+Flights Table,,,,,,
+Date,AircraftID,From,To,TotalTime,PIC,SIC
+2026-02-01,N123AB,KTEB,KMMU,1.4,1.4,0
+2026-02-02,N777XY,OMDB,EGLL,"7,5",0,"7,5"
+2026-02-03,N777XY,EGLL,OMDB,7.0,7.0,0

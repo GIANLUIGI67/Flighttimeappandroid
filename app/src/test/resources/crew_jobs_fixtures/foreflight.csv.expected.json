@@ -1,0 +1,23 @@
+{
+ "delimiter": "comma",
+ "unit": "decimal",
+ "flights": 3,
+ "totalHours": 15.9,
+ "entries": [
+  {
+   "type": "B77W",
+   "position": "CPT",
+   "hours": 7.0
+  },
+  {
+   "type": "B77W",
+   "position": "FO",
+   "hours": 7.5
+  },
+  {
+   "type": "C172",
+   "position": "CPT",
+   "hours": 1.4
+  }
+ ]
+}

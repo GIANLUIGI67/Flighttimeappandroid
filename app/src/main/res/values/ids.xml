@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="insets_padding_tag" type="id" />
+    <item name="crew_jobs_import_replace" type="id" />
+    <item name="crew_jobs_import_add" type="id" />
 </resources>

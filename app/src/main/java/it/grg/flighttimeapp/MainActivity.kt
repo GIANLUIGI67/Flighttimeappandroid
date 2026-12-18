@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import it.grg.flighttimeapp.aletheia.AletheiaFeature
 import it.grg.flighttimeapp.aletheia.AletheiaHubActivity
+import it.grg.flighttimeapp.crewjobs.CrewJobsHomeActivity
 import it.grg.flighttimeapp.crewl.CrewForumActivity
 import it.grg.flighttimeapp.crewl.CrewLayoverChatStore
 import it.grg.flighttimeapp.crewl.CrewSettingsActivity
@@ -51,7 +52,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, TrainingActivity::class.java))
         }
         findViewById<View>(R.id.cardCrewJobs).setOnClickListener {
-            showComingSoon()
+            startActivity(Intent(this, CrewJobsHomeActivity::class.java))
         }
         val crewToolsBadge = findViewById<android.widget.TextView>(R.id.crewToolsBadge)
         if (AletheiaFeature.isEnabled) {

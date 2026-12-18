@@ -1,0 +1,18 @@
+{
+ "delimiter": "comma",
+ "unit": "decimal",
+ "flights": 3,
+ "totalHours": 3.5,
+ "entries": [
+  {
+   "type": "ATR72",
+   "position": "OTHER",
+   "hours": 3.0
+  },
+  {
+   "type": "DASH 8",
+   "position": "OTHER",
+   "hours": 0.5
+  }
+ ]
+}
