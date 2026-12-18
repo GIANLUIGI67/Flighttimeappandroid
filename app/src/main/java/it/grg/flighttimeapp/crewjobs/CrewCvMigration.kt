@@ -3,7 +3,7 @@ package it.grg.flighttimeapp.crewjobs
 /**
  * Migration from the old all-strings CV (spec §2): each old list field is split on new lines into
  * trimmed non-empty items; the old `totalHours` string becomes `hoursTotalOverride` when it is a plain
- * number (comma or dot decimal, no other text), otherwise it is kept in `hoursNote`.
+ * number (thousands groups or a comma/dot decimal, no other text), otherwise it is kept in `hoursNote`.
  */
 object CrewCvMigration {
 
@@ -22,17 +22,11 @@ object CrewCvMigration {
         val summary: String = ""
     )
 
-    private val plainNumber = Regex("""\d+([.,]\d+)?""")
-
     fun splitLines(raw: String?): List<String> =
         raw.orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }
 
-    /** Returns the override if [raw] is a plain number, else null. */
-    fun parseTotalOverride(raw: String?): Double? {
-        val s = raw.orEmpty().trim()
-        if (!plainNumber.matches(s)) return null
-        return s.replace(',', '.').toDoubleOrNull()
-    }
+    /** Returns the override if [raw] is a number ([CrewHours.parseNumber] rules), else null. */
+    fun parseTotalOverride(raw: String?): Double? = CrewHours.parseNumber(raw)
 
     fun migrate(old: LegacyCv): CrewCv {
         val override = parseTotalOverride(old.totalHours)

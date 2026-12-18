@@ -10,10 +10,17 @@ object CrewJobsPayload {
     fun joinList(items: List<String>): String =
         items.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
 
-    /** Legacy `cv.hours` string: "Total: {total} h", one line per entry, then hoursNote. */
+    /**
+     * Legacy `cv.hours` string, same as iOS: "Total: {total} h" (only when there are entries or an
+     * override above 0), one line per entry in merged order, then hoursNote.
+     */
     fun legacyHoursString(cv: CrewCv): String {
-        val lines = mutableListOf("Total: ${CrewHours.format1(CrewHours.totalTime(cv))} h")
-        for (e in CrewHours.merge(cv.hoursEntries)) {
+        val merged = CrewHours.merge(cv.hoursEntries)
+        val lines = mutableListOf<String>()
+        if (merged.isNotEmpty() || (cv.hoursTotalOverride ?: 0.0) > 0) {
+            lines += "Total: ${CrewHours.format1(CrewHours.totalTime(cv))} h"
+        }
+        for (e in merged) {
             lines += "${e.type} ${e.position}: ${CrewHours.format1(e.hours)} h"
         }
         val note = cv.hoursNote.trim()
@@ -113,5 +120,40 @@ object CrewJobsPayload {
             hoursNote = note,
             photoStoragePath = str("photoStoragePath")
         )
+    }
+}
+
+/**
+ * What a first cloud read (`crew_jobs/{uid}`, new device or reinstall) may change locally. The CV is
+ * taken only when nothing is stored locally; looking/categories only while the local ones are still at
+ * their defaults (looking off, no categories), so a toggle made before the read returns is kept. A
+ * missing document never resets anything. [pushLocal]: the local choices differ from the cloud and
+ * must be written now that the read is done.
+ */
+object CrewProfileRestore {
+    data class Decision(
+        val cv: CrewCv?,
+        val activelyLooking: Boolean?,
+        val categories: Set<CrewJobCategory>?,
+        val pushLocal: Boolean
+    )
+
+    fun decide(
+        hasLocalCv: Boolean,
+        localLooking: Boolean,
+        localCategories: Set<CrewJobCategory>,
+        remoteExists: Boolean,
+        remoteCv: CrewCv,
+        remoteLooking: Boolean,
+        remoteCategories: Set<CrewJobCategory>
+    ): Decision {
+        val localIsDefault = !localLooking && localCategories.isEmpty()
+        if (!remoteExists) return Decision(null, null, null, pushLocal = !localIsDefault)
+        val cv = if (!hasLocalCv && !remoteCv.isEmpty) remoteCv else null
+        return if (localIsDefault) {
+            Decision(cv, remoteLooking, remoteCategories, pushLocal = false)
+        } else {
+            Decision(cv, null, null, pushLocal = localLooking != remoteLooking || localCategories != remoteCategories)
+        }
     }
 }

@@ -23,10 +23,12 @@ import java.io.File
 object CrewJobsCloud {
     private const val TAG = "CrewJobsCloud"
 
+    /** [exists] is false when `crew_jobs/{uid}` has no document yet (the other fields are then defaults). */
     data class RemoteProfile(
         val cv: CrewCv,
         val activelyLooking: Boolean,
-        val categories: Set<CrewJobCategory>
+        val categories: Set<CrewJobCategory>,
+        val exists: Boolean = true
     )
 
     fun uid(): String? = FirebaseAuth.getInstance().currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -45,7 +47,7 @@ object CrewJobsCloud {
         val uid = uid() ?: return onResult(null)
         profileDoc(uid).get()
             .addOnSuccessListener { snap ->
-                if (!snap.exists()) return@addOnSuccessListener onResult(RemoteProfile(CrewCv(), false, emptySet()))
+                if (!snap.exists()) return@addOnSuccessListener onResult(RemoteProfile(CrewCv(), false, emptySet(), exists = false))
                 val cv = CrewJobsPayload.parseCv(snap.get("cv") as? Map<String, Any?>)
                 val cats = (snap.get("categories") as? List<*>).orEmpty()
                     .mapNotNull { CrewJobCategory.fromRaw(it as? String) }.toSet()

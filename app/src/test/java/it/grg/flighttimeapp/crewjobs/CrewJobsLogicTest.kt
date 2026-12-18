@@ -61,7 +61,7 @@ class CrewJobsLogicTest {
         val cv = CrewCvMigration.migrate(CrewCvMigration.LegacyCv(totalHours = "5400 h, 3000 PIC"))
         assertNull(cv.hoursTotalOverride)
         assertEquals("5400 h, 3000 PIC", cv.hoursNote)
-        assertNull(CrewCvMigration.parseTotalOverride("1.234,5"))
+        assertEquals(1234.5, CrewCvMigration.parseTotalOverride("1.234,5")!!, 0.0)
         assertEquals(7400.0, CrewCvMigration.parseTotalOverride("7400")!!, 0.0)
     }
 
@@ -72,7 +72,8 @@ class CrewJobsLogicTest {
             "Total: 2050.5 h\nA320 CPT: 1250.5 h\nA320 FO: 500.0 h\nB738 FO: 300.0 h\nNight 120 h",
             CrewJobsPayload.legacyHoursString(cv)
         )
-        assertEquals("Total: 0.0 h", CrewJobsPayload.legacyHoursString(CrewCv()))
+        assertEquals("", CrewJobsPayload.legacyHoursString(CrewCv()))
+        assertEquals("", CrewJobsPayload.legacyHoursString(CrewCv(hoursTotalOverride = 0.0)))
         assertEquals("Total: 9000.0 h", CrewJobsPayload.legacyHoursString(CrewCv(hoursTotalOverride = 9000.0)))
     }
 
@@ -83,6 +84,9 @@ class CrewJobsLogicTest {
         val replaced = CrewLogbookApply.apply(cv, imported, replace = true, addTypesToRatings = false)
         assertEquals(CrewHours.merge(imported), replaced.hoursEntries)
         assertEquals(listOf("A320"), replaced.typeRatings)
+        val withOverride = cv.copy(hoursTotalOverride = 9000.0)
+        assertNull(CrewLogbookApply.apply(withOverride, imported, replace = true, addTypesToRatings = false).hoursTotalOverride)
+        assertEquals(9000.0, CrewLogbookApply.apply(withOverride, imported, replace = false, addTypesToRatings = false).hoursTotalOverride!!, 0.0)
         val added = CrewLogbookApply.apply(cv, imported, replace = false, addTypesToRatings = true)
         assertEquals(15.0, added.hoursEntries.first { it.type == "A320" && it.position == "CPT" }.hours, 0.0)
         assertEquals(listOf("A320", "B77W"), added.typeRatings)
@@ -99,7 +103,7 @@ class CrewJobsLogicTest {
         val sorted = mixed.sortedBy { CrewPosition.order(it.position) }
         assertEquals(listOf("SO", "CC", "OTHER"), sorted.map { it.position })
         assertEquals(
-            "Total: 6.0 h\nA320 OTHER: 1.0 h\nA320 CC: 2.0 h\nA320 SO: 3.0 h",
+            "Total: 6.0 h\nA320 SO: 3.0 h\nA320 CC: 2.0 h\nA320 OTHER: 1.0 h",
             CrewJobsPayload.legacyHoursString(CrewCv(hoursEntries = mixed))
         )
         // Importer: a no-roles file imported as cabin crew stores CC.
@@ -116,5 +120,84 @@ class CrewJobsLogicTest {
             CrewJobPosting("c", foundAt = 200, status = CrewJobPosting.STATUS_APPLIED)
         )
         assertEquals(listOf("c", "a"), CrewJobPosting.visibleNewestFirst(list).map { it.id })
+    }
+
+    @Test
+    fun parseNumberThousandsAndDecimals() {
+        val cases = mapOf(
+            "12,500" to 12500.0, "1,234.5" to 1234.5,
+            "12.500" to 12500.0, "1.234,5" to 1234.5,
+            "1,5" to 1.5, "12,50" to 12.5, "1500.5" to 1500.5
+        )
+        for ((text, want) in cases) {
+            assertEquals(text, want, CrewHours.parseNumber(text)!!, 0.0)
+            assertEquals(text, want, CrewHours.parseHours(text)!!, 0.0)
+            assertEquals(text, want, CrewCvMigration.parseTotalOverride(text)!!, 0.0)
+        }
+        for (text in listOf("abc", "1,2,3", "")) {
+            assertNull(text, CrewHours.parseNumber(text))
+            assertNull(text, CrewHours.parseHours(text))
+            assertNull(text, CrewCvMigration.parseTotalOverride(text))
+        }
+        assertEquals(0.5, CrewHours.parseHours(".5")!!, 0.0)
+    }
+
+    @Test
+    fun migrationReadsThousands() {
+        val cv = CrewCvMigration.migrate(CrewCvMigration.LegacyCv(totalHours = "12,500"))
+        assertEquals(12500.0, cv.hoursTotalOverride!!, 0.0)
+        assertEquals("", cv.hoursNote)
+    }
+
+    @Test
+    fun mergeDropsBlankAndZeroAndSortsLikeIos() {
+        val raw = listOf(
+            HoursEntry("b738", "OTHER", 5.0),
+            HoursEntry("A320", "OTHER", 1.0),
+            HoursEntry("", "CPT", 100.0),
+            HoursEntry("A320", "CC", 2.0),
+            HoursEntry("A330", "FO", 0.0),
+            HoursEntry("A320", "CPT", 3.0),
+            HoursEntry("A320", "FO", -4.0),
+            HoursEntry(" a320", "cpt", 0.25)
+        )
+        val want = listOf(
+            HoursEntry("A320", "CPT", 3.3), HoursEntry("A320", "CC", 2.0),
+            HoursEntry("A320", "OTHER", 1.0), HoursEntry("B738", "OTHER", 5.0)
+        )
+        assertEquals(want, CrewHours.merge(raw))
+        @Suppress("UNCHECKED_CAST")
+        val stored = CrewJobsPayload.cvMap(CrewCv(hoursEntries = raw))["hoursEntries"] as List<Map<String, Any?>>
+        assertEquals(want.map { listOf(it.type, it.position, it.hours) }, stored.map { listOf(it["type"], it["position"], it["hours"]) })
+    }
+
+    @Test
+    fun zeroOrNegativeOverrideMeansNoOverride() {
+        assertEquals(2050.5, CrewHours.totalTime(CrewCv(hoursEntries = entries, hoursTotalOverride = 0.0)), 0.0)
+        assertEquals(2050.5, CrewHours.totalTime(CrewCv(hoursEntries = entries, hoursTotalOverride = -5.0)), 0.0)
+        assertEquals(2050.5, CrewJobsPayload.cvMap(CrewCv(hoursEntries = entries, hoursTotalOverride = 0.0))["hoursTotal"])
+    }
+
+    @Test
+    fun restoreKeepsLocalLookingWhenCloudDocMissingOrLate() {
+        val cats = setOf(CrewJobCategory.values().first())
+        // Fresh install, looking turned on before the read returned, cloud has no document.
+        val missing = CrewProfileRestore.decide(false, true, cats, false, CrewCv(), false, emptySet())
+        assertNull(missing.activelyLooking)
+        assertNull(missing.categories)
+        assertNull(missing.cv)
+        assertEquals(true, missing.pushLocal)
+        // Nothing changed locally and no document: nothing to do.
+        val idle = CrewProfileRestore.decide(false, false, emptySet(), false, CrewCv(), false, emptySet())
+        assertEquals(CrewProfileRestore.Decision(null, null, null, false), idle)
+        // Local defaults: take the cloud values.
+        val remoteCv = CrewCv(fullName = "Jane")
+        val take = CrewProfileRestore.decide(false, false, emptySet(), true, remoteCv, true, cats)
+        assertEquals(CrewProfileRestore.Decision(remoteCv, true, cats, false), take)
+        // Local toggled on, cloud says off: keep local and push it.
+        val keep = CrewProfileRestore.decide(false, true, emptySet(), true, remoteCv, false, emptySet())
+        assertEquals(CrewProfileRestore.Decision(remoteCv, null, null, true), keep)
+        // A local CV is never replaced.
+        assertNull(CrewProfileRestore.decide(true, false, emptySet(), true, remoteCv, true, cats).cv)
     }
 }

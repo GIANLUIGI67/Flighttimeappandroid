@@ -204,7 +204,7 @@ class CrewCvFormActivity : AppCompatActivity() {
         training.setItems(cv.training)
         languages.setItems(cv.languages)
         setHours(cv.hoursEntries)
-        overrideField.setText(cv.hoursTotalOverride?.let { CrewHours.format1(it) } ?: "")
+        overrideField.setText(cv.hoursTotalOverride?.takeIf { it > 0 }?.let { CrewHours.format1(it) } ?: "")
         noteField.setText(cv.hoursNote)
         (noteField.parent as? ViewGroup)?.visibility = if (cv.hoursNote.isBlank()) android.view.View.GONE else android.view.View.VISIBLE
         renderPhoto()
@@ -286,7 +286,7 @@ class CrewCvFormActivity : AppCompatActivity() {
         if (!::totalsView.isInitialized || !::overrideField.isInitialized) return
         val entries = hoursFromRows()
         val override = CrewHours.parseHours(overrideField.text.toString())
-        val total = override ?: CrewHours.sumOfEntries(entries)
+        val total = CrewHours.totalTime(CrewCv(hoursEntries = entries, hoursTotalOverride = override))
         val lines = mutableListOf<String>()
         val byPos = CrewHours.totalsByPosition(entries)
         if (byPos.isNotEmpty()) {
@@ -311,6 +311,7 @@ class CrewCvFormActivity : AppCompatActivity() {
         val updated = CrewLogbookApply.apply(collect(), entries, replace, addTypes)
         ratings.setItems(updated.typeRatings)
         setHours(updated.hoursEntries)
+        if (updated.hoursTotalOverride == null) overrideField.setText("")
         updateTotals()
         save()
         Toast.makeText(this, R.string.crew_jobs_import_applied, Toast.LENGTH_SHORT).show()

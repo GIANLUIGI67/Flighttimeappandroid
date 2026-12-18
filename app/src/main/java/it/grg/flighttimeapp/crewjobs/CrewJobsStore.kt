@@ -118,12 +118,19 @@ class CrewJobsStore private constructor(context: Context) {
             CrewJobsCloud.fetchProfile { remote ->
                 if (remote == null) return@fetchProfile
                 prefs.edit().putBoolean(KEY_RESTORED, true).apply()
-                if (hasLocalCv) return@fetchProfile
-                if (!remote.cv.isEmpty) cv = remote.cv
-                prefs.edit()
-                    .putBoolean(KEY_LOOKING, remote.activelyLooking)
-                    .putStringSet(KEY_CATEGORIES, remote.categories.map { it.raw }.toSet())
-                    .apply()
+                // Looking/categories set before this answer arrived are kept; a missing doc resets nothing.
+                val d = CrewProfileRestore.decide(
+                    hasLocalCv, activelyLooking, categories,
+                    remote.exists, remote.cv, remote.activelyLooking, remote.categories
+                )
+                d.cv?.let { cv = it }
+                if (d.activelyLooking != null && d.categories != null) {
+                    prefs.edit()
+                        .putBoolean(KEY_LOOKING, d.activelyLooking)
+                        .putStringSet(KEY_CATEGORIES, d.categories.map { it.raw }.toSet())
+                        .apply()
+                }
+                if (d.pushLocal) syncProfile()
                 downloadPhotoIfMissing(onChanged)
                 onChanged()
             }
