@@ -161,3 +161,30 @@ it searches for every profile with `activelyLooking == true`.
   dismissed ad never returns as new); a profile with type ratings but no category or positioned
   hours searches pilot jobs (CPT, FO); a profile with nothing gets `lastSearchNote: "no_positions"`;
   at most 12 LinkedIn requests per run; one user's error does not stop the others; timeout 30 min.
+
+## Aircraft families (founder, 18 Dec 2026)
+
+"Hours and aircraft types of the same family count as one total, also for job offers."
+
+1. **Family of a type.** `functions/crew_jobs.js` `normalizeType` is the source of truth (B738, B739,
+   B38M, "737" → B737; A319, A321, A20N → A320; A332, A339 → A330; B77W → B777; E190, E75L → E-JET;
+   AT72 → ATR; DH8D, Q400 → DASH8; CRJ9 → CRJ; B350 → KINGAIR...). A type that matches no family stays
+   as typed (trimmed, upper-case): C172 → C172. Blank → blank. The shared list
+   `docs/crew-jobs/type-families.json` holds the expected answers; iOS `CrewCvLogic.family` and
+   Android `CrewHours.family` must give exactly the same, and their tests read that file.
+2. **Rows stay as typed.** The hours rows are still merged by exact type + position (B738 FO and
+   B38M FO stay two rows). Only the totals group by family.
+3. **Family label.** The family code alone when the only type typed in the group is the family code
+   itself; otherwise the family code followed by the distinct types typed, sorted, in brackets:
+   `B737 (B38M, B738)`, `A320 (A320, A321)`. A type with no family: its own name (`C172`).
+4. **Totals by type → totals by family** (form and CV). One line per family, sorted by family code:
+   label and total hours; when the family has hours in more than one position, the split by position
+   in CPT, FO, SO, CC, OTHER order follows: `B737 (B38M, B738) 4500.0 (CPT 1500.0 · FO 3000.0)`.
+   In the CV (preview and PDF), after the rows: `Total B737 (B38M, B738): 4500.0 h` for each family
+   that groups more than one row, before the position totals.
+5. **Cover letter.** The «including …» part groups the CV rows by family + position (hours added),
+   keeps the groups whose family is one of the posting's aircraft types (posting types also go through
+   the family rule), largest first, at most two: `4500.0 hours on B737 (B38M, B738) as First Officer`.
+   The label is built from the types in that family + position group, with rule 3.
+6. **Server.** Matching already uses families (hours of B738 and B38M add up under B737; a B737 ad
+   matches them). Unchanged.

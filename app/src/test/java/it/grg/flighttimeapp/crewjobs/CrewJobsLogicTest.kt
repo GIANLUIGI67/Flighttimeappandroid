@@ -25,7 +25,10 @@ class CrewJobsLogicTest {
     @Test
     fun totals() {
         assertEquals(listOf("CPT" to 1250.5, "FO" to 800.0), CrewHours.totalsByPosition(entries))
-        assertEquals(listOf("A320" to 1750.5, "B738" to 300.0), CrewHours.totalsByType(entries))
+        val fam = CrewHours.totalsByFamily(entries)
+        assertEquals(listOf("A320" to 1750.5, "B737" to 300.0), fam.map { it.family to it.hours })
+        assertEquals("B737 (B738)", fam[1].label)
+        assertEquals("A320", fam[0].label)
         assertEquals(2050.5, CrewHours.totalTime(CrewCv(hoursEntries = entries)), 0.0)
         assertEquals(9000.0, CrewHours.totalTime(CrewCv(hoursEntries = entries, hoursTotalOverride = 9000.0)), 0.0)
     }
@@ -199,5 +202,35 @@ class CrewJobsLogicTest {
         assertEquals(CrewProfileRestore.Decision(remoteCv, null, null, true), keep)
         // A local CV is never replaced.
         assertNull(CrewProfileRestore.decide(true, false, emptySet(), true, remoteCv, true, cats).cv)
+    }
+
+    @Test
+    fun familiesMergeTypesButNotRows() {
+        val e = listOf(
+            HoursEntry("B738", "FO", 3000.0), HoursEntry("B38M", "FO", 1500.0), HoursEntry("B738", "CPT", 500.0)
+        )
+        assertEquals(3, CrewHours.merge(e).size)
+        val f = CrewHours.totalsByFamily(e)
+        assertEquals(1, f.size)
+        assertEquals("B737", f[0].family)
+        assertEquals("B737 (B38M, B738)", f[0].label)
+        assertEquals(5000.0, f[0].hours, 0.0)
+        assertEquals(listOf("CPT" to 500.0, "FO" to 4500.0), f[0].byPosition)
+        val cv = CrewCv(hoursEntries = e)
+        assertEquals(true, CrewCvPdf.hoursText(cv).contains("Total B737 (B38M, B738): 5000.0 h"))
+        val letter = CrewCoverLetter.build(cv, CrewJobPosting("p", title = "FO", aircraftTypes = listOf("B737")))
+        assertEquals(true, letter.contains("4500.0 hours on B737 (B38M, B738) as First Officer"))
+    }
+
+    @Test
+    fun familyMatchesSharedJsonList() {
+        val file = listOf("../docs/crew-jobs/type-families.json", "docs/crew-jobs/type-families.json")
+            .map { java.io.File(it) }.first { it.exists() }
+        // org.json is a stub in plain unit tests, so read the `"key": "value"` lines under "cases" directly.
+        val text = file.readText().substringAfter("\"cases\"")
+        val cases = Regex("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"").findAll(text).associate { it.groupValues[1] to it.groupValues[2] }
+        val keys = cases.keys.toList()
+        assertEquals(true, keys.isNotEmpty())
+        for (k in keys) assertEquals("family($k)", cases.getValue(k), CrewHours.family(k))
     }
 }

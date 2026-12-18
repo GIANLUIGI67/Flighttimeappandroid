@@ -68,8 +68,8 @@ android {
         targetSdk = 36
 
         // 1.12.25 (47): Crew Jobs section (archive, CV, logbook import, job matches) and salary capitals.
-        versionCode = 47
-        versionName = "1.12.25"
+        versionCode = 48
+        versionName = "1.12.26"
 
         // Aletheia Beta (Crew Tools). Product ships enabled.
         // Rollback: set this AND every buildType override below to false (buildType fields win).

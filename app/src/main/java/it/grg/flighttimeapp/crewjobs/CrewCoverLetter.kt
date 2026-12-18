@@ -13,10 +13,15 @@ object CrewCoverLetter {
         return if (name.isEmpty()) "Application: $title" else "Application: $title – $name"
     }
 
+    /** Rows grouped by family + position (hours added); `type` of each result is the family label (spec rule 5). */
     fun matchingEntries(cv: CrewCv, posting: CrewJobPosting): List<HoursEntry> {
-        val types = posting.aircraftTypes.map { CrewHours.normalizeType(it) }.filter { it.isNotEmpty() }.toSet()
+        val families = posting.aircraftTypes.map { CrewHours.family(it) }.filter { it.isNotEmpty() }.toSet()
         return CrewHours.merge(cv.hoursEntries)
-            .filter { it.type in types && it.hours > 0 }
+            .filter { CrewHours.family(it.type) in families && it.hours > 0 }
+            .groupBy { CrewHours.family(it.type) to it.position }
+            .map { (key, list) ->
+                HoursEntry(CrewHours.familyLabel(key.first, list.map { it.type }), key.second, CrewHours.round1(list.sumOf { it.hours }))
+            }
             .sortedWith(compareByDescending<HoursEntry> { it.hours }
                 .thenBy { it.type }
                 .thenBy { CrewPosition.order(it.position) })

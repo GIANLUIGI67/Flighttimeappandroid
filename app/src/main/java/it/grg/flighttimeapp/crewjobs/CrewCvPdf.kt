@@ -57,6 +57,10 @@ object CrewCvPdf {
         merged.sortedWith(compareBy<HoursEntry> { it.type }.thenBy { CrewPosition.order(it.position) }).forEach {
             out += "${it.type} – ${CrewPosition.fromCode(it.position).englishLabel}: ${CrewHours.format1(it.hours)} h"
         }
+        // Spec rule 4: a total per family that groups more than one row, before the position totals.
+        for (f in CrewHours.totalsByFamily(merged)) {
+            if (merged.count { CrewHours.familyKey(it.type) == f.family } > 1) out += "Total ${f.label}: ${CrewHours.format1(f.hours)} h"
+        }
         val byPos = CrewHours.totalsByPosition(merged)
         if (byPos.size > 1) {
             out += byPos.joinToString("  ·  ") { (p, h) -> "${CrewPosition.fromCode(p).englishLabel} ${CrewHours.format1(h)} h" }

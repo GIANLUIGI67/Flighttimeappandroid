@@ -293,10 +293,17 @@ class CrewCvFormActivity : AppCompatActivity() {
             lines += getString(R.string.crew_jobs_totals_by_position) + ": " +
                 byPos.joinToString(" · ") { (p, h) -> "${getString(CrewJobsHomeActivity.positionLabel(p))} ${CrewHours.format1(h)}" }
         }
-        val byType = CrewHours.totalsByType(entries)
-        if (byType.isNotEmpty()) {
+        val byFamily = CrewHours.totalsByFamily(entries)
+        if (byFamily.isNotEmpty()) {
             lines += getString(R.string.crew_jobs_totals_by_type) + ": " +
-                byType.joinToString(" · ") { (t, h) -> "${t.ifEmpty { "—" }} ${CrewHours.format1(h)}" }
+                byFamily.joinToString(" · ") { f ->
+                    val split = if (f.byPosition.size > 1) {
+                        " (" + f.byPosition.joinToString(" · ") { (p, h) ->
+                            "${getString(CrewJobsHomeActivity.positionLabel(p))} ${CrewHours.format1(h)}"
+                        } + ")"
+                    } else ""
+                    "${f.label.ifEmpty { "—" }} ${CrewHours.format1(f.hours)}$split"
+                }
         }
         lines += getString(R.string.crew_jobs_total_time, CrewHours.format1(total))
         totalsView.text = lines.joinToString("\n")
