@@ -138,8 +138,8 @@ Java_it_grg_flighttimeapp_aletheia_AletheiaLlamaNative_nativeNewSampler(JNIEnv *
     sparams.no_perf = true;
     llama_sampler *smpl = llama_sampler_chain_init(sparams);
     // Same sampling as the iOS on-device Aletheia 1.5B (AletheiaLocalGGUFRuntime AIBox):
-    // repeat_penalty 1.28 over the last 128 tokens, top_k 40, top_p 0.95, temp 0.2.
-    llama_sampler_chain_add(smpl, llama_sampler_init_penalties(128, 1.28f, 0.0f, 0.0f));
+    // repeat_penalty 1.0 over the last 128 tokens (19/12/2026: 1.28 measured harmful on the E2 aviation exam), top_k 40, top_p 0.95, temp 0.2.
+    llama_sampler_chain_add(smpl, llama_sampler_init_penalties(128, 1.0f, 0.0f, 0.0f));
     llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
     llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.95f, 1));
     llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.2f));
