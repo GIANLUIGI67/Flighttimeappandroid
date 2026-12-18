@@ -154,11 +154,17 @@ class CrewLayoverChatStore private constructor() {
                 val ctx = FirebaseApp.getInstance().applicationContext
                 scope.launch {
                     val enc = CrewChatEncryption.getInstance(ctx)
-                    val decryptedMsgs = rawMsgs.map { decryptMessageIfNeeded(it, threadId, enc) }
-                    val map = _messagesByThread.value?.toMutableMap() ?: mutableMapOf()
-                    map[threadId] = decryptedMsgs
-                    _messagesByThread.postValue(map)
-                    suppressBannerForThread.remove(threadId)
+                    val decryptedMsgs = rawMsgs.map { decryptMessageIfNeeded(it, threadId, peerUid, enc) }
+                    // The store's maps and sets are also touched by the Firebase callbacks on
+                    // the main thread, and several threads seed at once on the IO pool: update
+                    // them on the main thread only, or one thread's messages can overwrite
+                    // another's (same race that crashed iOS 2.4.9 at launch).
+                    withContext(Dispatchers.Main) {
+                        val map = _messagesByThread.value?.toMutableMap() ?: mutableMapOf()
+                        map[threadId] = decryptedMsgs
+                        _messagesByThread.value = map
+                        suppressBannerForThread.remove(threadId)
+                    }
                 }
             }
 
@@ -181,24 +187,26 @@ class CrewLayoverChatStore private constructor() {
                 val ctx = FirebaseApp.getInstance().applicationContext
                 scope.launch {
                     val enc = CrewChatEncryption.getInstance(ctx)
-                    val msg = decryptMessageIfNeeded(rawMsg, threadId, enc)
+                    val msg = decryptMessageIfNeeded(rawMsg, threadId, peerUid, enc)
 
-                    val map = _messagesByThread.value?.toMutableMap() ?: mutableMapOf()
-                    val list = map[threadId]?.toMutableList() ?: mutableListOf()
-                    if (list.none { it.id == msg.id }) {
-                        list.add(msg)
-                        list.sortBy { it.createdAt }
-                        map[threadId] = list
-                        _messagesByThread.postValue(map)
-                    }
+                    withContext(Dispatchers.Main) {
+                        val map = _messagesByThread.value?.toMutableMap() ?: mutableMapOf()
+                        val list = map[threadId]?.toMutableList() ?: mutableListOf()
+                        if (list.none { it.id == msg.id }) {
+                            list.add(msg)
+                            list.sortBy { it.createdAt }
+                            map[threadId] = list
+                            _messagesByThread.value = map
+                        }
 
-                    if (shouldNotify) {
-                        val lastId = lastBannerMessageIdByThread[threadId]
-                        if (lastId != msg.id) {
-                            lastBannerMessageIdByThread[threadId] = msg.id
-                            val display = peerNameByThread[threadId].orEmpty().ifBlank { "Crew" }
-                            val bannerMsg = ctx.getString(R.string.cl_new_message_from, display)
-                            CrewBannerCenter.shared.show(bannerMsg)
+                        if (shouldNotify) {
+                            val lastId = lastBannerMessageIdByThread[threadId]
+                            if (lastId != msg.id) {
+                                lastBannerMessageIdByThread[threadId] = msg.id
+                                val display = peerNameByThread[threadId].orEmpty().ifBlank { "Crew" }
+                                val bannerMsg = ctx.getString(R.string.cl_new_message_from, display)
+                                CrewBannerCenter.shared.show(bannerMsg)
+                            }
                         }
                     }
                 }
@@ -534,13 +542,15 @@ class CrewLayoverChatStore private constructor() {
         )
     }
 
+    /** Runs on the IO pool, so it takes the peer as an argument instead of reading peerUidByThread. */
     private suspend fun decryptMessageIfNeeded(
         msg: CrewChatMessage,
         threadId: String,
+        peerUid: String,
         enc: CrewChatEncryption
     ): CrewChatMessage {
         if (!msg.isE2EEncrypted) return msg
-        val peerUid = peerUidByThread[threadId] ?: return msg
+        if (peerUid.isEmpty()) return msg
         val key = enc.sessionKey(threadId, peerUid) ?: return msg
 
         val plainText = if (msg.text.isNotEmpty()) enc.decrypt(msg.text, key) ?: msg.text else ""

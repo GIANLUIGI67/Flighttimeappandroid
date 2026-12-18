@@ -52,9 +52,9 @@ class AletheiaPayloadContractTest {
     }
 
     @Test
-    fun buildIdentity_is_1_12_23_build_45_aletheia_1_7() {
-        assertEquals("1.12.23", BuildConfig.VERSION_NAME)
-        assertEquals(45, BuildConfig.VERSION_CODE)
+    fun buildIdentity_is_1_12_24_build_46_aletheia_1_7() {
+        assertEquals("1.12.24", BuildConfig.VERSION_NAME)
+        assertEquals(46, BuildConfig.VERSION_CODE)
         assertEquals("1.7", BuildConfig.ALETHEIA_VERSION)
     }
 

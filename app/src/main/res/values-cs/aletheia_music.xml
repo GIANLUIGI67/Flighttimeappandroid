@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="aletheia_music_title">Aletheia Music</string>
-    <string name="aletheia_music_intro">Poslouchejte playlist Aletheia na YouTube.</string>
-    <string name="aletheia_music_playlist">Otevřít playlist na YouTube</string>
+    <string name="aletheia_music_intro">Poslouchejte Aletheiu na YouTube kanálu Alethe IA.</string>
+    <string name="aletheia_music_playlist">Otevřít kanál na YouTube</string>
     <string name="aletheia_music_offline_section">Poslech offline</string>
     <string name="aletheia_music_offline_question">Chcete mít ve FlightTimeApp offline k dispozici také hudební videa? Vaše volba ano/ne se uloží pouze v tomto zařízení.</string>
     <string name="aletheia_music_offline_status">Kompletní audio kompilace je součástí offline poslechu a je zdarma pro všechny. Kompletní video soubory nejsou zahrnuty.</string>

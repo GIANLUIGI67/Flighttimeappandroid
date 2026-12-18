@@ -14,11 +14,12 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 
-/** Crew Tools entry point and Aletheia Music playlist link. */
+/** Crew Tools entry point and Alethe IA YouTube channel link. */
 object CrewToolsMusicDialog {
     private const val PREFERENCES_NAME = "aletheia_music_preferences"
     private const val OFFLINE_INTEREST_KEY = "offline_interest"
-    private const val PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLPa_HQgnWcqc"
+    // The Alethe IA channel, not a single playlist: every song and video is there.
+    private const val CHANNEL_URL = "https://www.youtube.com/@alethe.ia.official"
 
     fun showMusic(context: Context) {
         val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -37,7 +38,7 @@ object CrewToolsMusicDialog {
         val playlistButton = Button(context).apply {
             text = context.getString(R.string.aletheia_music_playlist)
             setOnClickListener {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(PLAYLIST_URL))
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(CHANNEL_URL))
                 try {
                     context.startActivity(intent)
                 } catch (_: ActivityNotFoundException) {
