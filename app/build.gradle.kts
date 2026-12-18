@@ -67,9 +67,9 @@ android {
         minSdk = 24
         targetSdk = 36
 
-        // The live Play release is 1.12.18 (40); this release advances to 1.12.19 (41).
-        versionCode = 46
-        versionName = "1.12.24"
+        // 1.12.25 (47): Crew Jobs section (archive, CV, logbook import, job matches) and salary capitals.
+        versionCode = 47
+        versionName = "1.12.25"
 
         // Aletheia Beta (Crew Tools). Product ships enabled.
         // Rollback: set this AND every buildType override below to false (buildType fields win).
