@@ -47,6 +47,7 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
     @Volatile private var batch: Long = 0
     @Volatile private var sampler: Long = 0
     @Volatile private var loadedPath: String? = null
+    @Volatile private var loadedNCtx: Int = DEFAULT_N_CTX
 
     fun isNativeAvailable(): Boolean = libraryOk.get() || tryLoadProbe()
 
@@ -70,7 +71,9 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
                     AletheiaLlamaNative.nativeFreeModel(m)
                     return@withContext false
                 }
-                val b = AletheiaLlamaNative.nativeNewBatch(512, 0, 1)
+                // Batch as large as the context: the ChatML prompt with the system prompt is already 420-570 tokens,
+                // and a 512-slot batch overflows on longer questions (19/12/2026).
+                val b = AletheiaLlamaNative.nativeNewBatch(nCtx, 0, 1)
                 val s = AletheiaLlamaNative.nativeNewSampler()
                 if (b == 0L || s == 0L) {
                     AletheiaLlamaNative.nativeFreeContext(c)
@@ -84,6 +87,7 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
                 batch = b
                 sampler = s
                 loadedPath = path
+                loadedNCtx = nCtx
                 ready.set(true)
                 Log.i(TAG, "Loaded on-device model $path")
                 true
@@ -106,15 +110,17 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
                 sampler = fresh
             }
             val nLen = maxTokens.coerceIn(16, 512)
-            val ncur = AletheiaLlamaNative.IntVar(
-                AletheiaLlamaNative.nativeCompletionInit(
-                    context, batch, prompt, /* formatChat = */ true, nLen
-                )
+            val promptTokens = AletheiaLlamaNative.nativeCompletionInit(
+                context, batch, prompt, /* formatChat = */ true, nLen
             )
+            val ncur = AletheiaLlamaNative.IntVar(promptTokens)
+            // 19/12/2026: the native loop stops at position n_len, and positions start after the prompt.
+            // Passing nLen (220) made every answer empty once the prompt exceeded 220 tokens (it is ~420).
+            val limit = generationLimit(promptTokens, maxTokens, loadedNCtx)
             val out = StringBuilder()
-            while (ncur.getValue() <= nLen) {
+            while (ncur.getValue() < limit) {
                 val piece = AletheiaLlamaNative.nativeCompletionLoop(
-                    context, batch, sampler, nLen, ncur
+                    context, batch, sampler, limit, ncur
                 ) ?: break
                 out.append(piece)
             }
@@ -144,6 +150,15 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
         /** iOS AIBox n_predict for the 1.5B. */
         const val DEFAULT_MAX_TOKENS = 220
         const val POWER_SAVE_MAX_TOKENS = 128
+
+        /**
+         * Absolute KV position at which generation stops: the prompt plus at most [maxTokens] new tokens
+         * (clamped to 16..512), never past the context window.
+         */
+        fun generationLimit(promptTokens: Int, maxTokens: Int, nCtx: Int): Int {
+            val newTokens = maxTokens.coerceIn(16, 512)
+            return (promptTokens + newTokens).coerceAtMost(nCtx).coerceAtLeast(promptTokens)
+        }
 
         @Volatile private var instance: AletheiaLlamaRuntime? = null
 
