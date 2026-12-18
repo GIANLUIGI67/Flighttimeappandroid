@@ -36,6 +36,7 @@ class LayoverEditorActivity : AppCompatActivity() {
 
         dateText = findViewById(R.id.layoverEditDate)
         locationInput = findViewById(R.id.layoverEditLocation)
+        SalaryCaps.apply(locationInput)
         deleteBtn = findViewById(R.id.layoverEditDelete)
 
         logId = intent.getStringExtra(EXTRA_ID)

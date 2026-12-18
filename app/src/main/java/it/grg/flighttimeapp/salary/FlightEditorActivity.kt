@@ -42,6 +42,7 @@ class FlightEditorActivity : AppCompatActivity() {
 
         dateText = findViewById(R.id.flightEditorDate)
         routeInput = findViewById(R.id.flightEditorRoute)
+        SalaryCaps.apply(routeInput)
         hInput = findViewById(R.id.flightEditorH)
         mInput = findViewById(R.id.flightEditorM)
         toggle = findViewById(R.id.flightEditorToggle)
