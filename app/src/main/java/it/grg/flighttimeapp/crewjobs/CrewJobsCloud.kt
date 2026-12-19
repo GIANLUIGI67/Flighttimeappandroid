@@ -30,8 +30,8 @@ object CrewJobsCloud {
         val activelyLooking: Boolean,
         val categories: Set<CrewJobCategory>,
         val exists: Boolean = true,
-        /** `cvUpdatedAt` in epoch milliseconds, null when absent. */
-        val cvUpdatedAt: Long? = null
+        /** `cvEditedAt`: when the user last changed this CV, epoch ms; null when absent (older versions). */
+        val cvEditedAt: Long? = null
     )
 
     fun uid(): String? = FirebaseAuth.getInstance().currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -39,9 +39,12 @@ object CrewJobsCloud {
     private fun profileDoc(uid: String) = FirebaseFirestore.getInstance().collection("crew_jobs").document(uid)
 
     /** [cv] null = write only looking/categories. [onDone] gets true once the write is confirmed. */
-    fun syncProfile(cv: CrewCv?, looking: Boolean, categories: Set<CrewJobCategory>, onDone: (Boolean) -> Unit = {}) {
+    fun syncProfile(
+        cv: CrewCv?, cvEditedAt: Long?, looking: Boolean, categories: Set<CrewJobCategory>,
+        onDone: (Boolean) -> Unit = {}
+    ) {
         val uid = uid() ?: return onDone(false)
-        val payload = CrewJobsPayload.build(cv, looking, categories, FieldValue.serverTimestamp())
+        val payload = CrewJobsPayload.build(cv, looking, categories, FieldValue.serverTimestamp(), cvEditedAt)
         profileDoc(uid).set(payload, SetOptions.merge())
             .addOnSuccessListener { onDone(true) }
             .addOnFailureListener {
@@ -62,7 +65,7 @@ object CrewJobsCloud {
                     .mapNotNull { CrewJobCategory.fromRaw(it as? String) }.toSet()
                 onResult(RemoteProfile(
                     cv, snap.getBoolean("activelyLooking") ?: false, cats,
-                    cvUpdatedAt = snap.getTimestamp("cvUpdatedAt")?.toDate()?.time
+                    cvEditedAt = (snap.get("cvEditedAt") as? Number)?.toLong()
                 ))
             }
             .addOnFailureListener {

@@ -21,7 +21,7 @@ class CrewJobsPayloadTest {
     @Test
     fun topLevelKeys() {
         val p = CrewJobsPayload.build(cv, true, listOf(CrewJobCategory.FIRST_OFFICER, CrewJobCategory.CAPTAIN), ts)
-        assertEquals(setOf("cv", "activelyLooking", "categories", "cvUpdatedAt", "updatedAt"), p.keys)
+        assertEquals(setOf("cv", "activelyLooking", "categories", "cvEditedAt", "cvUpdatedAt", "updatedAt"), p.keys)
         assertEquals(true, p["activelyLooking"])
         assertEquals(listOf("captain", "firstOfficer"), p["categories"])
         assertSame(ts, p["cvUpdatedAt"])

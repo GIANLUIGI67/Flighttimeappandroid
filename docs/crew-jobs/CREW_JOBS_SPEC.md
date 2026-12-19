@@ -70,7 +70,8 @@ cv.hoursNote           String
 cv.photoStoragePath    String (empty = no photo)
 activelyLooking        Bool
 categories             [String]  captain | firstOfficer | cabinAttendant | engineer | aviationManager
-cvUpdatedAt, updatedAt server timestamps
+cvEditedAt             Number, epoch ms: when the user last changed the CV (null when unknown)
+cvUpdatedAt, updatedAt server timestamps (upload time; not used to decide which CV wins)
 ```
 
 Documents archive (unchanged on iOS, same on Android): file in Storage `crew_job_docs/{uid}/{docId}`, metadata in `crew_jobs/{uid}/documents/{docId}` with `kind, title, storagePath, contentType, sensitivity, createdAt, updatedAt, expiresAt`. Kinds: cv, licence, rating, logbook, medical, criminalRecord, other. Medical needs an expiry date.
@@ -154,13 +155,17 @@ it searches for every profile with `activelyLooking == true`.
 - **Cloud first:** neither app uploads the profile until it has read the cloud one on this device
   (new install, new phone or update). Offline: nothing is uploaded until it can read (server read,
   not cache). That read decides each item on its own:
-  - CV: the newer one wins. The cloud CV is taken when the local one is empty, when the local one has
-    no save time (saved by a version before 2.4.12 / 1.12.27) or when the cloud `cvUpdatedAt` is later
-    than the local save. Otherwise the local one is kept and uploaded if it differs.
+  - CV, **the newest wins** (founder decision 19 Dec 2026). The time compared is `cvEditedAt`,
+    the moment the user changed the CV (epoch ms), kept locally and written with the CV; never the
+    upload time. Local empty -> take the cloud. Both present -> the one edited later wins; when the
+    cloud wins it replaces the local one and nothing is uploaded. Edit time missing on either side
+    (data from older versions) or equal -> the cloud wins. The local CV is uploaded only when it is
+    newer than the cloud one, or the cloud has no CV.
   - «Actively looking» is taken when it is still off here; categories when none are chosen here.
 - **The CV is uploaded only when it was changed on this device** (saved since the last confirmed
-  upload). Toggling «looking» or a category writes only those fields and `updatedAt`, never the CV
-  or `cvUpdatedAt`, so an old local CV cannot overwrite a newer one (DeepSeek review, 19 Dec 2026).
+  upload, or found newer by that read). Toggling «looking» or a category writes only those fields
+  and `updatedAt`, never `cv`, `cvEditedAt` or `cvUpdatedAt`, so an old local CV cannot overwrite a
+  newer one (DeepSeek review, 19 Dec 2026).
 - **Numbers typed by people** also accept a leading decimal mark (".5" = 0.5) on both apps; hours are
   always written with a dot, whatever the phone's language.
 - **Hours on save (both apps):** rows with a blank type or hours ≤ 0 are dropped, types upper case,

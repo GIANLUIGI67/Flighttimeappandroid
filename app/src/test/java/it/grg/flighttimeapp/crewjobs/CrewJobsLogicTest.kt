@@ -200,35 +200,53 @@ class CrewJobsLogicTest {
     }
 
     @Test
-    fun restoreCvNewerWins() {
+    fun restoreCvNewestWins() {
+        // Founder decision 19 Dec 2026, same cases as iOS swift-check. Times = user's edit time (ms).
         val old = CrewCv(fullName = "Old")
         val cloud = CrewCv(fullName = "New")
-        val d = CrewProfileRestore::decide
-        // Old CV saved by 1.12.26 (no save time) on the phone, newer one in the cloud: the cloud wins, nothing is pushed.
-        assertEquals(CrewProfileRestore.Decision(cloud, null, null, pushCv = false),
-            d(old, null, false, emptySet(), cloud, 2_000L, false, emptySet()))
-        // Same, even when the cloud copy has no time either.
-        assertEquals(cloud, d(old, null, false, emptySet(), cloud, null, false, emptySet()).cv)
-        // Cloud edited after the local save: the cloud wins.
-        assertEquals(cloud, d(old, 1_000L, false, emptySet(), cloud, 2_000L, false, emptySet()).cv)
-        // Local saved after the cloud: the local one is kept and uploaded.
-        assertEquals(CrewProfileRestore.Decision(null, null, null, pushCv = true),
-            d(old, 3_000L, false, emptySet(), cloud, 2_000L, false, emptySet()))
-        // Same content: nothing to take, nothing to push.
-        assertEquals(CrewProfileRestore.Decision(null, null, null, pushCv = false),
-            d(cloud, null, false, emptySet(), cloud, 2_000L, false, emptySet()))
-        // Empty cloud: the local CV is kept and uploaded.
-        assertEquals(CrewProfileRestore.Decision(null, null, null, pushCv = true),
-            d(old, null, false, emptySet(), CrewCv(), null, false, emptySet()))
+        val none = emptySet<CrewJobCategory>()
+        fun d(l: CrewCv, la: Long?, r: CrewCv, ra: Long?) = CrewProfileRestore.decide(l, la, false, none, r, ra, false, none)
+        val takeCloud = CrewProfileRestore.Decision(cloud, null, null, pushCv = false)
+        val keepAndUpload = CrewProfileRestore.Decision(null, null, null, pushCv = true)
+        val nothing = CrewProfileRestore.Decision(null, null, null, pushCv = false)
+        // Local empty: take the cloud.
+        assertEquals(takeCloud, d(CrewCv(), null, cloud, 2_000L))
+        assertEquals(takeCloud, d(CrewCv(), 9_000L, cloud, null))
+        // Both present: the later edit wins; a newer cloud replaces the local one and nothing goes up.
+        assertEquals(takeCloud, d(old, 1_000L, cloud, 2_000L))
+        assertEquals(keepAndUpload, d(old, 3_000L, cloud, 2_000L))
+        // Edit time missing on either side, or equal: the cloud wins.
+        assertEquals(takeCloud, d(old, null, cloud, 2_000L))
+        assertEquals(takeCloud, d(old, 3_000L, cloud, null))
+        assertEquals(takeCloud, d(old, null, cloud, null))
+        assertEquals(takeCloud, d(old, 2_000L, cloud, 2_000L))
+        // Same content: nothing to take, nothing to upload.
+        assertEquals(nothing, d(cloud, 1_000L, cloud, 2_000L))
+        // No CV in the cloud: the local one is the only copy and goes up.
+        assertEquals(keepAndUpload, d(old, null, CrewCv(), null))
+        // Both empty: nothing.
+        assertEquals(nothing, d(CrewCv(), null, CrewCv(), null))
     }
 
     @Test
-    fun profileWithoutCvLeavesCloudCvAlone() {
-        val p = CrewJobsPayload.build(null, true, listOf(CrewJobCategory.CAPTAIN), "ts")
-        assertFalse(p.containsKey("cv"))
-        assertFalse(p.containsKey("cvUpdatedAt"))
-        assertEquals(true, p["activelyLooking"])
-        assertTrue(CrewJobsPayload.build(CrewCv(fullName = "A"), false, emptyList(), "ts").containsKey("cvUpdatedAt"))
+    fun oldLocalCvIsNotUploaded() {
+        // 1.12.26 left an undated CV on the phone; the cloud holds a newer, dated one.
+        val decision = CrewProfileRestore.decide(
+            CrewCv(fullName = "Old"), null, false, emptySet(), CrewCv(fullName = "New"), 5_000L, false, emptySet()
+        )
+        assertFalse(decision.pushCv)
+        // With pushCv false the store keeps the CV out of the upload: the payload has no cv at all.
+        val payload = CrewJobsPayload.build(null, true, emptyList(), "ts", cvEditedAt = null)
+        assertFalse(payload.containsKey("cv"))
+        assertFalse(payload.containsKey("cvEditedAt"))
+        assertFalse(payload.containsKey("cvUpdatedAt"))
+    }
+
+    @Test
+    fun profileWithCvCarriesTheEditTime() {
+        val p = CrewJobsPayload.build(CrewCv(fullName = "A"), false, emptyList(), "ts", cvEditedAt = 1_234L)
+        assertEquals(1_234L, p["cvEditedAt"])
+        assertEquals("ts", p["cvUpdatedAt"])
     }
 
     @Test

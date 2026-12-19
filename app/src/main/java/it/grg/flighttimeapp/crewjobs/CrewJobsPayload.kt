@@ -59,17 +59,24 @@ object CrewJobsPayload {
         )
     }
 
-    /** [cv] null = the CV was not changed on this device: only looking/categories are written. */
+    /**
+     * [cv] null = the CV is not uploaded (not newer than the cloud one): only looking/categories are
+     * written. [cvEditedAt] = when the user last changed the CV (epoch ms), written with it.
+     */
     fun build(
         cv: CrewCv?,
         activelyLooking: Boolean,
         categories: Collection<CrewJobCategory>,
-        serverTimestamp: Any
+        serverTimestamp: Any,
+        cvEditedAt: Long? = null
     ): Map<String, Any?> = linkedMapOf<String, Any?>().apply {
         if (cv != null) put("cv", cvMap(cv))
         put("activelyLooking", activelyLooking)
         put("categories", categories.map { it.raw }.distinct().sorted())
-        if (cv != null) put("cvUpdatedAt", serverTimestamp)
+        if (cv != null) {
+            put("cvEditedAt", cvEditedAt)
+            put("cvUpdatedAt", serverTimestamp)
+        }
         put("updatedAt", serverTimestamp)
     }
 
@@ -126,12 +133,17 @@ object CrewJobsPayload {
 
 /**
  * What the first cloud read on this device (`crew_jobs/{uid}`, new install, new phone or update)
- * changes locally (spec §4, «Cloud first»). Same rule as iOS `CrewCvLogic.restoreDecision`.
- * CV: the newer one wins. The cloud one is taken when the local one is empty, when the local one has
- * no save time (saved by a version before 1.12.27 / 2.4.12) or when the cloud `cvUpdatedAt` is later
- * than the local save. Otherwise the local one is kept and, if it differs, [pushCv] asks to upload it.
+ * changes locally (spec §4, «Cloud first»; founder decision 19 Dec 2026: the newest wins).
+ * Same rule as iOS `CrewCvLogic.restoreDecision`. Times are the user's edit time, epoch ms
+ * (`cvEditedAt` in the cloud), never the upload time.
+ * CV:
+ * - local empty -> take the cloud one;
+ * - both present -> the one edited later wins; if the cloud one wins it replaces the local one and
+ *   nothing is uploaded;
+ * - edit time missing on either side (data from older versions), or equal -> the cloud wins;
+ * - [pushCv] (upload) only when the local one is newer than the cloud one, or the cloud has none.
  * «Actively looking» is taken only when it is still off here, categories only when none are chosen
- * here. null = keep the local value. Times are epoch milliseconds.
+ * here. null = keep the local value.
  */
 object CrewProfileRestore {
     data class Decision(
@@ -143,23 +155,22 @@ object CrewProfileRestore {
 
     fun decide(
         localCv: CrewCv,
-        localCvSavedAt: Long?,
+        localCvEditedAt: Long?,
         localLooking: Boolean,
         localCategories: Set<CrewJobCategory>,
         remoteCv: CrewCv,
-        remoteCvUpdatedAt: Long?,
+        remoteCvEditedAt: Long?,
         remoteLooking: Boolean,
         remoteCategories: Set<CrewJobCategory>
     ): Decision {
-        val takeRemote = !remoteCv.isEmpty && remoteCv != localCv && (
-            localCv.isEmpty || localCvSavedAt == null ||
-                (remoteCvUpdatedAt != null && remoteCvUpdatedAt > localCvSavedAt)
-            )
+        val localNewer = localCvEditedAt != null && remoteCvEditedAt != null && localCvEditedAt > remoteCvEditedAt
+        val takeRemote = !remoteCv.isEmpty && remoteCv != localCv && (localCv.isEmpty || !localNewer)
+        val pushCv = !localCv.isEmpty && localCv != remoteCv && (remoteCv.isEmpty || localNewer)
         return Decision(
             cv = if (takeRemote) remoteCv else null,
             activelyLooking = if (!localLooking && remoteLooking) true else null,
             categories = if (localCategories.isEmpty() && remoteCategories.isNotEmpty()) remoteCategories else null,
-            pushCv = !takeRemote && !localCv.isEmpty && localCv != remoteCv
+            pushCv = pushCv
         )
     }
 }

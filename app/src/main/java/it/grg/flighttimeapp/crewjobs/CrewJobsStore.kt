@@ -106,11 +106,14 @@ class CrewJobsStore private constructor(context: Context) {
     fun syncProfile() {
         ensureCloudChecked { ok ->
             if (!ok) return@ensureCloudChecked
-            // The CV goes up only when it was changed on this device since the last confirmed upload,
-            // so a toggle never re-sends an old CV over a newer one written by another device.
+            // The CV goes up only when it was changed on this device since the last confirmed upload
+            // (or the first cloud read found the local one newer), with the user's edit time. A toggle
+            // never re-sends an old CV over a newer one.
             val dirty = prefs.getBoolean(KEY_CV_DIRTY, false)
             val savedAt = prefs.getLong(KEY_CV_SAVED_AT, 0L)
-            CrewJobsCloud.syncProfile(if (dirty) cv else null, activelyLooking, categories) { done ->
+            CrewJobsCloud.syncProfile(
+                if (dirty) cv else null, savedAt.takeIf { it > 0L }, activelyLooking, categories
+            ) { done ->
                 if (done && dirty && prefs.getLong(KEY_CV_SAVED_AT, 0L) == savedAt) {
                     prefs.edit().putBoolean(KEY_CV_DIRTY, false).apply()
                 }
@@ -142,15 +145,19 @@ class CrewJobsStore private constructor(context: Context) {
                     val localSavedAt = prefs.getLong(KEY_CV_SAVED_AT, 0L).takeIf { it > 0L }
                     val d = CrewProfileRestore.decide(
                         cv, localSavedAt, activelyLooking, categories,
-                        remote.cv, remote.cvUpdatedAt, remote.activelyLooking, remote.categories
+                        remote.cv, remote.cvEditedAt, remote.activelyLooking, remote.categories
                     )
                     val edit = prefs.edit()
                     d.cv?.let {
                         edit.putString(KEY_CV, gson.toJson(it)).remove(KEY_CV_LEGACY)
-                            .putLong(KEY_CV_SAVED_AT, remote.cvUpdatedAt ?: System.currentTimeMillis())
                             .putBoolean(KEY_CV_DIRTY, false)
+                        // Keep the cloud's edit time; without one this copy stays undated, so it
+                        // can never win against the cloud later.
+                        if (remote.cvEditedAt != null) edit.putLong(KEY_CV_SAVED_AT, remote.cvEditedAt)
+                        else edit.remove(KEY_CV_SAVED_AT)
                     }
-                    if (d.pushCv) edit.putBoolean(KEY_CV_DIRTY, true)
+                    // pushCv false: the local CV is not newer, so it must not go up.
+                    edit.putBoolean(KEY_CV_DIRTY, d.pushCv)
                     d.activelyLooking?.let { edit.putBoolean(KEY_LOOKING, it) }
                     d.categories?.let { cats -> edit.putStringSet(KEY_CATEGORIES, cats.map { it.raw }.toSet()) }
                     edit.apply()
