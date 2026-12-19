@@ -152,10 +152,15 @@ it searches for every profile with `activelyLooking == true`.
   1234.5. Otherwise a comma or dot is the decimal mark (`1,5`, `12,50`, `1500.5`). Anything else is
   not a number. Logbook cells keep the import rule of §7.
 - **Cloud first:** neither app uploads the profile until it has read the cloud one on this device
-  (new install or new phone). It fills only what is still empty locally, each item on its own:
-  the CV when the local one is empty, «actively looking» when it is still off here, the categories
-  when none are chosen here. Offline: nothing is uploaded until it can read (server read, not cache).
-  Every upload, including one made by an old local CV, waits for that read (founder review 19 Dec 2026).
+  (new install, new phone or update). Offline: nothing is uploaded until it can read (server read,
+  not cache). That read decides each item on its own:
+  - CV: the newer one wins. The cloud CV is taken when the local one is empty, when the local one has
+    no save time (saved by a version before 2.4.12 / 1.12.27) or when the cloud `cvUpdatedAt` is later
+    than the local save. Otherwise the local one is kept and uploaded if it differs.
+  - «Actively looking» is taken when it is still off here; categories when none are chosen here.
+- **The CV is uploaded only when it was changed on this device** (saved since the last confirmed
+  upload). Toggling «looking» or a category writes only those fields and `updatedAt`, never the CV
+  or `cvUpdatedAt`, so an old local CV cannot overwrite a newer one (DeepSeek review, 19 Dec 2026).
 - **Numbers typed by people** also accept a leading decimal mark (".5" = 0.5) on both apps; hours are
   always written with a dot, whatever the phone's language.
 - **Hours on save (both apps):** rows with a blank type or hours ≤ 0 are dropped, types upper case,

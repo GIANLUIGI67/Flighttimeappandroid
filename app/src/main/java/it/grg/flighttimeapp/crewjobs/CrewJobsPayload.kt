@@ -59,18 +59,19 @@ object CrewJobsPayload {
         )
     }
 
+    /** [cv] null = the CV was not changed on this device: only looking/categories are written. */
     fun build(
-        cv: CrewCv,
+        cv: CrewCv?,
         activelyLooking: Boolean,
         categories: Collection<CrewJobCategory>,
         serverTimestamp: Any
-    ): Map<String, Any?> = linkedMapOf(
-        "cv" to cvMap(cv),
-        "activelyLooking" to activelyLooking,
-        "categories" to categories.map { it.raw }.distinct().sorted(),
-        "cvUpdatedAt" to serverTimestamp,
-        "updatedAt" to serverTimestamp
-    )
+    ): Map<String, Any?> = linkedMapOf<String, Any?>().apply {
+        if (cv != null) put("cv", cvMap(cv))
+        put("activelyLooking", activelyLooking)
+        put("categories", categories.map { it.raw }.distinct().sorted())
+        if (cv != null) put("cvUpdatedAt", serverTimestamp)
+        put("updatedAt", serverTimestamp)
+    }
 
     /**
      * Reads a `cv` map back (new device / reinstall). Prefers the lists; falls back to the legacy
@@ -124,28 +125,41 @@ object CrewJobsPayload {
 }
 
 /**
- * What the first cloud read on this device (`crew_jobs/{uid}`, new install or new phone) fills in
- * locally (spec §4, «Cloud first»). Each item is decided on its own, same rule as iOS
- * `CrewCvLogic.restoreDecision`: the CV only when the local one is empty, «actively looking» only when
- * it is still off here, the categories only when none are chosen here. null = keep the local value.
+ * What the first cloud read on this device (`crew_jobs/{uid}`, new install, new phone or update)
+ * changes locally (spec §4, «Cloud first»). Same rule as iOS `CrewCvLogic.restoreDecision`.
+ * CV: the newer one wins. The cloud one is taken when the local one is empty, when the local one has
+ * no save time (saved by a version before 1.12.27 / 2.4.12) or when the cloud `cvUpdatedAt` is later
+ * than the local save. Otherwise the local one is kept and, if it differs, [pushCv] asks to upload it.
+ * «Actively looking» is taken only when it is still off here, categories only when none are chosen
+ * here. null = keep the local value. Times are epoch milliseconds.
  */
 object CrewProfileRestore {
     data class Decision(
         val cv: CrewCv?,
         val activelyLooking: Boolean?,
-        val categories: Set<CrewJobCategory>?
+        val categories: Set<CrewJobCategory>?,
+        val pushCv: Boolean = false
     )
 
     fun decide(
         localCv: CrewCv,
+        localCvSavedAt: Long?,
         localLooking: Boolean,
         localCategories: Set<CrewJobCategory>,
         remoteCv: CrewCv,
+        remoteCvUpdatedAt: Long?,
         remoteLooking: Boolean,
         remoteCategories: Set<CrewJobCategory>
-    ): Decision = Decision(
-        cv = if (localCv.isEmpty && !remoteCv.isEmpty) remoteCv else null,
-        activelyLooking = if (!localLooking && remoteLooking) true else null,
-        categories = if (localCategories.isEmpty() && remoteCategories.isNotEmpty()) remoteCategories else null
-    )
+    ): Decision {
+        val takeRemote = !remoteCv.isEmpty && remoteCv != localCv && (
+            localCv.isEmpty || localCvSavedAt == null ||
+                (remoteCvUpdatedAt != null && remoteCvUpdatedAt > localCvSavedAt)
+            )
+        return Decision(
+            cv = if (takeRemote) remoteCv else null,
+            activelyLooking = if (!localLooking && remoteLooking) true else null,
+            categories = if (localCategories.isEmpty() && remoteCategories.isNotEmpty()) remoteCategories else null,
+            pushCv = !takeRemote && !localCv.isEmpty && localCv != remoteCv
+        )
+    }
 }

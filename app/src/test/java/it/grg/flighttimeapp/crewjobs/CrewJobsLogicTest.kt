@@ -1,6 +1,8 @@
 package it.grg.flighttimeapp.crewjobs
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -186,29 +188,47 @@ class CrewJobsLogicTest {
         val fo = setOf(CrewJobCategory.fromRaw("firstOfficer")!!)
         val cpt = setOf(CrewJobCategory.fromRaw("captain")!!)
         val jane = CrewCv(fullName = "Jane")
+        val d = CrewProfileRestore::decide
         // Everything still default here: take the cloud values.
-        assertEquals(
-            CrewProfileRestore.Decision(jane, true, fo),
-            CrewProfileRestore.decide(CrewCv(), false, emptySet(), jane, true, fo)
-        )
+        assertEquals(CrewProfileRestore.Decision(jane, true, fo), d(CrewCv(), null, false, emptySet(), jane, 100L, true, fo))
         // Looking turned on before the read returned: the cloud categories still come in.
-        assertEquals(
-            CrewProfileRestore.Decision(jane, null, fo),
-            CrewProfileRestore.decide(CrewCv(), true, emptySet(), jane, false, fo)
-        )
+        assertEquals(CrewProfileRestore.Decision(jane, null, fo), d(CrewCv(), null, true, emptySet(), jane, 100L, false, fo))
         // Categories chosen here: kept, while the cloud «looking» is taken.
-        assertEquals(
-            CrewProfileRestore.Decision(null, true, null),
-            CrewProfileRestore.decide(CrewCv(), false, cpt, CrewCv(), true, fo)
-        )
-        // A local CV with content is never replaced; an empty saved one is.
-        assertNull(CrewProfileRestore.decide(CrewCv(fullName = "Local"), false, emptySet(), jane, false, emptySet()).cv)
-        assertEquals(jane, CrewProfileRestore.decide(CrewCv(), false, emptySet(), jane, false, emptySet()).cv)
+        assertEquals(CrewProfileRestore.Decision(null, true, null), d(CrewCv(), null, false, cpt, CrewCv(), null, true, fo))
         // An empty cloud changes nothing.
-        assertEquals(
-            CrewProfileRestore.Decision(null, null, null),
-            CrewProfileRestore.decide(CrewCv(), false, emptySet(), CrewCv(), false, emptySet())
-        )
+        assertEquals(CrewProfileRestore.Decision(null, null, null), d(CrewCv(), null, false, emptySet(), CrewCv(), null, false, emptySet()))
+    }
+
+    @Test
+    fun restoreCvNewerWins() {
+        val old = CrewCv(fullName = "Old")
+        val cloud = CrewCv(fullName = "New")
+        val d = CrewProfileRestore::decide
+        // Old CV saved by 1.12.26 (no save time) on the phone, newer one in the cloud: the cloud wins, nothing is pushed.
+        assertEquals(CrewProfileRestore.Decision(cloud, null, null, pushCv = false),
+            d(old, null, false, emptySet(), cloud, 2_000L, false, emptySet()))
+        // Same, even when the cloud copy has no time either.
+        assertEquals(cloud, d(old, null, false, emptySet(), cloud, null, false, emptySet()).cv)
+        // Cloud edited after the local save: the cloud wins.
+        assertEquals(cloud, d(old, 1_000L, false, emptySet(), cloud, 2_000L, false, emptySet()).cv)
+        // Local saved after the cloud: the local one is kept and uploaded.
+        assertEquals(CrewProfileRestore.Decision(null, null, null, pushCv = true),
+            d(old, 3_000L, false, emptySet(), cloud, 2_000L, false, emptySet()))
+        // Same content: nothing to take, nothing to push.
+        assertEquals(CrewProfileRestore.Decision(null, null, null, pushCv = false),
+            d(cloud, null, false, emptySet(), cloud, 2_000L, false, emptySet()))
+        // Empty cloud: the local CV is kept and uploaded.
+        assertEquals(CrewProfileRestore.Decision(null, null, null, pushCv = true),
+            d(old, null, false, emptySet(), CrewCv(), null, false, emptySet()))
+    }
+
+    @Test
+    fun profileWithoutCvLeavesCloudCvAlone() {
+        val p = CrewJobsPayload.build(null, true, listOf(CrewJobCategory.CAPTAIN), "ts")
+        assertFalse(p.containsKey("cv"))
+        assertFalse(p.containsKey("cvUpdatedAt"))
+        assertEquals(true, p["activelyLooking"])
+        assertTrue(CrewJobsPayload.build(CrewCv(fullName = "A"), false, emptyList(), "ts").containsKey("cvUpdatedAt"))
     }
 
     @Test

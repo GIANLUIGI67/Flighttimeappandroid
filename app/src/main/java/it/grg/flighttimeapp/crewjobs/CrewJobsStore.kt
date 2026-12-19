@@ -62,6 +62,7 @@ class CrewJobsStore private constructor(context: Context) {
             hoursEntries = CrewHours.merge(value.hoursEntries)
         )
         cv = clean
+        prefs.edit().putLong(KEY_CV_SAVED_AT, System.currentTimeMillis()).putBoolean(KEY_CV_DIRTY, true).apply()
         if (sync) syncProfile()
     }
 
@@ -103,7 +104,18 @@ class CrewJobsStore private constructor(context: Context) {
 
     /** Uploads the profile, but only after the cloud one has been read on this device (spec §4). */
     fun syncProfile() {
-        ensureCloudChecked { ok -> if (ok) CrewJobsCloud.syncProfile(cv, activelyLooking, categories) }
+        ensureCloudChecked { ok ->
+            if (!ok) return@ensureCloudChecked
+            // The CV goes up only when it was changed on this device since the last confirmed upload,
+            // so a toggle never re-sends an old CV over a newer one written by another device.
+            val dirty = prefs.getBoolean(KEY_CV_DIRTY, false)
+            val savedAt = prefs.getLong(KEY_CV_SAVED_AT, 0L)
+            CrewJobsCloud.syncProfile(if (dirty) cv else null, activelyLooking, categories) { done ->
+                if (done && dirty && prefs.getLong(KEY_CV_SAVED_AT, 0L) == savedAt) {
+                    prefs.edit().putBoolean(KEY_CV_DIRTY, false).apply()
+                }
+            }
+        }
     }
 
     private var checking = false
@@ -127,14 +139,24 @@ class CrewJobsStore private constructor(context: Context) {
         CrewJobsCloud.fetchProfile { remote ->
             if (remote != null) {
                 if (remote.exists) {
+                    val localSavedAt = prefs.getLong(KEY_CV_SAVED_AT, 0L).takeIf { it > 0L }
                     val d = CrewProfileRestore.decide(
-                        cv, activelyLooking, categories, remote.cv, remote.activelyLooking, remote.categories
+                        cv, localSavedAt, activelyLooking, categories,
+                        remote.cv, remote.cvUpdatedAt, remote.activelyLooking, remote.categories
                     )
                     val edit = prefs.edit()
-                    d.cv?.let { edit.putString(KEY_CV, gson.toJson(it)).remove(KEY_CV_LEGACY) }
+                    d.cv?.let {
+                        edit.putString(KEY_CV, gson.toJson(it)).remove(KEY_CV_LEGACY)
+                            .putLong(KEY_CV_SAVED_AT, remote.cvUpdatedAt ?: System.currentTimeMillis())
+                            .putBoolean(KEY_CV_DIRTY, false)
+                    }
+                    if (d.pushCv) edit.putBoolean(KEY_CV_DIRTY, true)
                     d.activelyLooking?.let { edit.putBoolean(KEY_LOOKING, it) }
                     d.categories?.let { cats -> edit.putStringSet(KEY_CATEGORIES, cats.map { it.raw }.toSet()) }
                     edit.apply()
+                } else if (!cv.isEmpty) {
+                    // No cloud copy yet: the local CV is the only one, upload it.
+                    prefs.edit().putBoolean(KEY_CV_DIRTY, true).apply()
                 }
                 prefs.edit().putBoolean(key, true).apply()
             }
@@ -286,6 +308,8 @@ class CrewJobsStore private constructor(context: Context) {
         private const val KEY_LOOKING = "crew_jobs_actively_looking_v1"
         private const val KEY_CATEGORIES = "crew_jobs_categories_v1"
         private const val KEY_CLOUD_CHECKED_PREFIX = "crew_jobs_cloud_checked_"
+        private const val KEY_CV_SAVED_AT = "crew_jobs_cv_saved_at_ms"
+        private const val KEY_CV_DIRTY = "crew_jobs_cv_dirty"
         private const val KEY_PHOTO_DOWNLOADED = "crew_jobs_photo_downloaded_path"
         const val PHOTO_SIZE = 600
 

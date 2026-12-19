@@ -29,18 +29,25 @@ object CrewJobsCloud {
         val cv: CrewCv,
         val activelyLooking: Boolean,
         val categories: Set<CrewJobCategory>,
-        val exists: Boolean = true
+        val exists: Boolean = true,
+        /** `cvUpdatedAt` in epoch milliseconds, null when absent. */
+        val cvUpdatedAt: Long? = null
     )
 
     fun uid(): String? = FirebaseAuth.getInstance().currentUser?.uid?.takeIf { it.isNotBlank() }
 
     private fun profileDoc(uid: String) = FirebaseFirestore.getInstance().collection("crew_jobs").document(uid)
 
-    fun syncProfile(cv: CrewCv, looking: Boolean, categories: Set<CrewJobCategory>) {
-        val uid = uid() ?: return
+    /** [cv] null = write only looking/categories. [onDone] gets true once the write is confirmed. */
+    fun syncProfile(cv: CrewCv?, looking: Boolean, categories: Set<CrewJobCategory>, onDone: (Boolean) -> Unit = {}) {
+        val uid = uid() ?: return onDone(false)
         val payload = CrewJobsPayload.build(cv, looking, categories, FieldValue.serverTimestamp())
         profileDoc(uid).set(payload, SetOptions.merge())
-            .addOnFailureListener { Log.w(TAG, "Profile sync failed: ${it.message}") }
+            .addOnSuccessListener { onDone(true) }
+            .addOnFailureListener {
+                Log.w(TAG, "Profile sync failed: ${it.message}")
+                onDone(false)
+            }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -53,7 +60,10 @@ object CrewJobsCloud {
                 val cv = CrewJobsPayload.parseCv(snap.get("cv") as? Map<String, Any?>)
                 val cats = (snap.get("categories") as? List<*>).orEmpty()
                     .mapNotNull { CrewJobCategory.fromRaw(it as? String) }.toSet()
-                onResult(RemoteProfile(cv, snap.getBoolean("activelyLooking") ?: false, cats))
+                onResult(RemoteProfile(
+                    cv, snap.getBoolean("activelyLooking") ?: false, cats,
+                    cvUpdatedAt = snap.getTimestamp("cvUpdatedAt")?.toDate()?.time
+                ))
             }
             .addOnFailureListener {
                 Log.w(TAG, "Profile fetch failed: ${it.message}")
