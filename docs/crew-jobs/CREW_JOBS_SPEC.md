@@ -152,8 +152,12 @@ it searches for every profile with `activelyLooking == true`.
   1234.5. Otherwise a comma or dot is the decimal mark (`1,5`, `12,50`, `1500.5`). Anything else is
   not a number. Logbook cells keep the import rule of §7.
 - **Cloud first:** neither app uploads the profile until it has read the cloud one on this device
-  (new install or new phone). It fills only what is still empty locally (CV; looking and
-  categories only when they are still off/empty). Offline: nothing is uploaded until it can read.
+  (new install or new phone). It fills only what is still empty locally, each item on its own:
+  the CV when the local one is empty, «actively looking» when it is still off here, the categories
+  when none are chosen here. Offline: nothing is uploaded until it can read (server read, not cache).
+  Every upload, including one made by an old local CV, waits for that read (founder review 19 Dec 2026).
+- **Numbers typed by people** also accept a leading decimal mark (".5" = 0.5) on both apps; hours are
+  always written with a dot, whatever the phone's language.
 - **Hours on save (both apps):** rows with a blank type or hours ≤ 0 are dropped, types upper case,
   same type + position merged, sorted by type then CPT, FO, SO, CC, OTHER. Override ≤ 0 = none.
   «Replace my hours» on import also clears the override.

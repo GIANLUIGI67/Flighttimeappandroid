@@ -51,8 +51,6 @@ class CrewJobsStore private constructor(context: Context) {
             prefs.edit().putString(KEY_CV, gson.toJson(value)).apply()
         }
 
-    val hasLocalCv: Boolean get() = prefs.contains(KEY_CV) || prefs.contains(KEY_CV_LEGACY)
-
     /** Saves the CV (lists cleaned, hours merged) and syncs it when signed in. */
     fun saveCv(value: CrewCv, sync: Boolean = true) {
         val clean = value.copy(
@@ -103,41 +101,62 @@ class CrewJobsStore private constructor(context: Context) {
             syncProfile()
         }
 
+    /** Uploads the profile, but only after the cloud one has been read on this device (spec §4). */
     fun syncProfile() {
-        // Never push an empty local profile over a cloud copy that has not been read yet (new device).
-        if (!hasLocalCv && !prefs.getBoolean(KEY_RESTORED, false)) return
-        CrewJobsCloud.syncProfile(cv, activelyLooking, categories)
+        ensureCloudChecked { ok -> if (ok) CrewJobsCloud.syncProfile(cv, activelyLooking, categories) }
+    }
+
+    private var checking = false
+    private val afterCheck = mutableListOf<(Boolean) -> Unit>()
+
+    /**
+     * Reads `crew_jobs/{uid}` once per account on this device (new install or new phone) and fills
+     * whatever is still empty here: CV, «I am actively looking» and categories, each on its own.
+     * [done] gets false when it could not be read (offline, not signed in): nothing is uploaded then,
+     * so an empty or old local profile can never overwrite the cloud one. Same rule as iOS.
+     */
+    fun ensureCloudChecked(done: (Boolean) -> Unit) {
+        val uid = CrewJobsCloud.uid() ?: return done(false)
+        val key = KEY_CLOUD_CHECKED_PREFIX + uid
+        if (prefs.getBoolean(key, false)) return done(true)
+        synchronized(afterCheck) {
+            afterCheck.add(done)
+            if (checking) return
+            checking = true
+        }
+        CrewJobsCloud.fetchProfile { remote ->
+            if (remote != null) {
+                if (remote.exists) {
+                    val d = CrewProfileRestore.decide(
+                        cv, activelyLooking, categories, remote.cv, remote.activelyLooking, remote.categories
+                    )
+                    val edit = prefs.edit()
+                    d.cv?.let { edit.putString(KEY_CV, gson.toJson(it)).remove(KEY_CV_LEGACY) }
+                    d.activelyLooking?.let { edit.putBoolean(KEY_LOOKING, it) }
+                    d.categories?.let { cats -> edit.putStringSet(KEY_CATEGORIES, cats.map { it.raw }.toSet()) }
+                    edit.apply()
+                }
+                prefs.edit().putBoolean(key, true).apply()
+            }
+            val callbacks = synchronized(afterCheck) {
+                checking = false
+                afterCheck.toList().also { afterCheck.clear() }
+            }
+            callbacks.forEach { it(remote != null) }
+        }
     }
 
     /**
-     * New device / reinstall: when nothing is stored locally, take the CV, the looking toggle and the
-     * categories from `crew_jobs/{uid}` once, then download the CV photo if it is missing.
+     * New device / reinstall: reads the cloud profile once (see [ensureCloudChecked]), then downloads
+     * the CV photo if it is missing, or uploads one picked while offline.
      */
     fun restoreFromCloudIfNeeded(onChanged: () -> Unit) {
-        if (!hasLocalCv && !prefs.getBoolean(KEY_RESTORED, false)) {
-            CrewJobsCloud.fetchProfile { remote ->
-                if (remote == null) return@fetchProfile
-                prefs.edit().putBoolean(KEY_RESTORED, true).apply()
-                // Looking/categories set before this answer arrived are kept; a missing doc resets nothing.
-                val d = CrewProfileRestore.decide(
-                    hasLocalCv, activelyLooking, categories,
-                    remote.exists, remote.cv, remote.activelyLooking, remote.categories
-                )
-                d.cv?.let { cv = it }
-                if (d.activelyLooking != null && d.categories != null) {
-                    prefs.edit()
-                        .putBoolean(KEY_LOOKING, d.activelyLooking)
-                        .putStringSet(KEY_CATEGORIES, d.categories.map { it.raw }.toSet())
-                        .apply()
-                }
-                if (d.pushLocal) syncProfile()
+        ensureCloudChecked { ok ->
+            if (ok) {
                 downloadPhotoIfMissing(onChanged)
-                onChanged()
+                if (photoFile.exists() && cv.photoStoragePath.isEmpty()) uploadPhoto(onChanged)
             }
-        } else {
-            downloadPhotoIfMissing(onChanged)
-            // A photo picked while offline is uploaded once a Firebase user exists.
-            if (photoFile.exists() && cv.photoStoragePath.isEmpty()) uploadPhoto(onChanged)
+            onChanged()
         }
     }
 
@@ -266,7 +285,7 @@ class CrewJobsStore private constructor(context: Context) {
         private const val KEY_ARCHIVE = "crew_jobs_archive_meta_v1"
         private const val KEY_LOOKING = "crew_jobs_actively_looking_v1"
         private const val KEY_CATEGORIES = "crew_jobs_categories_v1"
-        private const val KEY_RESTORED = "crew_jobs_cloud_restored_v1"
+        private const val KEY_CLOUD_CHECKED_PREFIX = "crew_jobs_cloud_checked_"
         private const val KEY_PHOTO_DOWNLOADED = "crew_jobs_photo_downloaded_path"
         const val PHOTO_SIZE = 600
 

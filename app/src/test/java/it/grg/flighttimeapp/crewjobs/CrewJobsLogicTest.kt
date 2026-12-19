@@ -182,26 +182,42 @@ class CrewJobsLogicTest {
     }
 
     @Test
-    fun restoreKeepsLocalLookingWhenCloudDocMissingOrLate() {
-        val cats = setOf(CrewJobCategory.values().first())
-        // Fresh install, looking turned on before the read returned, cloud has no document.
-        val missing = CrewProfileRestore.decide(false, true, cats, false, CrewCv(), false, emptySet())
-        assertNull(missing.activelyLooking)
-        assertNull(missing.categories)
-        assertNull(missing.cv)
-        assertEquals(true, missing.pushLocal)
-        // Nothing changed locally and no document: nothing to do.
-        val idle = CrewProfileRestore.decide(false, false, emptySet(), false, CrewCv(), false, emptySet())
-        assertEquals(CrewProfileRestore.Decision(null, null, null, false), idle)
-        // Local defaults: take the cloud values.
-        val remoteCv = CrewCv(fullName = "Jane")
-        val take = CrewProfileRestore.decide(false, false, emptySet(), true, remoteCv, true, cats)
-        assertEquals(CrewProfileRestore.Decision(remoteCv, true, cats, false), take)
-        // Local toggled on, cloud says off: keep local and push it.
-        val keep = CrewProfileRestore.decide(false, true, emptySet(), true, remoteCv, false, emptySet())
-        assertEquals(CrewProfileRestore.Decision(remoteCv, null, null, true), keep)
-        // A local CV is never replaced.
-        assertNull(CrewProfileRestore.decide(true, false, emptySet(), true, remoteCv, true, cats).cv)
+    fun restoreDecidesEachItemOnItsOwn() {
+        val fo = setOf(CrewJobCategory.fromRaw("firstOfficer")!!)
+        val cpt = setOf(CrewJobCategory.fromRaw("captain")!!)
+        val jane = CrewCv(fullName = "Jane")
+        // Everything still default here: take the cloud values.
+        assertEquals(
+            CrewProfileRestore.Decision(jane, true, fo),
+            CrewProfileRestore.decide(CrewCv(), false, emptySet(), jane, true, fo)
+        )
+        // Looking turned on before the read returned: the cloud categories still come in.
+        assertEquals(
+            CrewProfileRestore.Decision(jane, null, fo),
+            CrewProfileRestore.decide(CrewCv(), true, emptySet(), jane, false, fo)
+        )
+        // Categories chosen here: kept, while the cloud «looking» is taken.
+        assertEquals(
+            CrewProfileRestore.Decision(null, true, null),
+            CrewProfileRestore.decide(CrewCv(), false, cpt, CrewCv(), true, fo)
+        )
+        // A local CV with content is never replaced; an empty saved one is.
+        assertNull(CrewProfileRestore.decide(CrewCv(fullName = "Local"), false, emptySet(), jane, false, emptySet()).cv)
+        assertEquals(jane, CrewProfileRestore.decide(CrewCv(), false, emptySet(), jane, false, emptySet()).cv)
+        // An empty cloud changes nothing.
+        assertEquals(
+            CrewProfileRestore.Decision(null, null, null),
+            CrewProfileRestore.decide(CrewCv(), false, emptySet(), CrewCv(), false, emptySet())
+        )
+    }
+
+    @Test
+    fun parseNumberMatchesIos() {
+        assertEquals(0.5, CrewHours.parseNumber(".5")!!, 0.0)
+        assertEquals(0.5, CrewHours.parseNumber(",5")!!, 0.0)
+        assertNull(CrewHours.parseNumber("1."))
+        assertNull(CrewHours.parseNumber("."))
+        assertEquals("4500.0", CrewHours.format1(4500.0))
     }
 
     @Test

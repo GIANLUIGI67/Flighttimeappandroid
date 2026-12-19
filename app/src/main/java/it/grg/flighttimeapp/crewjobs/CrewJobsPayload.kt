@@ -124,36 +124,28 @@ object CrewJobsPayload {
 }
 
 /**
- * What a first cloud read (`crew_jobs/{uid}`, new device or reinstall) may change locally. The CV is
- * taken only when nothing is stored locally; looking/categories only while the local ones are still at
- * their defaults (looking off, no categories), so a toggle made before the read returns is kept. A
- * missing document never resets anything. [pushLocal]: the local choices differ from the cloud and
- * must be written now that the read is done.
+ * What the first cloud read on this device (`crew_jobs/{uid}`, new install or new phone) fills in
+ * locally (spec §4, «Cloud first»). Each item is decided on its own, same rule as iOS
+ * `CrewCvLogic.restoreDecision`: the CV only when the local one is empty, «actively looking» only when
+ * it is still off here, the categories only when none are chosen here. null = keep the local value.
  */
 object CrewProfileRestore {
     data class Decision(
         val cv: CrewCv?,
         val activelyLooking: Boolean?,
-        val categories: Set<CrewJobCategory>?,
-        val pushLocal: Boolean
+        val categories: Set<CrewJobCategory>?
     )
 
     fun decide(
-        hasLocalCv: Boolean,
+        localCv: CrewCv,
         localLooking: Boolean,
         localCategories: Set<CrewJobCategory>,
-        remoteExists: Boolean,
         remoteCv: CrewCv,
         remoteLooking: Boolean,
         remoteCategories: Set<CrewJobCategory>
-    ): Decision {
-        val localIsDefault = !localLooking && localCategories.isEmpty()
-        if (!remoteExists) return Decision(null, null, null, pushLocal = !localIsDefault)
-        val cv = if (!hasLocalCv && !remoteCv.isEmpty) remoteCv else null
-        return if (localIsDefault) {
-            Decision(cv, remoteLooking, remoteCategories, pushLocal = false)
-        } else {
-            Decision(cv, null, null, pushLocal = localLooking != remoteLooking || localCategories != remoteCategories)
-        }
-    }
+    ): Decision = Decision(
+        cv = if (localCv.isEmpty && !remoteCv.isEmpty) remoteCv else null,
+        activelyLooking = if (!localLooking && remoteLooking) true else null,
+        categories = if (localCategories.isEmpty() && remoteCategories.isNotEmpty()) remoteCategories else null
+    )
 }

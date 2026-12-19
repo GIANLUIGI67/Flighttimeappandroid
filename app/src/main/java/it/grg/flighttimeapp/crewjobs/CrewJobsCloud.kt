@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import java.io.File
@@ -45,7 +46,8 @@ object CrewJobsCloud {
     @Suppress("UNCHECKED_CAST")
     fun fetchProfile(onResult: (RemoteProfile?) -> Unit) {
         val uid = uid() ?: return onResult(null)
-        profileDoc(uid).get()
+        // Server only: a cached copy is not proof of what the cloud holds (same as iOS).
+        profileDoc(uid).get(Source.SERVER)
             .addOnSuccessListener { snap ->
                 if (!snap.exists()) return@addOnSuccessListener onResult(RemoteProfile(CrewCv(), false, emptySet(), exists = false))
                 val cv = CrewJobsPayload.parseCv(snap.get("cv") as? Map<String, Any?>)
