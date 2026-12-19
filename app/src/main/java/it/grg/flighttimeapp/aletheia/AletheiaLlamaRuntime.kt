@@ -113,6 +113,11 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
             val promptTokens = AletheiaLlamaNative.nativeCompletionInit(
                 context, batch, prompt, /* formatChat = */ true, nLen
             )
+            if (promptTokens < 0) {
+                // Prompt too long for the context window: refused natively, no answer rather than a crash.
+                AletheiaLlamaNative.nativeKvClear(context)
+                return@withContext ""
+            }
             val ncur = AletheiaLlamaNative.IntVar(promptTokens)
             // 19/12/2026: the native loop stops at position n_len, and positions start after the prompt.
             // Passing nLen (220) made every answer empty once the prompt exceeded 220 tokens (it is ~420).
@@ -153,7 +158,8 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
 
         /**
          * Absolute KV position at which generation stops: the prompt plus at most [maxTokens] new tokens
-         * (clamped to 16..512), never past the context window.
+         * (clamped to 16..512), never past the context window. A prompt that does not leave 16 tokens of room
+         * never reaches here: nativeCompletionInit refuses it with -1 (the result for such a prompt is unused).
          */
         fun generationLimit(promptTokens: Int, maxTokens: Int, nCtx: Int): Int {
             val newTokens = maxTokens.coerceIn(16, 512)

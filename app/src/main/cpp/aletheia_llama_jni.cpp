@@ -174,6 +174,14 @@ Java_it_grg_flighttimeapp_aletheia_AletheiaLlamaNative_nativeCompletionInit(
     if (n_kv_req > n_ctx) {
         LOGe("n_kv_req (%zu) > n_ctx (%u)", n_kv_req, n_ctx);
     }
+    // 19/12/2026: the batch holds n_ctx tokens. A prompt that leaves no room for at least 16 new tokens
+    // is refused here (-1) instead of overflowing the batch or failing llama_decode.
+    if (tokens_list.size() + 16 > (size_t)n_ctx) {
+        LOGe("prompt too long: %zu tokens, n_ctx %u", tokens_list.size(), n_ctx);
+        common_batch_clear(*batch);
+        env->ReleaseStringUTFChars(jtext, text);
+        return -1;
+    }
 
     common_batch_clear(*batch);
     for (size_t i = 0; i < tokens_list.size(); i++) {
