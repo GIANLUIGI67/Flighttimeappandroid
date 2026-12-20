@@ -76,7 +76,8 @@ object AletheiaAnswerFormatter {
         text = vendorNames.replace(text, "Aletheia")
         text = text.trim().removePrefix("assistant").trim()
         if (text.isBlank()) return null
-        val cleaned = sanitize(text, forOnline = false)
+        // PR-4: never show aircraft registrations (HZ-/VP-) or MSN numbers to users.
+        val cleaned = sanitize(text, forOnline = false).let { FiltroMatricole.pulisci(it).first ?: it }
         if (cleaned.isBlank() || cleaned == gracefulDegradedMessage(false)) return null
         if (looksLikeDecodeLoop(cleaned)) return null
         return cleaned
