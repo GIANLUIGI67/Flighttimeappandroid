@@ -26,10 +26,11 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
     private val runLoop = Executors.newSingleThreadExecutor { r ->
         thread(start = false, name = "Aletheia-Llama") {
             try {
-                System.loadLibrary("aletheia_llama")
+                // 20/12/2026: dotprod build when every core has asimddp, base build otherwise or on failure.
+                val lib = AletheiaNativeLibrary.load()
                 AletheiaLlamaNative.nativeBackendInit()
                 libraryOk.set(true)
-                Log.i(TAG, AletheiaLlamaNative.nativeSystemInfo())
+                Log.i(TAG, "[$lib] " + AletheiaLlamaNative.nativeSystemInfo())
             } catch (t: Throwable) {
                 libraryOk.set(false)
                 Log.e(TAG, "Failed to load aletheia_llama native library", t)
@@ -57,6 +58,9 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
     }
 
     override suspend fun probeNative(): Boolean = withContext(runLoop) { libraryOk.get() }
+
+    /** Native library loaded in this process (aletheia_llama or aletheia_llama_dotprod), null if none. */
+    fun loadedLibrary(): String? = AletheiaNativeLibrary.loaded
 
     override suspend fun ensureLoaded(path: String, nCtx: Int): Boolean =
         withContext(runLoop) {

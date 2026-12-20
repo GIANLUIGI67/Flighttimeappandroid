@@ -146,6 +146,13 @@ android {
         }
     }
 
+    // 20/12/2026: :aletheia-llama-dotprod packages its own copy of the NDK libc++_shared.so (same NDK, same bytes).
+    packaging {
+        jniLibs {
+            pickFirsts += "lib/*/libc++_shared.so"
+        }
+    }
+
     testOptions {
         // android.util.Log & co. return defaults in JVM unit tests instead of throwing.
         unitTests.isReturnDefaultValues = true
@@ -165,6 +172,10 @@ kotlin {
 }
 
 dependencies {
+    // 20/12/2026: second arm64-v8a llama library built for armv8.2-a+dotprod, chosen at runtime.
+    if (project.findProperty("aletheiaSkipNative") != "true") {
+        implementation(project(":aletheia-llama-dotprod"))
+    }
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)

@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "FlightTimeApp"
 include(":app")
 include(":aletheia_model")
+include(":aletheia-llama-dotprod")

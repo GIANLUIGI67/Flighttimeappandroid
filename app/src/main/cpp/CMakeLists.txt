@@ -32,10 +32,15 @@ else()
     FetchContent_MakeAvailable(llama)
 endif()
 
-add_library(aletheia_llama SHARED aletheia_llama_jni.cpp)
+# 20/12/2026: the same sources are built twice for arm64-v8a. The app module builds the base library
+# (armv8-a); the :aletheia-llama-dotprod module builds aletheia_llama_dotprod with GGML_CPU_ARM_ARCH=armv8.2-a+dotprod.
+set(ALETHEIA_LIB_NAME aletheia_llama CACHE STRING "Name of the JNI library (aletheia_llama or aletheia_llama_dotprod)")
+message(STATUS "Aletheia: library ${ALETHEIA_LIB_NAME}, GGML_CPU_ARM_ARCH=")
+
+add_library(${ALETHEIA_LIB_NAME} SHARED aletheia_llama_jni.cpp)
 
 # Headers come from the llama / common targets when available.
-target_link_libraries(aletheia_llama
+target_link_libraries(${ALETHEIA_LIB_NAME}
         llama
         common
         android
@@ -43,4 +48,4 @@ target_link_libraries(aletheia_llama
 
 # Google Play (obbligo dal 01/11/2025): le librerie native devono supportare pagine di memoria da 16 KB.
 # NDK 27 allinea ancora a 4 KB: forziamo i segmenti caricabili a 16 KB.
-target_link_options(aletheia_llama PRIVATE "-Wl,-z,max-page-size=16384")
+target_link_options(${ALETHEIA_LIB_NAME} PRIVATE "-Wl,-z,max-page-size=16384")
