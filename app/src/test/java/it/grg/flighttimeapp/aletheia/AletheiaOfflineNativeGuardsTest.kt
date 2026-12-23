@@ -385,4 +385,68 @@ class AletheiaOfflineNativeGuardsTest {
         assertTrue(done.contains("Sectors/legs planned: 2"))
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(done))
     }
+
+    @Test
+    fun plannedFinish_isNotUsedAsReportStart() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "GACA, report time TBD, current time 11:00, planned finish 20:00, 2 sectors",
+            "en"
+        )!!
+        assertFalse(
+            "planned finish must not become the report start, got:\n$a",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a)
+        )
+        assertFalse(a.contains("20:00") && a.contains("Reference maximum FDP"))
+        assertTrue(a.contains("start", ignoreCase = true) || a.contains("report", ignoreCase = true))
+    }
+
+    @Test
+    fun italianOraCurrentAlternatives_doNotInvalidateReportTime() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "GACA, inizio servizio alle 09:00, ora 11:00 oppure 12:00, 2 settori",
+            "it"
+        )!!
+        assertFalse(
+            "must keep 09:00 as start and clarify current, got:\n$a",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a)
+        )
+        assertTrue(a.contains("attuale", ignoreCase = true) || a.contains("current", ignoreCase = true))
+        assertFalse(a.contains("inizio duty/report") && !a.contains("09:00"))
+    }
+
+    @Test
+    fun reportCorrection_keepsPendingCurrentAmbiguity() {
+        val prior = "GACA, report time 08:00, now 10:00 or 11:00, 2 sectors"
+        val ask = AletheiaOfflineNativeGuards.reply(prior, "en")!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
+        val corrected = AletheiaOfflineNativeGuards.reply(
+            "Report time 09:00",
+            "en",
+            listOf(prior)
+        )!!
+        assertFalse(
+            "correcting report time must not drop current-time clarification, got:\n$corrected",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(corrected)
+        )
+        assertTrue(corrected.contains("current", ignoreCase = true) || corrected.contains("ora", ignoreCase = true))
+    }
+
+    @Test
+    fun labeledNowFollowup_afterCompleteCalc_keepsKnownInputs() {
+        val prior = "GACA, report time 08:00 local, total 2 sectors"
+        val first = AletheiaOfflineNativeGuards.reply(prior, "en")!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
+        val withNow = AletheiaOfflineNativeGuards.reply(
+            "Now 11:00",
+            "en",
+            listOf(prior)
+        )!!
+        assertTrue(
+            "labeled Now follow-up must keep GACA/08:00/2 sectors, got:\n$withNow",
+            withNow.contains("Regulation: GACA")
+        )
+        assertTrue(withNow.contains("08:00"))
+        assertTrue(withNow.contains("Sectors/legs planned: 2"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(withNow))
+    }
 }

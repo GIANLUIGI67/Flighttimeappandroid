@@ -235,6 +235,10 @@ object AletheiaOfflineNativeGuards {
             """\b(?:$REPORT_CLOCK_CUE|start|inizio)\b"""
         ).containsMatchIn(current.lowercase())
 
+        val labeledCurrentCue = Regex(
+            """\b(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?=\s*[:=]?\s*\d))\b"""
+        ).containsMatchIn(current.lowercase())
+
         val clarifiesStart = clar.startMinutes != null &&
             "start" !in clar.issues &&
             clar.sectors == null &&
@@ -251,13 +255,15 @@ object AletheiaOfflineNativeGuards {
             clar.startMinutes == null &&
             clar.sectors == null &&
             clar.regulation == null &&
-            "current" in base.issues &&
+            labeledCurrentCue &&
+            (base.currentMinutes == null || "current" in base.issues) &&
             base.startMinutes != null &&
             "start" !in base.issues
 
         // Bare "07:00" → current only when the calculator asked to clarify current time.
         val bareClockAsCurrent = !clarifiesStart &&
             !labeledStartCue &&
+            !labeledCurrentCue &&
             clar.startMinutes != null &&
             "start" !in clar.issues &&
             clar.currentMinutes == null &&
@@ -270,8 +276,15 @@ object AletheiaOfflineNativeGuards {
         return when {
             clarifiesStart -> {
                 val start = clar.start!!
-                "$label, report time %02d:%02d local, total $sectors sectors"
+                val basePrompt = "$label, report time %02d:%02d local, total $sectors sectors"
                     .format(start.first, start.second)
+                if ("current" !in base.issues) return basePrompt
+                // Keep pending current-time alternatives from the prior turn.
+                val currentBit = Regex(
+                    """\b(?:now|current(?:\s*time)?|adesso|ora(?:\s+attuale)?|ora(?=\s*\d))\b[\s:=]*\d[\d:.apm\s]*(?:\s*(?:or|oppure|/)\s*\d[\d:.apm\s]*)?""",
+                    RegexOption.IGNORE_CASE
+                ).find(prior)?.value
+                if (currentBit != null) "$basePrompt, $currentBit" else "$basePrompt, current time 00:00 or 00:01"
             }
             clarifiesCurrent || bareClockAsCurrent -> {
                 val start = base.start!!
@@ -402,8 +415,12 @@ object AletheiaOfflineNativeGuards {
         """(?:duty(?:\s+(?:start|starts|started))?|report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|servizio)"""
     private val DUTY_EXPLICIT_START_LABEL =
         """(?:report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa])"""
-    // Bare Italian "ora" means "hour/time" (as in "ora locale"), not "current time".
-    private val DUTY_NOW_LABEL = """(?:now|current(?:\s*time)?|adesso|ora\s+attuale)"""
+    // Italian: "ora 11:00" = current time; "ora locale" after a clock is only a timezone filler.
+    // No digit lookahead — matching runs on the text *before* the clock token.
+    private val DUTY_NOW_LABEL =
+        """(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?!\s+locale))"""
+    private val DUTY_FINISH_LABEL =
+        """(?:(?:planned\s+)?(?:finish|end)|landing|arrival|arrivo|fine|termine)"""
     private val DUTY_SECTOR_LABEL =
         """(?:sectors?|segments?|seg|legs?|flights?|tratt[ae]|tapp[ae]|settor[ei])"""
     // Allow compounds such as "time was" / "time at".
@@ -546,6 +563,9 @@ object AletheiaOfflineNativeGuards {
                         -1
                     }
                 }
+                Regex("""\b$DUTY_FINISH_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
+                    // Planned finish / end times are not duty starts.
+                }
                 Regex("""\b$DUTY_NOW_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
                     currents += dutyClock(token) ?: -1
                 }
@@ -565,7 +585,6 @@ object AletheiaOfflineNativeGuards {
         val orAltBare = mutableSetOf<Int>()
         if (starts.isNotEmpty() || currents.isNotEmpty()) {
             // "09:00 or 07:00" alternatives attach to the preceding labelled field (start vs now).
-            // Prefer the field of the nearest preceding clock assignment, not a later "ora" filler.
             for ((token, range) in bare) {
                 val before = low.substring(0, range.first)
                 if (!Regex("""\b(?:or|oppure|/)\s*$""").containsMatchIn(before)) continue
@@ -583,9 +602,19 @@ object AletheiaOfflineNativeGuards {
             // Otherwise do not merge bare tokens (avoids FAR 117 → 01:17).
         }
         if (starts.isEmpty() && Regex("""\b$DUTY_EXPLICIT_START_LABEL\b""").containsMatchIn(low)) {
-            // Recover unassigned bare clocks after "report time was …" when a current time is also present.
+            // Recover only bare clocks that sit next to a start label (not a planned finish).
             val leftover = bare.mapNotNull { (token, range) ->
-                if (range.first in orAltBare) null else dutyClock(token)
+                if (range.first in orAltBare) return@mapNotNull null
+                val before = low.substring(0, range.first)
+                val after = low.substring(range.last + 1)
+                val adjacentStart =
+                    Regex("""\b$DUTY_START_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) ||
+                        Regex("""^[ \t]*(?:local|locale)?[ \t]*$DUTY_START_LABEL\b""").containsMatchIn(after)
+                if (!adjacentStart) return@mapNotNull null
+                if (Regex("""\b$DUTY_FINISH_LABEL\b""").containsMatchIn(before.takeLast(48))) {
+                    return@mapNotNull null
+                }
+                dutyClock(token)
             }
             if (leftover.size == 1) starts += leftover[0] else if (leftover.isNotEmpty()) starts += -1
         } else if (starts.isEmpty() && currents.isEmpty()) {
