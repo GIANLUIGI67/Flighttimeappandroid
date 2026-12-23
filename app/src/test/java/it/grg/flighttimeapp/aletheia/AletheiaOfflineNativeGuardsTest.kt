@@ -486,4 +486,77 @@ class AletheiaOfflineNativeGuardsTest {
         )
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
     }
+
+    @Test
+    fun newDutyRequest_doesNotReuseOldPlanSectors() {
+        val old = "GACA, report time 08:00 local, total 2 sectors"
+        val newAsk = "Calculate my EASA duty"
+        val first = AletheiaOfflineNativeGuards.reply(newAsk, "en", listOf(old))!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
+        val clarified = AletheiaOfflineNativeGuards.reply(
+            "Report time 09:00",
+            "en",
+            listOf(old, newAsk)
+        )!!
+        assertFalse(
+            "new EASA duty must ask for sectors, not reuse GACA 2-sector plan, got:\n$clarified",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(clarified)
+        )
+        assertTrue(
+            clarified.contains("sector", ignoreCase = true) ||
+                clarified.contains("EASA", ignoreCase = true)
+        )
+        assertFalse(clarified.contains("Regulation: GACA"))
+    }
+
+    @Test
+    fun sectorCorrection_withClocks_usesNewSectorCount() {
+        val root = "GACA, report time 08:00, now 10:00 or 11:00, 2 sectors"
+        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
+        val done = AletheiaOfflineNativeGuards.reply(
+            "Report time 09:00, 3 sectors, now 11:00",
+            "en",
+            listOf(root)
+        )!!
+        assertTrue(
+            "must use corrected 3 sectors, got:\n$done",
+            done.contains("Sectors/legs planned: 3")
+        )
+        assertTrue(done.contains("09:00"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(done))
+    }
+
+    @Test
+    fun invalidLabeledReportCorrection_asksAgain() {
+        val prior = "GACA, report time 08:00, current time 10:00, 2 sectors"
+        val first = AletheiaOfflineNativeGuards.reply(prior, "en")!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
+        val bad = AletheiaOfflineNativeGuards.reply(
+            "Report time 25:00, now 11:00",
+            "en",
+            listOf(prior)
+        )!!
+        assertFalse(
+            "invalid report time must not keep 08:00 and complete, got:\n$bad",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bad)
+        )
+        assertTrue(
+            bad.contains("report", ignoreCase = true) ||
+                bad.contains("start", ignoreCase = true) ||
+                bad.contains("inizio", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun bareClock_whenBothClocksAmbiguous_doesNotResolveBoth() {
+        val root = "GACA, report time 08:00 or 09:00, current time 10:00 or 11:00, 2 sectors"
+        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
+        val bare = AletheiaOfflineNativeGuards.reply("11:00", "en", listOf(root))!!
+        assertFalse(
+            "bare 11:00 must not clear both clock ambiguities, got:\n$bare",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bare)
+        )
+    }
 }

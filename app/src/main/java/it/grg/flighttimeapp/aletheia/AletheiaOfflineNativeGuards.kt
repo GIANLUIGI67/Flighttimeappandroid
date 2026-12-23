@@ -213,10 +213,15 @@ object AletheiaOfflineNativeGuards {
         """\b(?:now|current(?:\s*time)?|adesso|ora(?:\s+attuale)?|ora(?=\s*\d))\b[\s:=]*\d[\d:.apm\s]*(?:\s*(?:or|oppure|/)\s*\d[\d:.apm\s]*)?""",
         RegexOption.IGNORE_CASE
     )
+    // Inline report-clock cue — REPORT_CLOCK_CUE is declared later in this object.
+    private val START_ALT_PHRASE = Regex(
+        """\b(?:report(?:ing)?\s*(?:time|at)|start|inizio)\b[\s:=]*\d[\d:.apm\s]*(?:\s*(?:or|oppure|/)\s*\d[\d:.apm\s]*)?""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
-     * Rebuild a clean duty prompt from the initiating request plus later field corrections,
-     * so multi-turn clarifications do not reintroduce conflicting or-alts from history.
+     * Rebuild a clean duty prompt from the most recent duty request plus later field
+     * corrections, so multi-turn clarifications do not reuse an older plan or or-alts.
      */
     private fun resolveAmbiguousFieldClarification(
         current: String,
@@ -226,10 +231,20 @@ object AletheiaOfflineNativeGuards {
         val history = previousUserQuestions.takeLast(6)
         if (history.isEmpty()) return null
 
-        val initIdx = history.indexOfLast {
-            val p = parseDutyInput(it.lowercase())
-            p.regulation != null && p.sectors != null &&
-                "regulation" !in p.issues && "num_sectors" !in p.issues
+        // Most recent duty *request*, even if incomplete. Complete plans such as
+        // "GACA, report time 16:40, 2 sectors" strip to a field-fragment shape after
+        // quantity/filler removal, so also accept a fully parsed reg+sectors turn.
+        val initIdx = history.indexOfLast { msg ->
+            val p = parseDutyInput(msg.lowercase())
+            val completePlan = p.regulation != null &&
+                p.sectors != null &&
+                "regulation" !in p.issues &&
+                "num_sectors" !in p.issues
+            val dutyAsk = !calculatorFieldFragment(msg) && (
+                calculatorRequestDomain(msg) == "duty" ||
+                    DUTY_INTENT.containsMatchIn(msg.lowercase())
+                )
+            dutyAsk || completePlan
         }
         if (initIdx < 0) return null
 
@@ -239,7 +254,10 @@ object AletheiaOfflineNativeGuards {
         var currentMinutes: Int? = null
         var startIssue = false
         var currentIssue = false
+        var sectorIssue = false
         var currentAltText: String? = null
+        var startAltText: String? = null
+        var bareBothAmbiguous = false
 
         fun apply(msg: String, clarification: Boolean) {
             val p = parseDutyInput(msg.lowercase())
@@ -248,18 +266,40 @@ object AletheiaOfflineNativeGuards {
             val labeledCurrent = Regex(
                 """\b(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?=\s*[:=]?\s*\d))\b"""
             ).containsMatchIn(msg.lowercase())
+            val startOpen = startIssue
+            val currentOpen = currentIssue
 
             if (!clarification) {
                 regulation = p.regulation
-                sectors = p.sectors
+                when {
+                    p.sectors != null && "num_sectors" !in p.issues -> {
+                        sectors = p.sectors
+                        sectorIssue = false
+                    }
+                    "num_sectors" in p.issues -> {
+                        sectors = null
+                        sectorIssue = true
+                    }
+                    else -> {
+                        sectors = null
+                        sectorIssue = p.regulation != null // duty named but sectors missing
+                    }
+                }
                 when {
                     p.startMinutes != null && "start" !in p.issues -> {
                         startMinutes = p.startMinutes
                         startIssue = false
+                        startAltText = null
                     }
                     "start" in p.issues -> {
                         startMinutes = null
                         startIssue = true
+                        startAltText = START_ALT_PHRASE.find(msg)?.value
+                    }
+                    else -> {
+                        startMinutes = null
+                        startIssue = false
+                        startAltText = null
                     }
                 }
                 when {
@@ -273,46 +313,67 @@ object AletheiaOfflineNativeGuards {
                         currentIssue = true
                         currentAltText = CURRENT_ALT_PHRASE.find(msg)?.value
                     }
+                    else -> {
+                        currentMinutes = null
+                        currentIssue = false
+                        currentAltText = null
+                    }
                 }
                 return
             }
 
-            if (p.startMinutes != null && "start" !in p.issues && labeledStart) {
+            if (p.regulation != null && "regulation" !in p.issues) regulation = p.regulation
+            if (p.sectors != null && "num_sectors" !in p.issues) {
+                sectors = p.sectors
+                sectorIssue = false
+            } else if ("num_sectors" in p.issues) {
+                sectors = null
+                sectorIssue = true
+            }
+
+            if (labeledStart && "start" in p.issues) {
+                startMinutes = null
+                startIssue = true
+                startAltText = START_ALT_PHRASE.find(msg)?.value ?: startAltText
+            } else if (p.startMinutes != null && "start" !in p.issues && labeledStart) {
                 startMinutes = p.startMinutes
                 startIssue = false
-            } else if (
-                startIssue &&
+                startAltText = null
+            }
+
+            if (labeledCurrent && "current" in p.issues) {
+                currentMinutes = null
+                currentIssue = true
+                currentAltText = CURRENT_ALT_PHRASE.find(msg)?.value ?: currentAltText
+            } else if (p.currentMinutes != null && "current" !in p.issues && labeledCurrent) {
+                currentMinutes = p.currentMinutes
+                currentIssue = false
+                currentAltText = null
+            }
+
+            val bareClock = !labeledStart &&
                 !labeledCurrent &&
                 p.startMinutes != null &&
                 "start" !in p.issues &&
                 p.currentMinutes == null &&
                 p.sectors == null &&
                 p.regulation == null
-            ) {
-                // Bare "07:00" answering which report time applies.
-                startMinutes = p.startMinutes
-                startIssue = false
-            }
-            if (p.currentMinutes != null && "current" !in p.issues && labeledCurrent) {
-                currentMinutes = p.currentMinutes
-                currentIssue = false
-                currentAltText = null
-            } else if (
-                currentIssue &&
-                !startIssue &&
-                !labeledStart &&
-                !labeledCurrent &&
-                p.startMinutes != null &&
-                "start" !in p.issues &&
-                p.currentMinutes == null &&
-                p.sectors == null &&
-                p.regulation == null &&
-                startMinutes != null
-            ) {
-                // Bare clock answering a pending current-time clarification.
-                currentMinutes = p.startMinutes
-                currentIssue = false
-                currentAltText = null
+
+            if (bareClock) {
+                when {
+                    // Do not guess when both clocks still need clarification.
+                    startOpen && currentOpen -> bareBothAmbiguous = true
+                    startOpen -> {
+                        startMinutes = p.startMinutes
+                        startIssue = false
+                        startAltText = null
+                    }
+                    currentOpen && startMinutes != null && !startIssue -> {
+                        currentMinutes = p.startMinutes
+                        currentIssue = false
+                        currentAltText = null
+                    }
+                }
             }
         }
 
@@ -320,11 +381,13 @@ object AletheiaOfflineNativeGuards {
         for (i in initIdx + 1 until history.size) apply(history[i], clarification = true)
         val beforeStart = startMinutes
         val beforeCurrent = currentMinutes
+        val beforeSectors = sectors
+        val beforeStartIssue = startIssue
         val beforeCurrentIssue = currentIssue
+        val beforeSectorIssue = sectorIssue
         apply(current, clarification = true)
 
         val reg = regulation ?: return null
-        val sectorCount = sectors ?: return null
         val label = when (reg) {
             "gaca" -> "GACA"
             "easa" -> "EASA FTL"
@@ -332,27 +395,33 @@ object AletheiaOfflineNativeGuards {
             else -> return null
         }
 
-        val changed = startMinutes != beforeStart ||
+        val changed = bareBothAmbiguous ||
+            startMinutes != beforeStart ||
             currentMinutes != beforeCurrent ||
-            currentIssue != beforeCurrentIssue
+            sectors != beforeSectors ||
+            startIssue != beforeStartIssue ||
+            currentIssue != beforeCurrentIssue ||
+            sectorIssue != beforeSectorIssue
         if (!changed) return null
 
-        if (startIssue || startMinutes == null) return null
-        val startH = startMinutes!! / 60
-        val startM = startMinutes!! % 60
-        val basePrompt = "$label, report time %02d:%02d local, total $sectorCount sectors"
-            .format(startH, startM)
-        if (currentIssue) {
-            val bit = currentAltText ?: "current time 00:00 or 00:01"
-            return "$basePrompt, $bit"
+        val parts = mutableListOf(label)
+        when {
+            bareBothAmbiguous || startIssue ->
+                parts += (startAltText ?: "report time 00:00 or 00:01")
+            startMinutes == null -> { /* leave start out so legality asks */ }
+            else -> parts += "report time %02d:%02d local".format(startMinutes!! / 60, startMinutes!! % 60)
         }
-        return if (currentMinutes != null) {
-            val nowH = currentMinutes!! / 60
-            val nowM = currentMinutes!! % 60
-            "$basePrompt, current time %02d:%02d".format(nowH, nowM)
-        } else {
-            basePrompt
+        when {
+            sectorIssue || sectors == null -> { /* leave sectors out */ }
+            else -> parts += "total $sectors sectors"
         }
+        when {
+            bareBothAmbiguous || currentIssue ->
+                parts += (currentAltText ?: "current time 00:00 or 00:01")
+            currentMinutes != null ->
+                parts += "current time %02d:%02d".format(currentMinutes!! / 60, currentMinutes!! % 60)
+        }
+        return parts.joinToString(", ")
     }
 
     private fun resolveCalculatorFollowup(
