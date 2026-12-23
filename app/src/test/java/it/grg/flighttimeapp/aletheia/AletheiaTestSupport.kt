@@ -59,6 +59,14 @@ class FakeBackend : AletheiaBackend {
     var consentError: Exception? = null
     var logTurnError: Exception? = null
     var feedbackError: Exception? = null
+    /** When non-null, [logTurn] returns this without throwing (ok:false path). */
+    var logTurnResult: Boolean? = null
+    /** When non-null, [submitFeedback] returns this without throwing (ok:false path). */
+    var feedbackResult: Boolean? = null
+    var logTurnDelayMs: Long = 0L
+    var feedbackDelayMs: Long = 0L
+    var onLogTurn: ((AletheiaTurnLog) -> Unit)? = null
+    var onSubmitFeedback: ((AletheiaFeedbackPayload) -> Unit)? = null
     var deleteResult = AletheiaDeleteResult(true, false, 3, 1, 2)
     var chatAnswer = "Online answer."
     var chatSource: AletheiaSource = AletheiaSource.ONLINE
@@ -101,16 +109,20 @@ class FakeBackend : AletheiaBackend {
 
     override suspend fun logTurn(turn: AletheiaTurnLog): Boolean {
         calls += "aletheiaLogTurn"
+        if (logTurnDelayMs > 0) kotlinx.coroutines.delay(logTurnDelayMs)
         logTurnError?.let { throw it }
+        onLogTurn?.invoke(turn)
         turns += turn
-        return true
+        return logTurnResult ?: true
     }
 
     override suspend fun submitFeedback(feedback: AletheiaFeedbackPayload): Boolean {
         calls += "aletheiaSubmitFeedback"
+        if (feedbackDelayMs > 0) kotlinx.coroutines.delay(feedbackDelayMs)
         feedbackError?.let { throw it }
+        onSubmitFeedback?.invoke(feedback)
         feedbacks += feedback
-        return true
+        return feedbackResult ?: true
     }
 
     override suspend fun deleteMyData(source: String): AletheiaDeleteResult {
@@ -174,6 +186,7 @@ class TestEnv(
     val runtime: FakeRuntime = FakeRuntime(),
     var online: Boolean = true,
     var locale: String = "en",
+    var uid: String? = "uid-test",
     val modelsDir: File = TestFiles.tempDir()
 ) {
     val prefsStore = InMemoryPrefs()
@@ -189,7 +202,8 @@ class TestEnv(
         offline = AletheiaOfflineEngine(store, runtime),
         network = { online },
         localeProvider = { locale },
-        newId = { "id-%08d".format(++ids) }
+        newId = { "id-%08d".format(++ids) },
+        currentUid = { uid }
     )
 
     /** Import a fake model; [verifiedAs] makes the store treat it as the recorded artifact. */

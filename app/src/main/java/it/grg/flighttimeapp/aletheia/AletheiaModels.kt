@@ -82,6 +82,12 @@ data class AletheiaChatResult(
 /**
  * Durable outbox item (iOS AletheiaSyncOutbox.Item). Fields added after 1.12.15 are
  * nullable so entries written by the old app still deserialize.
+ *
+ * New optional fields (Android offline queue fix):
+ * - [entryId]: unique per enqueue; flush removes by this so a changed vote mid-resend is kept.
+ * - [uid]: Firebase uid that created the entry; flush skips mismatches.
+ * - [attemptCount] / [permanentReason]: permanent rejects stop blocking after N tries.
+ * [messageId] stays stable across resends for server-side dedupe.
  */
 data class AletheiaOutboxEntry(
     val messageId: String,
@@ -97,7 +103,11 @@ data class AletheiaOutboxEntry(
     /** AletheiaEngine.apiEngine; null on legacy entries (engine unknown). */
     val engine: String? = null,
     val rating: String? = null,
-    val note: String? = null
+    val note: String? = null,
+    val entryId: String? = null,
+    val uid: String? = null,
+    val attemptCount: Int? = null,
+    val permanentReason: String? = null
 ) {
     companion object {
         const val KIND_LOG_TURN = "logTurn"

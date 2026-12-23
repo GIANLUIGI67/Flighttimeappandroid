@@ -359,6 +359,11 @@
     <string name="aletheia_usage_section">Piano e consumo</string>
     <string name="aletheia_usage_format">Piano: %1$s · Online oggi: %2$d/%3$d · Crediti: %4$d</string>
     <string name="aletheia_usage_not_synced">Non ancora sincronizzato con il server.</string>
+    <string name="aletheia_queue_section">In attesa di sincronizzazione</string>
+    <string name="aletheia_queue_empty">Nessuna chat o voto in attesa di sincronizzazione.</string>
+    <string name="aletheia_queue_pending">In attesa di invio: %1$d</string>
+    <string name="aletheia_queue_discarded">Fermati dopo rifiuti ripetuti: %1$d (non verranno ritentati; le chat sullo schermo non si perdono)</string>
+    <string name="aletheia_queue_status_format">%1$s\n%2$s</string>
     <string name="aletheia_plan_name_free">Free</string>
     <string name="aletheia_plan_name_plus">Plus</string>
     <string name="aletheia_plan_name_pro">Pro</string>

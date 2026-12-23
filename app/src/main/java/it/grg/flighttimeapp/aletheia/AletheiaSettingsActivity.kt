@@ -27,6 +27,7 @@ class AletheiaSettingsActivity : AppCompatActivity() {
     private lateinit var consentSwitch: SwitchMaterial
     private lateinit var modelStatus: TextView
     private lateinit var usageLabel: TextView
+    private lateinit var queueStatus: TextView
     private lateinit var importButton: MaterialButton
     private lateinit var importProgress: ProgressBar
     private var consentJob: Job? = null
@@ -76,6 +77,7 @@ class AletheiaSettingsActivity : AppCompatActivity() {
         consentSwitch.setOnCheckedChangeListener(consentListener)
 
         usageLabel = findViewById(R.id.aletheiaUsageLabel)
+        queueStatus = findViewById(R.id.aletheiaQueueStatus)
         modelStatus = findViewById(R.id.aletheiaOfflineModelStatus)
         importProgress = findViewById(R.id.aletheiaModelImportProgress)
         importButton = findViewById(R.id.aletheiaImportModel)
@@ -90,6 +92,7 @@ class AletheiaSettingsActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.aletheiaDeleteMyData).setOnClickListener { confirmDelete() }
 
         refreshUsage()
+        refreshQueueStatus()
         refreshModelStatus()
         lifecycleScope.launch {
             nativeAvailable = runCatching { AletheiaLlamaRuntime.get().probeNative() }.getOrNull()
@@ -100,10 +103,13 @@ class AletheiaSettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshModelStatus()
+        refreshQueueStatus()
         lifecycleScope.launch {
             repo.refreshStatus()
             restoreSwitch(repo.prefs.trainingConsentGranted && repo.prefs.consentAnswered)
             refreshUsage()
+            runCatching { repo.flushOutbox() }
+            refreshQueueStatus()
         }
     }
 
@@ -119,6 +125,26 @@ class AletheiaSettingsActivity : AppCompatActivity() {
                 p.cachedDailyLimit,
                 p.cachedCreditsRemaining
             )
+        }
+    }
+
+    private fun refreshQueueStatus() {
+        val pending = repo.outboxPendingCount()
+        val discarded = repo.outboxDiscardedCount()
+        val pendingText = if (pending == 0 && discarded == 0) {
+            getString(R.string.aletheia_queue_empty)
+        } else {
+            getString(R.string.aletheia_queue_pending, pending)
+        }
+        val discardedText = if (discarded == 0) {
+            ""
+        } else {
+            getString(R.string.aletheia_queue_discarded, discarded)
+        }
+        queueStatus.text = if (discardedText.isEmpty()) {
+            pendingText
+        } else {
+            getString(R.string.aletheia_queue_status_format, pendingText, discardedText)
         }
     }
 
@@ -198,6 +224,7 @@ class AletheiaSettingsActivity : AppCompatActivity() {
             val text = try {
                 val result = repo.deleteMyData()
                 restoreSwitch(false)
+                refreshQueueStatus()
                 when (AletheiaUiRules.deleteOutcome(result)) {
                     AletheiaUiRules.DeleteOutcome.ALREADY_DELETED -> getString(R.string.aletheia_delete_already)
                     AletheiaUiRules.DeleteOutcome.DONE -> getString(

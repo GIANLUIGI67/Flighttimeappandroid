@@ -442,6 +442,11 @@
     <string name="aletheia_usage_section">Plan and usage</string>
     <string name="aletheia_usage_format">Plan: %1$s · Online today: %2$d/%3$d · Credits: %4$d</string>
     <string name="aletheia_usage_not_synced">Not synced with the server yet.</string>
+    <string name="aletheia_queue_section">Waiting to sync</string>
+    <string name="aletheia_queue_empty">No chats or ratings waiting to sync.</string>
+    <string name="aletheia_queue_pending">Waiting to send: %1$d</string>
+    <string name="aletheia_queue_discarded">Stopped after repeated rejection: %1$d (they will not be retried; older chats are not lost from your screen)</string>
+    <string name="aletheia_queue_status_format">%1$s\n%2$s</string>
     <string name="aletheia_plan_name_free">Free</string>
     <string name="aletheia_plan_name_plus">Plus</string>
     <string name="aletheia_plan_name_pro">Pro</string>

@@ -18,7 +18,8 @@ class AletheiaRepository(
     val offline: AletheiaOfflineEngine,
     private val network: () -> Boolean,
     private val localeProvider: () -> String = { AletheiaClientInfo.currentLocaleCode() },
-    private val newId: () -> String = { UUID.randomUUID().toString() }
+    private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val currentUid: () -> String? = { null }
 ) {
     private val consentMutex = Mutex()
     private val onlineMutex = Mutex()
@@ -111,7 +112,7 @@ class AletheiaRepository(
             AletheiaManuals.lookup(prompt)?.let { (answer, source) ->
                 val id = newId()
                 queueTurn(id, prompt, answer, source.logMode, locale, AletheiaEngine.DETERMINISTIC)
-                if (hasNetwork()) runCatching { outbox.flush(backend) }
+                if (hasNetwork()) runCatching { outbox.flush(backend, currentUid()) }
                 return@withLock AletheiaChatResult(
                     messageId = id,
                     answer = answer,
@@ -164,7 +165,7 @@ class AletheiaRepository(
         if (hasNetwork()) {
             runCatching {
                 ensureConsentSyncedIfNeeded()
-                outbox.flush(backend)
+                outbox.flush(backend, currentUid())
             }
         }
         return AletheiaChatResult(
@@ -188,8 +189,12 @@ class AletheiaRepository(
         if (!hasNetwork()) return 0
         if (!prefs.consentAnswered) return 0
         ensureConsentSyncedIfNeeded()
-        return outbox.flush(backend)
+        return outbox.flush(backend, currentUid())
     }
+
+    fun outboxPendingCount(): Int = outbox.pendingCount()
+
+    fun outboxDiscardedCount(): Int = outbox.discardedCount()
 
     /**
      * Rating + optional note with the same fields iOS sends (prompt, answer, mode, locale)
@@ -232,7 +237,9 @@ class AletheiaRepository(
                     locale = payload.locale,
                     engine = payload.engine?.apiEngine,
                     rating = rating.apiValue,
-                    note = payload.note
+                    note = payload.note,
+                    entryId = newId(),
+                    uid = currentUid()
                 )
             )
             FeedbackOutcome.QUEUED
@@ -273,7 +280,9 @@ class AletheiaRepository(
                 kind = AletheiaOutboxEntry.KIND_LOG_TURN,
                 mode = mode,
                 locale = locale,
-                engine = engine.apiEngine
+                engine = engine.apiEngine,
+                entryId = newId(),
+                uid = currentUid()
             )
         )
     }
@@ -318,7 +327,12 @@ class AletheiaRepository(
                 backend = AletheiaServiceLocator.backend(app),
                 outbox = AletheiaOutbox(app),
                 offline = AletheiaOfflineEngine.fromContext(app),
-                network = AletheiaServiceLocator.network(app)
+                network = AletheiaServiceLocator.network(app),
+                currentUid = {
+                    runCatching {
+                        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                    }.getOrNull()
+                }
             )
         }
     }

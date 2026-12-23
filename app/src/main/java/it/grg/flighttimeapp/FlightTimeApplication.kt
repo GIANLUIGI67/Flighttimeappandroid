@@ -11,22 +11,48 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import android.util.Log
 import com.google.firebase.appcheck.AppCheckProviderFactory
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import com.google.firebase.database.FirebaseDatabase
+import it.grg.flighttimeapp.aletheia.AletheiaRepository
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class FlightTimeApplication : Application() {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         AppLanguageFallback.apply()
         installAppCheckProvider()
         scheduleStartupDiagnostics()
-        if (BuildConfig.ALETHEIA_ENABLED) AletheiaMusicRemoteSync.refreshInBackground(this)
+        if (BuildConfig.ALETHEIA_ENABLED) {
+            AletheiaMusicRemoteSync.refreshInBackground(this)
+            ProcessLifecycleOwner.get().lifecycle.addObserver(
+                object : DefaultLifecycleObserver {
+                    override fun onStart(owner: LifecycleOwner) {
+                        // Flush Aletheia outbox when the app returns to the foreground,
+                        // not only while the chat screen is open.
+                        appScope.launch {
+                            runCatching {
+                                AletheiaRepository.create(this@FlightTimeApplication).flushOutbox()
+                            }.onFailure {
+                                Log.w("FlightTimeApp", "Aletheia outbox flush on foreground failed: ${it.message}")
+                            }
+                        }
+                    }
+                }
+            )
+        }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 val root = activity.findViewById<View>(android.R.id.content) ?: return
