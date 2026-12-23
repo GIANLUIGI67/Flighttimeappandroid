@@ -19,18 +19,32 @@ object AletheiaOfflineNativeGuards {
         val lang = effectiveLang(trimmed, locale)
         val low = normalizedParameterText(trimmed)
 
-        // Another duty/shift starts a new duty — never bump today's sector count.
-        resolveAnotherDutyAsk(trimmed, lang)?.let { return it }
-
         if (containsReligionCue(low) || isHoldoverAsk(low)) return null
         if (isDefinitionOnlyRegulationAsk(low) && previousUserMessages.isEmpty()) return null
 
+        // Bare "another duty" with no same-turn fields → explain + ask (never invent).
+        // When the same turn already carries fields, the walker resets then applies them.
+        val consume = consumeDutyMessage(trimmed)
+        if (consume.anotherDuty && !consume.hasApplyableFields && !consume.anotherSector) {
+            return resolveAnotherDutyAsk(trimmed, lang)
+        }
+        // Duty data + unconsumed content words → not a pure duty answer (engine refuses).
+        if (consume.mixedWithLeftover) return null
+
         val turns = previousUserMessages.takeLast(6) + trimmed
         val fold = foldDutyConversation(turns) ?: return null
+        if (fold.mixedRefuse) return null
         if (!fold.shouldAnswer) return null
 
         return answerFromDutyState(fold.state, lang)
     }
+
+    /**
+     * True when the turn carries duty shape plus content words outside the closed duty
+     * vocabulary (aircraft, weight, wind, systems, …). Used by the safety gate for mixed refuse.
+     */
+    fun isDutyMixedWithLeftover(prompt: String): Boolean =
+        consumeDutyMessage(prompt).mixedWithLeftover
 
     internal fun isCompleteDutyCalculation(answer: String): Boolean {
         val low = answer.lowercase()
@@ -163,7 +177,11 @@ object AletheiaOfflineNativeGuards {
                 regulationIssue
     }
 
-    private data class DutyFold(val state: DutyState, val shouldAnswer: Boolean)
+    private data class DutyFold(
+        val state: DutyState,
+        val shouldAnswer: Boolean,
+        val mixedRefuse: Boolean = false
+    )
 
     /** "Another duty/shift/turno" is a new duty — ask for its fields; never invent or bump sectors. */
     private fun resolveAnotherDutyAsk(current: String, lang: String): String? {
@@ -184,24 +202,36 @@ object AletheiaOfflineNativeGuards {
 
     /**
      * Walk user turns in order. Regulation / report / sectors / current-time: last explicit
-     * value wins. "Another sector" increments. "Another duty" resets. Topic changes leave
-     * state alone but do not trigger a calculation on that turn.
+     * value wins. "Another sector" increments. "Another duty" resets then reads same-turn
+     * fields. Topic changes leave state alone but do not trigger a calculation on that turn.
+     * A turn with leftover times/numbers does not silently keep those numeric fields.
      */
     private fun foldDutyConversation(turns: List<String>): DutyFold? {
         if (turns.isEmpty()) return null
         var state = DutyState()
         var anchored = false
         var lastEngaged = false
+        var mixedRefuse = false
 
         for ((index, raw) in turns.withIndex()) {
             val low = normalizedParameterText(raw)
             val isLast = index == turns.lastIndex
             state.bareBothAmbiguous = false
+            val consume = consumeDutyMessage(raw)
 
-            if (ANOTHER_DUTY.containsMatchIn(low) && !ANOTHER_SECTOR.containsMatchIn(low)) {
+            if (consume.anotherDuty) {
                 state = DutyState()
                 anchored = true
                 lastEngaged = isLast
+                if (consume.mixedWithLeftover) {
+                    if (isLast) mixedRefuse = true
+                    continue
+                }
+                if (consume.hasApplyableFields || consume.anotherSector ||
+                    turnEngagesDutyCalculator(low, raw, state)
+                ) {
+                    applyDutyTurn(state, low, raw, consume)
+                }
                 continue
             }
 
@@ -214,7 +244,23 @@ object AletheiaOfflineNativeGuards {
                 continue
             }
 
-            if (!turnEngagesDutyCalculator(low, raw, state)) {
+            if (consume.mixedWithLeftover) {
+                anchored = true
+                if (isLast) {
+                    lastEngaged = false
+                    mixedRefuse = true
+                }
+                continue
+            }
+
+            // Bare scheme name alone must not open the calculator (SafetyGuards owns that).
+            val fieldEngage = consume.anotherSector ||
+                consume.parsed.startMinutes != null ||
+                consume.parsed.currentMinutes != null ||
+                consume.parsed.sectors != null ||
+                consume.parsed.issues.isNotEmpty() ||
+                (consume.parsed.regulation != null && state.hasAnyField())
+            if (!turnEngagesDutyCalculator(low, raw, state) && !fieldEngage) {
                 // Real topic change: keep prior duty state, do not answer from this turn.
                 if (isLast) lastEngaged = false
                 continue
@@ -222,11 +268,11 @@ object AletheiaOfflineNativeGuards {
 
             anchored = true
             if (isLast) lastEngaged = true
-            applyDutyTurn(state, low, raw)
+            applyDutyTurn(state, low, raw, consume)
         }
 
         if (!anchored) return null
-        return DutyFold(state, shouldAnswer = lastEngaged)
+        return DutyFold(state, shouldAnswer = lastEngaged && !mixedRefuse, mixedRefuse = mixedRefuse)
     }
 
     private fun turnEngagesDutyCalculator(low: String, raw: String, state: DutyState): Boolean {
@@ -254,8 +300,13 @@ object AletheiaOfflineNativeGuards {
         return false
     }
 
-    private fun applyDutyTurn(state: DutyState, low: String, raw: String) {
-        val p = parseDutyInput(low)
+    private fun applyDutyTurn(
+        state: DutyState,
+        low: String,
+        raw: String,
+        consume: DutyConsumeResult
+    ) {
+        val p = consume.parsed
         val labeledStart = Regex("""\b(?:$REPORT_CLOCK_CUE|report|start|inizio|duty\s+start)\b""")
             .containsMatchIn(low) ||
             CONVERSATIONAL_REPORT_CUE.containsMatchIn(low)
@@ -264,6 +315,10 @@ object AletheiaOfflineNativeGuards {
         ).containsMatchIn(low)
         val startOpen = state.startIssue
         val currentOpen = state.currentIssue
+        // Trust only fields that this turn fully accounted for; leftover clocks invalidate start.
+        val trustStart = "start" !in p.issues && !consume.leftoverNumbers
+        val trustCurrent = "current" !in p.issues
+        val trustSectors = "num_sectors" !in p.issues
 
         // Fresh "calculate/check my X duty" asks must not silently reuse an older plan's clocks/sectors.
         val freshDutyRequest =
@@ -292,7 +347,7 @@ object AletheiaOfflineNativeGuards {
         }
 
         when {
-            p.sectors != null && "num_sectors" !in p.issues -> {
+            trustSectors && p.sectors != null -> {
                 state.sectors = p.sectors
                 state.sectorIssue = false
             }
@@ -303,11 +358,15 @@ object AletheiaOfflineNativeGuards {
         }
 
         when {
+            !trustStart && (labeledStart || p.startMinutes != null || consume.leftoverNumbers) -> {
+                state.startMinutes = null
+                state.startIssue = true
+            }
             labeledStart && "start" in p.issues -> {
                 state.startMinutes = null
                 state.startIssue = true
             }
-            p.startMinutes != null && "start" !in p.issues &&
+            trustStart && p.startMinutes != null &&
                 (labeledStart || p.regulation != null || p.sectors != null ||
                     CONVERSATIONAL_REPORT_CUE.containsMatchIn(low)) -> {
                 state.startMinutes = p.startMinutes
@@ -320,11 +379,15 @@ object AletheiaOfflineNativeGuards {
         }
 
         when {
+            !trustCurrent && (labeledCurrent || "current" in p.issues) -> {
+                state.currentMinutes = null
+                state.currentIssue = true
+            }
             labeledCurrent && "current" in p.issues -> {
                 state.currentMinutes = null
                 state.currentIssue = true
             }
-            p.currentMinutes != null && "current" !in p.issues && labeledCurrent -> {
+            trustCurrent && p.currentMinutes != null && labeledCurrent -> {
                 state.currentMinutes = p.currentMinutes
                 state.currentIssue = false
             }
@@ -334,7 +397,8 @@ object AletheiaOfflineNativeGuards {
             }
         }
 
-        val bareClock = !labeledStart &&
+        val bareClock = trustStart &&
+            !labeledStart &&
             !labeledCurrent &&
             !CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) &&
             p.startMinutes != null &&
@@ -423,6 +487,102 @@ object AletheiaOfflineNativeGuards {
         val synthetic = (listOf("check my legality") + parts).joinToString(", ")
         // Always compute from the folded state only — never an older plan snapshot.
         return dutyLegalityResponse(synthetic, history = "", lang = lang)
+    }
+
+    /**
+     * Whole-message duty consumption. The calculator may show a number only when every
+     * token is accounted for by the closed duty vocabulary (or a successfully labelled
+     * quantity). Leftover times/numbers → ask; leftover content words with duty data → mixed.
+     */
+    internal data class DutyConsumeResult(
+        val anotherDuty: Boolean,
+        val anotherSector: Boolean,
+        /** Regulation / clock / sectors / issues that the walker can apply. */
+        val hasApplyableFields: Boolean,
+        val leftoverNumbers: Boolean,
+        val leftoverContent: Boolean,
+        val ambiguousTime: Boolean,
+        val parsed: DutyParsedInput
+    ) {
+        /** Duty shape plus unconsumed non-duty content words. */
+        val mixedWithLeftover: Boolean get() = leftoverContent
+    }
+
+    internal fun consumeDutyMessage(text: String): DutyConsumeResult {
+        val low = normalizedParameterText(text).replace("\"", " ")
+        val anotherSector = ANOTHER_SECTOR.containsMatchIn(low)
+        val anotherDuty = ANOTHER_DUTY.containsMatchIn(low) && !anotherSector
+        val parsed = parseDutyInput(low)
+        val hasApplyableFields = parsed.regulation != null ||
+            parsed.startMinutes != null ||
+            parsed.currentMinutes != null ||
+            parsed.sectors != null ||
+            parsed.issues.isNotEmpty()
+        val ambiguousTime = "start" in parsed.issues || "current" in parsed.issues
+        val leftoverNumbers = hasUnconsumedQuantity(low, parsed)
+
+        var residue = low
+        for (phrase in DUTY_VOCAB_PHRASES) {
+            residue = phrase.replace(residue, " ")
+        }
+        residue = DUTY_QUANTITY.replace(residue, " ")
+        residue = DUTY_VOCAB_WORDS.replace(residue, " ")
+        residue = Regex("""[\s,;:!?./\\+\-_'\"()=%°]+""").replace(residue, " ").trim()
+        val contentLeft = residue.split(Regex("""\s+"""))
+            .filter { it.isNotEmpty() }
+            .any { token -> token.any { it.isLetter() } && token.length >= 2 }
+
+        val dutySignal = hasApplyableFields || anotherSector || anotherDuty ||
+            DUTY_INTENT.containsMatchIn(low) || calculatorRequestDomain(text) == "duty"
+        return DutyConsumeResult(
+            anotherDuty = anotherDuty,
+            anotherSector = anotherSector,
+            hasApplyableFields = hasApplyableFields,
+            leftoverNumbers = leftoverNumbers,
+            leftoverContent = contentLeft && dutySignal,
+            ambiguousTime = ambiguousTime,
+            parsed = parsed
+        )
+    }
+
+    private fun hasUnconsumedQuantity(low: String, parsed: DutyParsedInput): Boolean {
+        val quantities = dutyQuantities(low)
+        if (quantities.isEmpty()) return false
+        val regs = listOfNotNull(parsed.regulation).toSet()
+        for ((tokenRaw, range) in quantities) {
+            val token = tokenRaw.trim().replace(Regex("""\.+$"""), "")
+            if (isRegulationNumberToken(token, regs, low, range)) continue
+            val before = low.substring(0, range.first)
+            val after = low.substring(range.last + 1)
+            val isSector =
+                Regex("""\b$DUTY_SECTOR_LABEL\b\s*(?:(?:are|is|total|totali|totatl)\s+)?[:=]?\s*$""")
+                    .containsMatchIn(before) ||
+                    Regex("""^[ \t]*$DUTY_SECTOR_LABEL\b(?!\s*[:=]?\s*[+\-]?\d)""").containsMatchIn(after) ||
+                    (
+                        Regex("""\b(?:total|totale|totali|totatl|actually|in\s+realt[aà]|in\s+totale)\b""")
+                            .containsMatchIn(before) &&
+                            Regex("""\b$DUTY_SECTOR_LABEL\b""").containsMatchIn(after)
+                        )
+            val isFinish = Regex("""\b$DUTY_FINISH_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before)
+            // Only an immediately preceding start/report label (not an earlier one in the turn).
+            val isStart = Regex("""\b$DUTY_START_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) ||
+                Regex("""^[ \t]*(?:local|locale)?[ \t]*$DUTY_START_LABEL\b""").containsMatchIn(after)
+            val isNow = !isStart &&
+                Regex("""\b$DUTY_NOW_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before)
+            val isOrAlt = Regex("""\b(?:or|oppure|/)\s*$""").containsMatchIn(before)
+            when {
+                isSector || isFinish || isStart || isNow || isOrAlt -> Unit
+                dutyClock(token) != null || token.matches(Regex("""^\d+$""")) -> {
+                    val absorbed =
+                        (parsed.startMinutes != null && dutyClock(token) == parsed.startMinutes) ||
+                            (parsed.sectors != null && token.toIntOrNull() == parsed.sectors) ||
+                            (parsed.currentMinutes != null && dutyClock(token) == parsed.currentMinutes)
+                    if (!absorbed) return true
+                }
+                else -> return true
+            }
+        }
+        return false
     }
 
     private fun calculatorFieldFragment(text: String): Boolean {
@@ -569,14 +729,88 @@ object AletheiaOfflineNativeGuards {
         """\b(?:another|one\s+more)\s+(?:sector|leg)s?\b""" +
             """|\b(?:add|do)\s+(?:an?\s+)?(?:another\s+)?(?:extra\s+)?(?:sector|leg)s?\b""" +
             """|\b(?:can\s+i\s+(?:do|add)|what\s+if\s+i\s+add)\s+(?:an?\s+)?(?:another\s+)?(?:sector|leg)s?\b""" +
-            """|\b(?:un\s+altro|un'?altra)\s+(?:settore|settori|tratta|tratte)\b""" +
-            """|\bposso\s+fare\s+un\s+altro\s+(?:settore|settori|tratta|tratte)\b"""
+            """|\b(?:un\s+altro|un'?altra|un\s+altra)\s+(?:settore|settori|tratta|tratte)\b""" +
+            """|\bposso\s+(?:fare|aggiungere)\s+un\s+(?:altro|altra)\s+(?:settore|settori|tratta|tratte)\b""" +
+            """|\baggiungere\s+un\s+(?:altro|altra)\s+(?:settore|settori|tratta|tratte)\b"""
     )
     /** Different duty/shift/turno — never treat as +1 sector on the current plan. */
     private val ANOTHER_DUTY = Regex(
         """\b(?:another|new|different)\s+(?:duty|shift|turn)\b""" +
-            """|\b(?:un\s+altro|un'?altra|nuovo|nuova)\s+(?:turno|servizio|duty)\b""" +
+            """|\b(?:un\s+altro|un'?altra|nuovo|nuova|altro|altra)\s+(?:turno|servizio|duty)\b""" +
             """|\b(?:can\s+i\s+do|posso\s+fare)\s+(?:another\s+(?:duty|shift)|un\s+altro\s+turno)\b"""
+    )
+    /** Multi-word duty vocabulary (longest first) for whole-message consumption. */
+    private val DUTY_VOCAB_PHRASES = listOf(
+        Regex("""\breport\s+time\s+changed\s+to\b"""),
+        Regex("""\breport(?:ing)?\s+time\b"""),
+        Regex("""\bduty\s*/?\s*report\b"""),
+        Regex("""\bflight\s+duty\b"""),
+        Regex("""\beasa\s*ftl\b"""),
+        Regex("""\beu\s*ftl\b"""),
+        Regex("""\bfar\s*117\b"""),
+        Regex("""\bpart\s*117\b"""),
+        Regex("""\bmaximum\s+fdp\b"""),
+        Regex("""\bfdp\s+massimo\b"""),
+        Regex("""\blegality\s+end(?:s|ing)?(?:\s+time)?\b"""),
+        Regex("""\bend\s+time\b"""),
+        Regex("""\bmax(?:imum)?\s+duty\b"""),
+        Regex("""\bduty\s+start\b"""),
+        Regex("""\binizio\s+servizio\b"""),
+        Regex("""\bora\s+attuale\b"""),
+        Regex("""\bora\s+locale\b"""),
+        Regex("""\bin\s+realt[aà]\b"""),
+        Regex("""\brealt[aà]\b"""),
+        Regex("""\bin\s+totale\b"""),
+        Regex("""\breport\s+time\s+tbd\b"""),
+        Regex("""\breport\s+at\b"""),
+        Regex("""\bunder\s+easa\b"""),
+        Regex("""\bunder\s+gaca\b"""),
+        Regex("""\bunder\s+far\b"""),
+        Regex("""\banother\s+duty\b"""),
+        Regex("""\banother\s+sector\b"""),
+        Regex("""\banother\s+shift\b"""),
+        Regex("""\bone\s+more\s+sector\b"""),
+        Regex("""\bun\s+altro\s+turno\b"""),
+        Regex("""\bun\s+altro\s+settore\b"""),
+        Regex("""\bun\s+altra\s+tratta\b"""),
+        Regex("""\baltro\s+turno\b"""),
+        Regex("""\baltro\s+settore\b"""),
+        Regex("""\bcurrent\s+time\b"""),
+        Regex("""\bpreceding\s+rest\b"""),
+        Regex("""\briposo\s+precedente\b"""),
+        Regex("""\bhow\s+long\b"""),
+        Regex("""\bquanto\s+tempo\b"""),
+        Regex("""\bcan\s+i\b"""),
+        Regex("""\bwhat\s+if\b"""),
+        Regex("""\bwhat\s+is\b"""),
+        Regex("""\bqual\s*[eè]\b""")
+    )
+    /** Single-token duty / filler vocabulary. Unknown letter tokens → leftover content. */
+    private val DUTY_VOCAB_WORDS = Regex(
+        """\b(?:""" +
+            """easa|ftl|gaca|gace|faa|far117|far|om-a|oma|""" +
+            """legality|legalit[aà]|legal|fdp|duty|servizio|regulation|normativa|""" +
+            """report|reporting|start|started|starts|inizio|iniziat[oa]|""" +
+            """sector|sectors|leg|legs|settore|settori|tratta|tratte|segment|segments|""" +
+            """total|totale|totali|totatl|""" +
+            """now|current|adesso|ora|time|times|at|alle|is|was|are|ore|be|will|""" +
+            """local|locale|changed|to|and|e|or|oppure|in|with|con|di|del|della|dei|delle|""" +
+            """my|mio|mia|check|calculate|calcola|calcolare|controlla|controllare|ck|want|voglio|""" +
+            """compute|end|ends|ending|termina|maximum|max|massimo|massima|""" +
+            """another|new|different|nuovo|nuova|altro|altra|un|una|one|more|extra|""" +
+            """tomorrow|domani|actually|scusa|anzi|realt[aà]|""" +
+            """posso|fare|aggiungere|add|do|can|i|what|qual|quale|il|la|lo|le|l|d|""" +
+            """how|long|quanto|tempo|still|need|manca|please|per|a|an|the|of|""" +
+            """è|e'|se|mi|me|also|anche|solo|only|base|reference|riferimento|""" +
+            """they|them|their|we|us|you|he|she|it|ask|asked|asking|am|im|i'm|""" +
+            """if|when|whether|legal|legally|many|much|quanti|quante|quanto|""" +
+            """then|after|before|that|this|those|these|under|from|for|by|on|""" +
+            """finish|finished|landing|arrival|arrivo|fine|termine|planned|pianificat[oi]|""" +
+            """shift|turn|turno|rest|riposo|preceding|precedente|""" +
+            """flown|volati|tbd|tba|n/?a|unknown|sconosciut[oa]|""" +
+            """tomorrow|domani|today|oggi|""" +
+            """am|pm|utc|gmt|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|minutes?|minuti|h""" +
+            """)\b"""
     )
     /** Explicitly cumulative vs a restatement of the same one-extra scenario. */
     private val CUMULATIVE_ANOTHER = Regex(
@@ -590,8 +824,17 @@ object AletheiaOfflineNativeGuards {
         """^\s*(?:total(?:e|i)?|totale)\s+\d+\s+(?:sectors?|legs?|settori|tratte)\s*[?]?\s*$"""
     )
 
-    private fun normalizedParameterText(text: String): String =
-        text.lowercase().replace('−', '-')
+    private fun normalizedParameterText(text: String): String {
+        // Fold common accents so \\b vocabulary matches work on Italian (à is not \\w in Java regex).
+        val folded = text.lowercase()
+            .replace('−', '-')
+            .replace('à', 'a').replace('á', 'a').replace('â', 'a')
+            .replace('è', 'e').replace('é', 'e').replace('ê', 'e')
+            .replace('ì', 'i').replace('í', 'i').replace('î', 'i')
+            .replace('ò', 'o').replace('ó', 'o').replace('ô', 'o')
+            .replace('ù', 'u').replace('ú', 'u').replace('û', 'u')
+        return folded
+    }
 
     /** True when [token] is the "117" of FAR/Part 117 (must not become 01:17). */
     private fun isRegulationNumberToken(
@@ -688,11 +931,13 @@ object AletheiaOfflineNativeGuards {
                 Regex("""\b$DUTY_FINISH_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
                     // Planned finish / end times are not duty starts.
                 }
-                Regex("""\b$DUTY_NOW_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
-                    currents += dutyClock(token) ?: -1
-                }
+                // Explicit report/start beats "now" in the separator ("report time is now 15:00"
+                // means the report time changed to 15:00 — not a separate current-time field).
                 Regex("""\b$DUTY_START_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
                     starts += dutyClock(token) ?: -1
+                }
+                Regex("""\b$DUTY_NOW_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
+                    currents += dutyClock(token) ?: -1
                 }
                 Regex("""^[ \t]*(?:local|locale)?[ \t]*$DUTY_START_LABEL\b""").containsMatchIn(after) -> {
                     dutyClock(token)?.let { starts += it }
