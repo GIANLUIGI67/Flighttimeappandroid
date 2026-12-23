@@ -150,7 +150,12 @@ object AletheiaOfflineSafetyGuards {
     fun mixesFtlWithBlockingOperational(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank() || !isFtlCalculatorShaped(low)) return false
-        return isOperationalAviation(low) || asksForActionOrProcedure(low) || asksForNumericLimit(low)
+        if (isOperationalAviation(low) || asksForActionOrProcedure(low) || asksForNumericLimit(low)) {
+            return true
+        }
+        // FTL-mix only (not the general safety allowlist): side ask for an aircraft limit / SOP
+        // number in the same turn as duty data — IT/EN. Do not grow general keyword lists here.
+        return FTL_MIXED_SIDE_LIMIT_ASK.containsMatchIn(low)
     }
 
     private fun ftlIncompleteAsk(lang: String): String =
@@ -684,6 +689,12 @@ object AletheiaOfflineSafetyGuards {
     private val FTL_CALC_CUE = Regex(
         """\b(gaca|gace|far\s*117|part\s*117|easa\s*ftl|fdp|flight\s+duty|legality|legalit[aà]|""" +
             """report\s+time|altro\s+settore|another\s+sector)\b"""
+    )
+    /** Only consulted by [mixesFtlWithBlockingOperational] — not the general offline gate. */
+    private val FTL_MIXED_SIDE_LIMIT_ASK = Regex(
+        """\b(?:e\s+qual|and\s+what|qual\s*[eè]\s+(?:il\s+)?limite|limite\s+massimo|""" +
+            """vento\s+al\s+traverso|cross\s*-?\s*wind|temperatura\s+massima(?:\s+(?:dei\s+)?)?freni|""" +
+            """max(?:imum)?\s+(?:brake|wind|temp)|brake\s+temp(?:erature)?\s+before)\b"""
     )
 
     private val OPERATIONAL_OUTPUT_CUE = Regex(

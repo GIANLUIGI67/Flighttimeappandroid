@@ -17,41 +17,19 @@ object AletheiaOfflineNativeGuards {
         if (trimmed.isEmpty()) return null
 
         val lang = effectiveLang(trimmed, locale)
-        val historyBlob = previousUserMessages
-            .takeLast(6)
-            .joinToString("\n") { "User: $it" }
+        val low = normalizedParameterText(trimmed)
 
-        // Another duty/shift is a new duty — never bump today's sector count.
+        // Another duty/shift starts a new duty — never bump today's sector count.
         resolveAnotherDutyAsk(trimmed, lang)?.let { return it }
 
-        // Prefer the current turn alone when it already carries a complete FTL calc.
-        val alone = dutyLegalityResponse(trimmed, historyBlob, lang)
-        if (alone != null && isCompleteDutyCalculation(alone)) return alone
+        if (containsReligionCue(low) || isHoldoverAsk(low)) return null
+        if (isDefinitionOnlyRegulationAsk(low) && previousUserMessages.isEmpty()) return null
 
-        val sectorBump = resolveSectorBumpFollowup(trimmed, previousUserMessages)
-        if (sectorBump != null) {
-            // Language follows the user's question, not the English synthetic prompt.
-            val bumpLang = effectiveLang(trimmed, locale)
-            dutyLegalityResponse(sectorBump, historyBlob, bumpLang)?.let { return it }
-        }
+        val turns = previousUserMessages.takeLast(6) + trimmed
+        val fold = foldDutyConversation(turns) ?: return null
+        if (!fold.shouldAnswer) return null
 
-        // A lone clarifying clock must replace an ambiguous prior start/current, not merge or-alts.
-        val fieldClarify = resolveAmbiguousFieldClarification(trimmed, previousUserMessages)
-        if (fieldClarify != null) {
-            val clarifyLang = effectiveLang(fieldClarify, locale)
-            dutyLegalityResponse(fieldClarify, historyBlob, clarifyLang)?.let { return it }
-        }
-
-        val followup = resolveCalculatorFollowup(trimmed, previousUserMessages)
-        if (followup != trimmed) {
-            val mergedLang = effectiveLang(followup, locale)
-            val merged = dutyLegalityResponse(followup, historyBlob, mergedLang)
-            if (merged != null) {
-                if (isCompleteDutyCalculation(merged)) return merged
-                return alone ?: merged
-            }
-        }
-        return alone
+        return answerFromDutyState(fold.state, lang)
     }
 
     internal fun isCompleteDutyCalculation(answer: String): Boolean {
@@ -161,69 +139,31 @@ object AletheiaOfflineNativeGuards {
 
     private fun isFieldLikeDutyFragment(low: String): Boolean = calculatorFieldFragment(low)
 
-    // ---- Multi-turn follow-up ----
+    // ---- Multi-turn duty state (single walker; last explicit value wins) ----
 
-    /**
-     * After a complete prior calc, "another sector" / "can I do another sector" bumps sector count by 1
-     * (or uses an explicit new total) while keeping regulation + start.
-     * Explicit "total N sectors" turns after the base plan update the running count before any bump.
-     */
-    private fun resolveSectorBumpFollowup(
-        current: String,
-        previousUserQuestions: List<String>
-    ): String? {
-        val low = current.lowercase()
-        if (ANOTHER_DUTY.containsMatchIn(low)) return null
-        val isAnotherSector = ANOTHER_SECTOR.containsMatchIn(low)
-        // Strict sector-only / total asks — not full clarifications that also change report/now.
-        val isSectorOnly = SECTOR_ONLY_ASK.containsMatchIn(low) || TOTAL_SECTORS_ASK.containsMatchIn(low)
-        if (!isAnotherSector && !isSectorOnly) return null
-        val prior = previousUserQuestions.takeLast(6)
-        if (prior.isEmpty()) return null
-
-        // Use the most recent complete duty plan only — joining older calcs mixed starts/sectors.
-        val baseIdx = prior.indexOfLast { msg ->
-            val p = parseDutyInput(msg.lowercase())
-            p.regulation != null && p.startMinutes != null && p.sectors != null &&
-                "regulation" !in p.issues && "start" !in p.issues && "num_sectors" !in p.issues
-        }
-        if (baseIdx < 0) return null
-        val base = parseDutyInput(prior[baseIdx].lowercase())
-        if (base.regulation == null || base.startMinutes == null || base.sectors == null) return null
-
-        // Walk messages after the base plan: totals replace the count; another-sector asks stack +1.
-        var running = base.sectors!!
-        for (msg in prior.drop(baseIdx + 1)) {
-            val mLow = msg.lowercase()
-            when {
-                ANOTHER_DUTY.containsMatchIn(mLow) -> { /* ignore — different duty */ }
-                ANOTHER_SECTOR.containsMatchIn(mLow) -> running += 1
-                else -> {
-                    val p = parseDutyInput(mLow)
-                    if (p.sectors != null && "num_sectors" !in p.issues) {
-                        running = p.sectors!!
-                    }
-                }
-            }
-        }
-
-        val newSectors = when {
-            isAnotherSector -> running + 1
-            else -> {
-                // Explicit "total N sectors" replaces the plan even if history has several totals.
-                parseDutyInput(low).sectors ?: return null
-            }
-        }
-        val start = base.start ?: return null
-        val regLabel = when (base.regulation) {
-            "gaca" -> "GACA"
-            "easa" -> "EASA FTL"
-            "far117" -> "FAR 117"
-            else -> return null
-        }
-        return "$regLabel, report time %02d:%02d local, total $newSectors sectors"
-            .format(start.first, start.second)
+    internal data class DutyState(
+        var regulation: String? = null,
+        var startMinutes: Int? = null,
+        var currentMinutes: Int? = null,
+        var sectors: Int? = null,
+        var startIssue: Boolean = false,
+        var currentIssue: Boolean = false,
+        var sectorIssue: Boolean = false,
+        var regulationIssue: Boolean = false,
+        var bareBothAmbiguous: Boolean = false
+    ) {
+        fun hasAnyField(): Boolean =
+            regulation != null ||
+                startMinutes != null ||
+                currentMinutes != null ||
+                sectors != null ||
+                startIssue ||
+                currentIssue ||
+                sectorIssue ||
+                regulationIssue
     }
+
+    private data class DutyFold(val state: DutyState, val shouldAnswer: Boolean)
 
     /** "Another duty/shift/turno" is a new duty — ask for its fields; never invent or bump sectors. */
     private fun resolveAnotherDutyAsk(current: String, lang: String): String? {
@@ -243,252 +183,253 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * Rebuild a clean duty prompt from the most recent duty request plus later field
-     * corrections, so multi-turn clarifications do not reuse an older plan or or-alts.
+     * Walk user turns in order. Regulation / report / sectors / current-time: last explicit
+     * value wins. "Another sector" increments. "Another duty" resets. Topic changes leave
+     * state alone but do not trigger a calculation on that turn.
      */
-    private fun resolveAmbiguousFieldClarification(
-        current: String,
-        previousUserQuestions: List<String>
-    ): String? {
-        if (!calculatorFieldFragment(current)) return null
-        val history = previousUserQuestions.takeLast(6)
-        if (history.isEmpty()) return null
+    private fun foldDutyConversation(turns: List<String>): DutyFold? {
+        if (turns.isEmpty()) return null
+        var state = DutyState()
+        var anchored = false
+        var lastEngaged = false
 
-        // Most recent duty *request*, even if incomplete. Complete plans such as
-        // "GACA, report time 16:40, 2 sectors" strip to a field-fragment shape after
-        // quantity/filler removal, so also accept a fully parsed reg+sectors turn.
-        val initIdx = history.indexOfLast { msg ->
-            val p = parseDutyInput(msg.lowercase())
-            val completePlan = p.regulation != null &&
-                p.sectors != null &&
-                "regulation" !in p.issues &&
-                "num_sectors" !in p.issues
-            val dutyAsk = !calculatorFieldFragment(msg) && (
-                calculatorRequestDomain(msg) == "duty" ||
-                    DUTY_INTENT.containsMatchIn(msg.lowercase())
-                )
-            dutyAsk || completePlan
+        for ((index, raw) in turns.withIndex()) {
+            val low = normalizedParameterText(raw)
+            val isLast = index == turns.lastIndex
+            state.bareBothAmbiguous = false
+
+            if (ANOTHER_DUTY.containsMatchIn(low) && !ANOTHER_SECTOR.containsMatchIn(low)) {
+                state = DutyState()
+                anchored = true
+                lastEngaged = isLast
+                continue
+            }
+
+            if (containsReligionCue(low) || isHoldoverAsk(low)) {
+                if (isLast) lastEngaged = false
+                continue
+            }
+            if (isDefinitionOnlyRegulationAsk(low)) {
+                if (isLast) lastEngaged = false
+                continue
+            }
+
+            if (!turnEngagesDutyCalculator(low, raw, state)) {
+                // Real topic change: keep prior duty state, do not answer from this turn.
+                if (isLast) lastEngaged = false
+                continue
+            }
+
+            anchored = true
+            if (isLast) lastEngaged = true
+            applyDutyTurn(state, low, raw)
         }
-        if (initIdx < 0) return null
 
-        var regulation: String? = null
-        var sectors: Int? = null
-        var startMinutes: Int? = null
-        var currentMinutes: Int? = null
-        var startIssue = false
-        var currentIssue = false
-        var sectorIssue = false
-        var bareBothAmbiguous = false
+        if (!anchored) return null
+        return DutyFold(state, shouldAnswer = lastEngaged)
+    }
 
-        fun apply(msg: String, clarification: Boolean, recordBareBoth: Boolean = false) {
-            val p = parseDutyInput(msg.lowercase())
-            val labeledStart = Regex("""\b(?:$REPORT_CLOCK_CUE|start|inizio|duty\s+start)\b""")
-                .containsMatchIn(msg.lowercase())
-            val labeledCurrent = Regex(
-                """\b(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?=\s*[:=]?\s*\d))\b"""
-            ).containsMatchIn(msg.lowercase())
-            val startOpen = startIssue
-            val currentOpen = currentIssue
+    private fun turnEngagesDutyCalculator(low: String, raw: String, state: DutyState): Boolean {
+        if (ANOTHER_SECTOR.containsMatchIn(low)) return true
+        if (DUTY_INTENT.containsMatchIn(low)) return true
+        if (calculatorRequestDomain(raw) == "duty") return true
+        if (calculatorFieldFragment(raw)) return true
+        if (CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low)) return true
+        val parsed = parseDutyInput(low)
+        // A bare scheme name alone ("EASA report on …") must not open the calculator.
+        // Engage only when fields/issues are present, or a prior duty state is being clarified.
+        val hasDutyFields = parsed.sectors != null ||
+            parsed.startMinutes != null ||
+            parsed.currentMinutes != null ||
+            parsed.issues.isNotEmpty()
+        if (hasDutyFields) return true
+        if (parsed.regulation != null && state.hasAnyField()) return true
+        // Bare clarifying clock while a start/current field is still open.
+        if ((state.startIssue || state.currentIssue) &&
+            parsed.startMinutes != null &&
+            "start" !in parsed.issues
+        ) {
+            return true
+        }
+        return false
+    }
 
-            if (!clarification) {
-                regulation = p.regulation
-                when {
-                    p.sectors != null && "num_sectors" !in p.issues -> {
-                        sectors = p.sectors
-                        sectorIssue = false
-                    }
-                    "num_sectors" in p.issues -> {
-                        sectors = null
-                        sectorIssue = true
-                    }
-                    else -> {
-                        sectors = null
-                        sectorIssue = p.regulation != null // duty named but sectors missing
-                    }
-                }
-                when {
-                    p.startMinutes != null && "start" !in p.issues -> {
-                        startMinutes = p.startMinutes
-                        startIssue = false
-                    }
-                    "start" in p.issues -> {
-                        startMinutes = null
-                        startIssue = true
-                    }
-                    else -> {
-                        startMinutes = null
-                        startIssue = false
-                    }
-                }
-                when {
-                    p.currentMinutes != null && "current" !in p.issues -> {
-                        currentMinutes = p.currentMinutes
-                        currentIssue = false
-                    }
-                    "current" in p.issues -> {
-                        currentMinutes = null
-                        currentIssue = true
-                    }
-                    else -> {
-                        currentMinutes = null
-                        currentIssue = false
-                    }
-                }
-                return
-            }
+    private fun applyDutyTurn(state: DutyState, low: String, raw: String) {
+        val p = parseDutyInput(low)
+        val labeledStart = Regex("""\b(?:$REPORT_CLOCK_CUE|report|start|inizio|duty\s+start)\b""")
+            .containsMatchIn(low) ||
+            CONVERSATIONAL_REPORT_CUE.containsMatchIn(low)
+        val labeledCurrent = Regex(
+            """\b(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?=\s*[:=]?\s*\d))\b"""
+        ).containsMatchIn(low)
+        val startOpen = state.startIssue
+        val currentOpen = state.currentIssue
 
-            // Skip definition / theory asides so "What is EASA?" does not rewrite the plan.
-            if (isDefinitionOnlyRegulationAsk(msg.lowercase())) return
-
-            // Regulation/sector updates only from duty-shaped clarifications, not chatter.
-            val dutyShaped = calculatorFieldFragment(msg) ||
-                DUTY_INTENT.containsMatchIn(msg.lowercase()) ||
-                labeledStart ||
-                labeledCurrent
-            if (dutyShaped) {
-                if (p.regulation != null && "regulation" !in p.issues) regulation = p.regulation
-                if (p.sectors != null && "num_sectors" !in p.issues) {
-                    sectors = p.sectors
-                    sectorIssue = false
-                } else if ("num_sectors" in p.issues) {
-                    sectors = null
-                    sectorIssue = true
-                }
-            }
-
-            if (labeledStart && "start" in p.issues) {
-                startMinutes = null
-                startIssue = true
-            } else if (p.startMinutes != null && "start" !in p.issues && labeledStart) {
-                startMinutes = p.startMinutes
-                startIssue = false
-            }
-
-            if (labeledCurrent && "current" in p.issues) {
-                currentMinutes = null
-                currentIssue = true
-            } else if (p.currentMinutes != null && "current" !in p.issues && labeledCurrent) {
-                currentMinutes = p.currentMinutes
-                currentIssue = false
-            }
-
-            val bareClock = !labeledStart &&
-                !labeledCurrent &&
-                p.startMinutes != null &&
-                "start" !in p.issues &&
-                p.currentMinutes == null &&
+        // Fresh "calculate/check my X duty" asks must not silently reuse an older plan's clocks/sectors.
+        val freshDutyRequest =
+            FRESH_DUTY_ASK.containsMatchIn(low) &&
+                DUTY_INTENT.containsMatchIn(low) &&
+                p.startMinutes == null &&
                 p.sectors == null &&
-                p.regulation == null
+                !ANOTHER_SECTOR.containsMatchIn(low) &&
+                !calculatorFieldFragment(raw)
 
-            if (bareClock) {
-                when {
-                    // Do not guess when both clocks still need clarification.
-                    startOpen && currentOpen -> {
-                        if (recordBareBoth) bareBothAmbiguous = true
-                    }
-                    startOpen -> {
-                        startMinutes = p.startMinutes
-                        startIssue = false
-                    }
-                    currentOpen && startMinutes != null && !startIssue -> {
-                        currentMinutes = p.startMinutes
-                        currentIssue = false
-                    }
+        if (p.regulation != null && "regulation" !in p.issues) {
+            state.regulation = p.regulation
+            state.regulationIssue = false
+        } else if ("regulation" in p.issues) {
+            state.regulation = null
+            state.regulationIssue = true
+        }
+
+        if (freshDutyRequest) {
+            state.startMinutes = null
+            state.startIssue = false
+            state.currentMinutes = null
+            state.currentIssue = false
+            state.sectors = null
+            state.sectorIssue = false
+        }
+
+        when {
+            p.sectors != null && "num_sectors" !in p.issues -> {
+                state.sectors = p.sectors
+                state.sectorIssue = false
+            }
+            "num_sectors" in p.issues -> {
+                state.sectors = null
+                state.sectorIssue = true
+            }
+        }
+
+        when {
+            labeledStart && "start" in p.issues -> {
+                state.startMinutes = null
+                state.startIssue = true
+            }
+            p.startMinutes != null && "start" !in p.issues &&
+                (labeledStart || p.regulation != null || p.sectors != null ||
+                    CONVERSATIONAL_REPORT_CUE.containsMatchIn(low)) -> {
+                state.startMinutes = p.startMinutes
+                state.startIssue = false
+            }
+            "start" in p.issues && (DUTY_INTENT.containsMatchIn(low) || labeledStart) -> {
+                state.startMinutes = null
+                state.startIssue = true
+            }
+        }
+
+        when {
+            labeledCurrent && "current" in p.issues -> {
+                state.currentMinutes = null
+                state.currentIssue = true
+            }
+            p.currentMinutes != null && "current" !in p.issues && labeledCurrent -> {
+                state.currentMinutes = p.currentMinutes
+                state.currentIssue = false
+            }
+            "current" in p.issues && labeledCurrent -> {
+                state.currentMinutes = null
+                state.currentIssue = true
+            }
+        }
+
+        val bareClock = !labeledStart &&
+            !labeledCurrent &&
+            !CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) &&
+            p.startMinutes != null &&
+            "start" !in p.issues &&
+            p.currentMinutes == null &&
+            p.sectors == null &&
+            p.regulation == null &&
+            !ANOTHER_SECTOR.containsMatchIn(low)
+
+        if (bareClock) {
+            when {
+                startOpen && currentOpen -> state.bareBothAmbiguous = true
+                startOpen -> {
+                    state.startMinutes = p.startMinutes
+                    state.startIssue = false
+                }
+                currentOpen && state.startMinutes != null && !state.startIssue -> {
+                    state.currentMinutes = p.startMinutes
+                    state.currentIssue = false
+                }
+                // Short correction that is only a clock after a complete plan: treat as report.
+                state.regulation != null && state.sectors != null && !state.startIssue -> {
+                    state.startMinutes = p.startMinutes
+                    state.startIssue = false
                 }
             }
         }
 
-        apply(history[initIdx], clarification = false)
-        for (i in initIdx + 1 until history.size) apply(history[i], clarification = true)
-        val beforeStart = startMinutes
-        val beforeCurrent = currentMinutes
-        val beforeSectors = sectors
-        val beforeStartIssue = startIssue
-        val beforeCurrentIssue = currentIssue
-        val beforeSectorIssue = sectorIssue
-        // bareBothAmbiguous only for the *current* turn — never sticky from history.
-        apply(current, clarification = true, recordBareBoth = true)
+        if (ANOTHER_SECTOR.containsMatchIn(low)) {
+            val prior = state.sectors
+            if (prior == null || state.sectorIssue) {
+                state.sectors = null
+                state.sectorIssue = true
+            } else {
+                state.sectors = prior + 1
+                state.sectorIssue = false
+            }
+        }
+    }
 
-        val reg = regulation ?: return null
+    private fun answerFromDutyState(state: DutyState, lang: String): String? {
+        val unresolvedStart = state.bareBothAmbiguous || state.startIssue
+        val unresolvedCurrent = state.bareBothAmbiguous || state.currentIssue
+        val reg = state.regulation
         val label = when (reg) {
             "gaca" -> "GACA"
             "easa" -> "EASA FTL"
             "far117" -> "FAR 117"
-            else -> return null
+            null -> null
+            else -> null
+        }
+        if (label == null && reg == null && state.regulationIssue) {
+            // fall through to missing-fields ask via synthetic prompt
+        } else if (label == null && reg == null) {
+            // No regulation yet — still ask if the turn engaged the calculator.
         }
 
-        val unresolvedStart = bareBothAmbiguous || startIssue
-        val unresolvedCurrent = bareBothAmbiguous || currentIssue
-        val changed = bareBothAmbiguous ||
-            startMinutes != beforeStart ||
-            currentMinutes != beforeCurrent ||
-            sectors != beforeSectors ||
-            startIssue != beforeStartIssue ||
-            currentIssue != beforeCurrentIssue ||
-            sectorIssue != beforeSectorIssue
-        if (!changed) return null
-
-        val parts = mutableListOf(label)
+        val parts = mutableListOf<String>()
+        when (reg) {
+            "gaca" -> parts += "GACA"
+            "easa" -> parts += "EASA FTL"
+            "far117" -> parts += "FAR 117"
+            else -> { /* leave out so legality asks */ }
+        }
         when {
-            // Always force a dual-alt placeholder so a truncated excerpt cannot parse as one clock.
             unresolvedStart -> parts += "report time 00:00 or 00:01"
-            startMinutes == null -> { /* leave start out so legality asks */ }
-            else -> parts += "report time %02d:%02d local".format(startMinutes!! / 60, startMinutes!! % 60)
+            state.startMinutes != null ->
+                parts += "report time %02d:%02d local".format(
+                    state.startMinutes!! / 60,
+                    state.startMinutes!! % 60
+                )
         }
         when {
-            sectorIssue || sectors == null -> { /* leave sectors out */ }
-            else -> parts += "total $sectors sectors"
+            state.sectorIssue || state.sectors == null -> { /* leave out */ }
+            else -> parts += "total ${state.sectors} sectors"
         }
         when {
             unresolvedCurrent -> parts += "current time 00:00 or 00:01"
-            currentMinutes != null ->
-                parts += "current time %02d:%02d".format(currentMinutes!! / 60, currentMinutes!! % 60)
+            state.currentMinutes != null ->
+                parts += "current time %02d:%02d".format(
+                    state.currentMinutes!! / 60,
+                    state.currentMinutes!! % 60
+                )
         }
-        return parts.joinToString(", ")
-    }
-
-    private fun resolveCalculatorFollowup(
-        current: String,
-        previousUserQuestions: List<String>
-    ): String {
-        if (current.toByteArray(Charsets.UTF_8).size > 512) return current
-        if (!calculatorFieldFragment(current)) return current
-
-        val fragments = mutableListOf<String>()
-        for (previous in previousUserQuestions.takeLast(6).asReversed()) {
-            if (previous.toByteArray(Charsets.UTF_8).size > 1024) break
-            if (calculatorFieldFragment(previous)) {
-                fragments.add(0, previous)
-                continue
-            }
-            if (calculatorRequestDomain(previous) != "duty") break
-            // Include the initiating duty request so clarification turns keep regulation/sectors.
-            val merged = (listOf(previous) + fragments + listOf(current)).joinToString("\n")
-            if (merged.toByteArray(Charsets.UTF_8).size > 4096) return current
-            val pendingScope = (listOf(previous) + fragments).joinToString("\n")
-            val parsed = parseDutyInput(pendingScope.lowercase())
-            val missingFields = parsed.regulation == null ||
-                parsed.startMinutes == null ||
-                parsed.sectors == null
-            // Ambiguous start/sectors/regulation still merge so a clarifying fragment can resolve them.
-            val needsClarificationMerge = missingFields ||
-                parsed.issues.any { it in setOf("start", "current", "num_sectors", "regulation") }
-            return if (needsClarificationMerge) merged else current
-        }
-        if (fragments.isNotEmpty()) {
-            val fieldPrompt = (fragments + current).joinToString("\n")
-            if (fieldPrompt.toByteArray(Charsets.UTF_8).size > 4096) return current
-            val parsed = parseDutyInput(fragments.joinToString("\n").lowercase())
-            val pending = parsed.issues.isEmpty() &&
-                (parsed.regulation == null || parsed.startMinutes == null || parsed.sectors == null)
-            if (pending) return fieldPrompt
-        }
-        return current
+        // Seed intent so incomplete states still produce a missing-field ask (never null).
+        val synthetic = (listOf("check my legality") + parts).joinToString(", ")
+        // Always compute from the folded state only — never an older plan snapshot.
+        return dutyLegalityResponse(synthetic, history = "", lang = lang)
     }
 
     private fun calculatorFieldFragment(text: String): Boolean {
         val low = normalizedParameterText(text)
         if (low.isBlank() || low.toByteArray(Charsets.UTF_8).size > 512) return false
+        // Bare scheme names ("EASA FTL") strip to empty residue — require a quantity/clock.
+        if (!DUTY_QUANTITY.containsMatchIn(low)) return false
         var residue = DUTY_QUANTITY.replace(low, " ")
         for ((_, pattern) in DUTY_REGULATIONS) {
             residue = pattern.replace(residue, " ")
@@ -574,8 +515,9 @@ object AletheiaOfflineNativeGuards {
         """(?:(?:planned\s+)?(?:finish|end)|landing|arrival|arrivo|fine|termine)"""
     private val DUTY_SECTOR_LABEL =
         """(?:sectors?|segments?|seg|legs?|flights?|tratt[ae]|tapp[ae]|settor[ei])"""
-    // Allow compounds such as "time was" / "time will be" / "time at".
-    private val DUTY_SEPARATOR = """\s*(?:(?:time|at|alle|is|was|ore|will|be)\s+)*[:=]?\s*"""
+    // Allow compounds such as "time was" / "time will be" / "time at" / "changed to".
+    private val DUTY_SEPARATOR =
+        """\s*(?:(?:time|at|alle|is|was|ore|will|be|changed|to|now)\s+)*[:=]?\s*"""
     /** Report-clock cue for intent/routing: "report time" / "report at", not "report on …". */
     private val REPORT_CLOCK_CUE = """report(?:ing)?\s*(?:time|at)"""
     private val DUTY_QUANTITY = Regex(
@@ -589,7 +531,20 @@ object AletheiaOfflineNativeGuards {
         "gaca" to Regex("""\b(gaca|gace)\b""")
     )
     private val DUTY_FILLER = Regex(
-        """\b(?:$DUTY_START_LABEL|$DUTY_NOW_LABEL|$DUTY_SECTOR_LABEL|time|at|alle|is|was|are|ore|total|totali|totatl|and|e|or|oppure|local|locale|duty)\b"""
+        """\b(?:$DUTY_START_LABEL|$DUTY_NOW_LABEL|$DUTY_SECTOR_LABEL|time|at|alle|is|was|are|ore|""" +
+            """total|totale|totali|totatl|actually|scusa|anzi|realta|realtà|changed|to|in|and|e|or|oppure|local|locale|duty)\b"""
+    )
+    /** Conversational openings that still carry a duty field correction. */
+    private val CONVERSATIONAL_DUTY_CORRECTION = Regex(
+        """\b(?:actually|scusa|anzi|in\s+realt[aà]|in\s+totale|totale|changed\s+to)\b"""
+    )
+    private val CONVERSATIONAL_REPORT_CUE = Regex(
+        """\b(?:actually\s+)?report(?:ing)?(?:\s+time)?(?:\s+(?:is|changed|to|alle))?\b""" +
+            """|\banzi\s+report\b|\binizio(?:\s+alle|\s+servizio)?\b|\breport\s+time\s+changed\b""" +
+            """|\bscusa\b.{0,40}\binizio\b"""
+    )
+    private val FRESH_DUTY_ASK = Regex(
+        """\b(check|calculate|calcola(?:re)?|controlla(?:re)?|ck|want|voglio|my|mio|mia)\b"""
     )
     /**
      * Strong FTL/legality intent only. Bare "duty" in "long duty" / crew-rest prose must not
