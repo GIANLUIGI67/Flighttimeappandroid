@@ -33,10 +33,14 @@ class AletheiaAdversarialFixesTest {
         assertNotNull(cleaned)
         assertFalse(cleaned!!.startsWith("Aletheia", ignoreCase = true))
         assertTrue(cleaned.contains("Crosswind"))
-        // Removing `(?:\\s+here)?` from brandPrefixRegex must fail this:
+        // Removing `(?:\\s+here)?` from brandPrefixRegex must fail: a leading "here." remains.
         val raw = "Aletheia Beta here. More text."
         val again = AletheiaAnswerFormatter.sanitize(raw, forOnline = false)
         assertFalse(again.contains("Aletheia Beta here", ignoreCase = true))
+        assertFalse(
+            "brandPrefixRegex must consume optional 'here' (do not leave a leading here.), got:\n$again",
+            again.lowercase().trimStart().startsWith("here")
+        )
     }
 
     @Test

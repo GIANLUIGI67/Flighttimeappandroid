@@ -101,12 +101,12 @@ object AletheiaAnswerFormatter {
         ) {
             return trimmed
         }
-        // Split on sentence end + whitespace, but keep paragraph newlines when rejoining.
-        val parts = trimmed.split(Regex("(?<=[.!?])(?:\\s+|\\n+)"))
-        if (parts.size < 2) return trimmed
+        // Split on sentence end after a letter (not after "3." list markers).
+        val parts = trimmed.split(Regex("(?<=[A-Za-z][.!?])(?:\\s+|\\n+)"))
+        if (parts.size < 2) return stripOrphanListMarker(trimmed)
         val trailing = parts.last().trim()
         // Keep a long trailing clause that looks finished even without terminal punctuation.
-        if (trailing.split(Regex("\\s+")).size >= 8) return trimmed
+        if (trailing.split(Regex("\\s+")).size >= 8) return stripOrphanListMarker(trimmed)
         val kept = parts.dropLast(1)
         // Prefer the original newline separation between kept sentences when present.
         val withoutLast = if (trimmed.contains('\n')) {
@@ -118,8 +118,12 @@ object AletheiaAnswerFormatter {
         } else {
             kept.joinToString(" ").trim()
         }
-        return withoutLast.ifBlank { trimmed }
+        return stripOrphanListMarker(withoutLast.ifBlank { trimmed })
     }
+
+    /** Drop a trailing lone "3." left when a numbered item was cut mid-line. */
+    private fun stripOrphanListMarker(text: String): String =
+        text.replace(Regex("""(?:\n|^)\s*\d+\.\s*$"""), "").trimEnd()
 
     /** True when one short line repeats so often the answer is a decode loop. */
     fun looksLikeDecodeLoop(text: String): Boolean {

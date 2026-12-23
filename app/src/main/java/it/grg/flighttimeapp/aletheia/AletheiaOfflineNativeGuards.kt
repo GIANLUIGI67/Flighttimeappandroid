@@ -54,7 +54,7 @@ object AletheiaOfflineNativeGuards {
     internal fun isCompleteDutyCalculation(answer: String): Boolean {
         val low = answer.lowercase()
         val hasFdp = low.contains("fdp") || low.contains("maximum fdp") || low.contains("fdp massimo")
-        val hasEnd = low.contains("17:") || low.contains("legality ends") || low.contains("legalita") ||
+        val hasEnd = low.contains("legality ends") || low.contains("legalita") ||
             low.contains("termina alle") || low.contains("ends at")
         return hasFdp && hasEnd
     }

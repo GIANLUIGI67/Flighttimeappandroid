@@ -258,7 +258,7 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         if (code in TRANSIENT_BACKEND_CODES) return false
         if (code == "INVALID_ARGUMENT") return true
         val m = e.message.orEmpty().lowercase()
-        if (m.contains("app check")) return false
+        if (m.contains("app check") || m.contains("appcheck")) return false
         if (m.contains("feedback rejected") || m.contains("invalid argument")) return true
         // Legacy hyphenated messages without a code field.
         if (code.isBlank() && (m.contains("invalid-argument") || m == "invalid")) return true

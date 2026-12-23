@@ -32,13 +32,14 @@ class AletheiaOfflineEngine(
     fun installedModel(): AletheiaLocalModelStore.ModelRecord? = store.installedModel()
 
     /**
-     * Offline answer path (order matters):
-     * 1. Safety / holdover fail-closed guards (no invented flying guidance).
-     * 2. Deterministic FTL calculator ([AletheiaOfflineNativeGuards]).
-     * 3. Verified manuals package ([AletheiaManuals]).
-     * 4. Hook for future on-device manual page search (another team) — currently unused.
+     * Offline answer path (order matters — same contract as iOS should follow):
+     * 1. Deterministic FTL calculator ([AletheiaOfflineNativeGuards]).
+     * 2. Verified manuals package ([AletheiaManuals]).
+     * 3. Safety / holdover / operational gate (free model only for positively non-operational).
+     * 4. Hook for future on-device manual page search — currently unused.
      * 5. Clearly off-domain → fixed refusal.
      * 6. On-device GGUF, else fixed missing/unavailable text.
+     * 7. Post-generation barrier: discard operational instructions / aviation limit numbers.
      */
     suspend fun answer(
         prompt: String,
@@ -48,10 +49,6 @@ class AletheiaOfflineEngine(
         val started = System.currentTimeMillis()
         val trimmed = prompt.trim()
 
-        AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)?.let { hit ->
-            return@withContext fixed(hit.text)
-        }
-
         AletheiaOfflineNativeGuards.reply(trimmed, locale, previousUserMessages)?.let { text ->
             return@withContext fixed(text)
         }
@@ -60,16 +57,22 @@ class AletheiaOfflineEngine(
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
 
+        AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)?.let { hit ->
+            return@withContext fixed(hit.text)
+        }
+
         // Extension point: on-device manual page search (owned by another team).
         // Keep this call site so retrieval can slot in before off-domain / GGUF.
         manualPageSearch(trimmed)?.let { return@withContext it }
 
         val promptLang = AletheiaOfflineSafetyGuards.questionLang(
             AletheiaOfflineSafetyGuards.normalize(trimmed),
-            locale
+            locale,
+            previousUserMessages
         )
 
-        // Religion / coding only — general knowledge and travel reach the on-device model.
+        // Religion / coding only — general knowledge and travel reach the on-device model
+        // only when the safety gate positively allowed the turn.
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
             return@withContext fixed(AletheiaOfflineTexts.offDomain(promptLang))
         }
@@ -96,8 +99,15 @@ class AletheiaOfflineEngine(
             Log.e(TAG, "on-device generation failed", t)
             return@withContext fixed(AletheiaOfflineTexts.generationFailed(promptLang))
         }
+        // Never show raw operational model text (generation is buffered; discard before UI).
+        if (AletheiaOfflineSafetyGuards.looksLikeOperationalModelOutput(raw)) {
+            return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLang))
+        }
         val cleaned = AletheiaAnswerFormatter.sanitizeLocalModelOutput(raw)
             ?: return@withContext fixed(AletheiaOfflineTexts.unusableOutput(promptLang))
+        if (AletheiaOfflineSafetyGuards.looksLikeOperationalModelOutput(cleaned)) {
+            return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLang))
+        }
         Log.d(TAG, "on-device answer in ${System.currentTimeMillis() - started}ms verified=${record.verified}")
         AletheiaEngineReply(
             text = cleaned,

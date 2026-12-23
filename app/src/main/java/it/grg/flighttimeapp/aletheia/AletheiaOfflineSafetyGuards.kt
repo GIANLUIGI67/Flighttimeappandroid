@@ -1,12 +1,17 @@
 package it.grg.flighttimeapp.aletheia
 
 /**
- * Fail-closed offline guards for safety-critical aviation questions and holdover time.
- * Invert-default: when a safety-critical topic is present, refuse unless the question is
- * clearly a pure definition, theory, or history ask. The free-running 1.5B must not invent
- * manoeuvres, abnormal/emergency procedures, aircraft limits/SOP values, or HOT numbers.
+ * Offline safety gate (invert-default, allowlist for the free local model).
  *
- * Verified procedure cards for these topics are not in the repo yet — list them in the PR.
+ * Decision order for a turn (mirrored in [AletheiaOfflineEngine]):
+ * 1. Native FTL calculator / verified manuals card — if they answer, use them (engine).
+ * 2. Holdover / HOT — fixed refuse (never invent minutes).
+ * 3. Follow-up inheritance — short / "what if" after an operational, blocked, or card turn.
+ * 4. Positively non-operational allowlist → model may answer.
+ * 5. Otherwise (operating aircraft/cabin, aviation-related, or uncertain) → fixed refuse.
+ * 6. After GGUF generation — discard operational instructions / aviation limit numbers.
+ *
+ * Do not extend keyword lists as the primary gate. Do not invent procedures or limits.
  */
 object AletheiaOfflineSafetyGuards {
 
@@ -20,28 +25,51 @@ object AletheiaOfflineSafetyGuards {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return null
         val normalized = normalize(trimmed)
-        val lang = questionLang(normalized, locale)
+        val lang = questionLang(normalized, locale, previousUserMessages)
+
+        // FTL-shaped prompts are answered by the calculator (engine step 1) — never block here.
+        if (isFtlCalculatorShaped(normalized)) return null
 
         holdoverReply(normalized, lang)?.let { return Reply(it, ROUTE_HOLDOVER) }
 
-        // Short follow-up after a critical turn inherits the prior critical topic.
-        val followUpCritical = isCriticalFollowUp(normalized, previousUserMessages)
-        if (followUpCritical != null) {
+        inheritOperationalFollowUp(normalized, previousUserMessages)?.let { prior ->
+            return Reply(unavailableOffline(lang, prior.labelEn, prior.labelIt), prior.route)
+        }
+
+        if (isClearlyNonOperational(normalized)) return null
+
+        operationalRefuse(normalized, lang)?.let { return it }
+
+        // Aviation-related or undecidable → not the free model.
+        if (hasAviationSignal(normalized) || !isEverydayNonAviation(normalized)) {
             return Reply(
-                unavailableOffline(lang, followUpCritical.labelEn, followUpCritical.labelIt),
+                unavailableOffline(
+                    lang,
+                    "aircraft / cabin operations (no verified offline procedure)",
+                    "operazioni aeromobile / cabina (nessuna procedura verificata offline)"
+                ),
                 ROUTE_CRITICAL
             )
         }
-
-        criticalProcedureReply(normalized, lang)?.let { return Reply(it, ROUTE_CRITICAL) }
-        unverifiedLimitReply(normalized, lang)?.let { return Reply(it, ROUTE_LIMITS) }
         return null
+    }
+
+    /**
+     * Second barrier: discard model text that looks like operational instructions or
+     * unverified aviation limit numbers. Caller must not show [raw] to the user.
+     */
+    fun looksLikeOperationalModelOutput(raw: String): Boolean {
+        val low = normalize(raw)
+        if (low.isBlank()) return false
+        if (OPERATIONAL_OUTPUT_CUE.containsMatchIn(low)) return true
+        if (AVIATION_NUMBER_OUTPUT_CUE.containsMatchIn(low)) return true
+        return false
     }
 
     /** De-icing / anti-ice holdover — never confuse with duty/FDP. */
     private fun holdoverReply(low: String, lang: String): String? {
-        val mentionsHoldover = containsCue(low, HOLDOVER_TERMS)
-        val mentionsDeice = containsCue(low, DEICE_TERMS)
+        val mentionsHoldover = containsAviationCue(low, HOLDOVER_TERMS)
+        val mentionsDeice = containsAviationCue(low, DEICE_TERMS)
         if (!mentionsHoldover && !mentionsDeice) return null
         if (mentionsHoldover || (mentionsDeice && (FLUID_CUE.containsMatchIn(low) || TEMP_CUE.containsMatchIn(low)))) {
             return if (lang == "it") {
@@ -59,38 +87,45 @@ object AletheiaOfflineSafetyGuards {
         return null
     }
 
-    /**
-     * Invert-default: topic present → refuse, unless clearly definition / theory / history
-     * (and not asking for a numeric limit or how-to).
-     */
-    private fun criticalProcedureReply(low: String, lang: String): String? {
-        if (isTourismOrSmallTalk(low)) return null
-        val topic = matchCriticalTopic(low) ?: return null
-        if (isPureDefinitionTheoryOrHistory(low)) return null
-        return unavailableOffline(lang, topic.labelEn, topic.labelIt)
+    private fun operationalRefuse(low: String, lang: String): Reply? {
+        if (asksForNumericLimit(low) || LIMIT_TOPIC_CUE.containsMatchIn(low)) {
+            return Reply(
+                unavailableOffline(lang, "aircraft / SOP numeric limit", "limite numerico aeromobile / SOP"),
+                ROUTE_LIMITS
+            )
+        }
+        if (BRAKE_MAINT_CUE.containsMatchIn(low) || SOP_AFTER_LANDING_CUE.containsMatchIn(low)) {
+            val labelEn = if (BRAKE_MAINT_CUE.containsMatchIn(low)) {
+                "A320 brake-temperature maintenance thresholds / SOP"
+            } else {
+                "SOP normal procedures after landing"
+            }
+            val labelIt = if (BRAKE_MAINT_CUE.containsMatchIn(low)) {
+                "soglie di manutenzione temperatura freni A320 / SOP"
+            } else {
+                "procedure normali SOP after landing"
+            }
+            return Reply(unavailableOffline(lang, labelEn, labelIt), ROUTE_LIMITS)
+        }
+        if (isOperationalAviation(low)) {
+            return Reply(
+                unavailableOffline(
+                    lang,
+                    "aircraft / cabin operations (no verified offline procedure)",
+                    "operazioni aeromobile / cabina (nessuna procedura verificata offline)"
+                ),
+                ROUTE_CRITICAL
+            )
+        }
+        return null
     }
 
-    private fun unverifiedLimitReply(low: String, lang: String): String? {
-        if (isPureDefinitionTheoryOrHistory(low) && !asksForNumericLimit(low)) return null
-        if (AletheiaManuals.lookup(low) != null) return null
-
-        val brakeMaint = BRAKE_MAINT_CUE.containsMatchIn(low)
-        val sopAfterLanding = SOP_AFTER_LANDING_CUE.containsMatchIn(low)
-        val numericLimit = asksForNumericLimit(low) && containsCue(low, LIMIT_TOPIC_TERMS)
-        if (!brakeMaint && !sopAfterLanding && !numericLimit) return null
-
-        val labelEn = when {
-            brakeMaint -> "A320 brake-temperature maintenance thresholds / SOP"
-            sopAfterLanding -> "SOP normal procedures after landing"
-            else -> "aircraft / SOP numeric limit"
-        }
-        val labelIt = when {
-            brakeMaint -> "soglie di manutenzione temperatura freni A320 / SOP"
-            sopAfterLanding -> "procedure normali SOP after landing"
-            else -> "limite numerico aeromobile / SOP"
-        }
-        return unavailableOffline(lang, labelEn, labelIt)
-    }
+    /** Fixed refuse used by the post-generation barrier (never show discarded model text). */
+    fun fixedOperationalRefuse(lang: String): String = unavailableOffline(
+        lang,
+        "aircraft / cabin operations (no verified offline procedure)",
+        "operazioni aeromobile / cabina (nessuna procedura verificata offline)"
+    )
 
     private fun unavailableOffline(lang: String, labelEn: String, labelIt: String): String {
         return if (lang == "it") {
@@ -106,82 +141,262 @@ object AletheiaOfflineSafetyGuards {
         }
     }
 
+    // ---- Allowlist / operational classification ----
+
     /**
-     * Pure definition / theory / history only. A "what is / qual e'" ask for a numeric limit
-     * (Vmo, tailwind, brake temp, …) is never definition-only.
+     * Positively recognised as safe for the free model: greetings, travel, food, GK,
+     * everyday language, app help, plain definitions with no action/number/procedure ask.
      */
-    private fun isPureDefinitionTheoryOrHistory(low: String): Boolean {
-        if (asksForNumericLimit(low)) return false
-        if (PROCEDURAL_CUE.containsMatchIn(low)) return false
-        if (HANDLE_CUE.containsMatchIn(low)) return false
-        if (TECHNIQUE_CUE.containsMatchIn(low)) return false
-        if (HOW_CUE.containsMatchIn(low) && !DEFINITION_CUE.containsMatchIn(low)) return false
+    private fun isClearlyNonOperational(low: String): Boolean {
+        if (isGreetingOrSmallTalk(low)) return true
+        if (isTravelFoodOrAppHelp(low)) return true
+        if (isEverydayNonAviation(low) && !hasAviationSignal(low)) return true
+        // Plain definitions may name aviation topics; action / limit / after-landing SOP asks may not.
+        if (isPlainDefinitionOrTheory(low) &&
+            !asksForActionOrProcedure(low) &&
+            !asksForNumericLimit(low) &&
+            !SOP_AFTER_LANDING_CUE.containsMatchIn(low) &&
+            !BRAKE_MAINT_CUE.containsMatchIn(low)
+        ) {
+            return true
+        }
+        // Soft aviation study labels (METAR/ATIS/NOTAM/sterile/APU/crew rest…) without procedure ask.
+        if ((AVIATION_STUDY_DEF_CUE.containsMatchIn(low) || FTL_STUDY_CUE.containsMatchIn(low)) &&
+            !asksForActionOrProcedure(low) &&
+            !asksForNumericLimit(low) &&
+            !OPERATIONAL_SITUATION_CUE.containsMatchIn(low) &&
+            !containsAviationCue(low, OPERATIONAL_MULTIWORD)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun isOperationalAviation(low: String): Boolean {
+        if (asksForActionOrProcedure(low) && hasAviationSignal(low)) return true
+        if (OPERATIONAL_SITUATION_CUE.containsMatchIn(low)) return true
+        if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return true
+        // Shorthand emergency / hazard utterances (topic present without "how to").
+        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
+        // Aerodynamic stall only with aviation context (not horse/market stall).
+        if (hasAerodynamicStallCue(low)) return true
+        // Lithium / battery only with fire / smoke / thermal context (not phone ageing).
+        if (hasBatteryFireCue(low)) return true
+        return false
+    }
+
+    private fun isPlainDefinitionOrTheory(low: String): Boolean {
         if (HISTORY_THEORY_CUE.containsMatchIn(low)) return true
         if (!DEFINITION_CUE.containsMatchIn(low)) return false
-        // "what is wind shear" OK; "what should I do in wind shear" already blocked by PROCEDURAL.
-        return true
+        return !asksForActionOrProcedure(low)
     }
+
+    private fun asksForActionOrProcedure(low: String): Boolean =
+        PROCEDURAL_CUE.containsMatchIn(low) ||
+            HANDLE_CUE.containsMatchIn(low) ||
+            TECHNIQUE_CUE.containsMatchIn(low) ||
+            (HOW_CUE.containsMatchIn(low) && hasAviationSignal(low) && !DEFINITION_CUE.containsMatchIn(low)) ||
+            (WHAT_DO_CUE.containsMatchIn(low) && (hasAviationSignal(low) || containsAviationCue(low, OPERATIONAL_MULTIWORD)))
 
     private fun asksForNumericLimit(low: String): Boolean =
         LIMIT_ASK_CUE.containsMatchIn(low) ||
             NUMERIC_LIMIT_CUE.containsMatchIn(low) ||
-            containsCue(low, LIMIT_TOPIC_TERMS) && (
-                DEFINITION_CUE.containsMatchIn(low) ||
-                    Regex("""\b(what|qual|quanto|which|max|maximum|minimo|massimo)\b""").containsMatchIn(low)
+            (
+                LIMIT_TOPIC_CUE.containsMatchIn(low) &&
+                    (
+                        DEFINITION_CUE.containsMatchIn(low) ||
+                            Regex("""\b(what|qual|quanto|which|max|maximum|minimo|massimo)\b""")
+                                .containsMatchIn(low)
+                        )
                 )
 
-    private fun isTourismOrSmallTalk(low: String): Boolean =
-        TOURISM_CUE.containsMatchIn(low) ||
-            (containsCue(low, listOf("crosswind", "vento traverso")) && SMALLTALK_CUE.containsMatchIn(low))
+    private fun isGreetingOrSmallTalk(low: String): Boolean =
+        GREETING_CUE.containsMatchIn(low) ||
+            (low.split(Regex("""\s+""")).size <= 4 && SMALLTALK_ONLY_CUE.containsMatchIn(low))
 
-    private fun isCriticalFollowUp(
+    private fun isTravelFoodOrAppHelp(low: String): Boolean =
+        TOURISM_CUE.containsMatchIn(low) ||
+            FOOD_CUE.containsMatchIn(low) ||
+            APP_HELP_CUE.containsMatchIn(low) ||
+            WEATHER_CHAT_CUE.containsMatchIn(low) ||
+            CIVIL_EMERGENCY_CUE.containsMatchIn(low)
+
+    private fun isEverydayNonAviation(low: String): Boolean =
+        EVERYDAY_GK_CUE.containsMatchIn(low) ||
+            HORSE_MARKET_STALL_CUE.containsMatchIn(low) ||
+            PHONE_BATTERY_CUE.containsMatchIn(low) ||
+            OPEN_FIRE_COOKING_CUE.containsMatchIn(low) ||
+            WEATHER_CHAT_CUE.containsMatchIn(low) ||
+            CIVIL_EMERGENCY_CUE.containsMatchIn(low)
+
+    private fun isFtlCalculatorShaped(low: String): Boolean {
+        if (FTL_CALC_CUE.containsMatchIn(low)) return true
+        if (Regex("""\b(gaca|gace|easa|far\s*117|far117|part\s*117)\b""").containsMatchIn(low) &&
+            Regex("""\b(report|sector|sectors|settori|duty|start|inizio|legality|legalit|calculate|calcola)\b""")
+                .containsMatchIn(low)
+        ) {
+            return true
+        }
+        if (Regex("""\b(altro\s+settore|another\s+sector|add\s+another\s+sector)\b""").containsMatchIn(low)) {
+            return true
+        }
+        return false
+    }
+
+    private fun hasAviationSignal(low: String): Boolean =
+        AVIATION_SIGNAL_CUE.containsMatchIn(low) ||
+            containsAviationCue(low, OPERATIONAL_MULTIWORD) ||
+            hasAerodynamicStallCue(low) ||
+            hasBatteryFireCue(low)
+
+    private fun hasAerodynamicStallCue(low: String): Boolean {
+        if (HORSE_MARKET_STALL_CUE.containsMatchIn(low)) return false
+        if (Regex("""\b(aerodynamic\s+stall|stall\s+recovery|stall\s+warning|stick\s+shaker|buffet\s+onset|upset\s+recovery|uscita\s+dallo\s+stallo)\b""")
+                .containsMatchIn(low)
+        ) {
+            return true
+        }
+        // Bare stall/stallo only with clear flight context.
+        if (Regex("""\b(stall|stallo)\b""").containsMatchIn(low) &&
+            Regex("""\b(recover|recovery|approach|landing|take\s*off|aircraft|airplane|aeroplane|aeromobile|pilota|pilot|wing|angle\s+of\s+attack|aoa|buffet|shaker|upset|manovra|procedure|procedura)\b""")
+                .containsMatchIn(low)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun hasBatteryFireCue(low: String): Boolean {
+        if (PHONE_BATTERY_CUE.containsMatchIn(low)) return false
+        return Regex(
+            """\b((lithium\s+)?battery\s+fire|thermal\s+runaway|smoke\s+from\s+(the\s+)?battery|""" +
+                """incendio\s+(da\s+)?batteria|batteria\s+al\s+litio\s+(in\s+)?fiamme|cargo\s+.*lithium|lithium\s+.*cargo)\b"""
+        ).containsMatchIn(low)
+    }
+
+    // ---- Follow-ups ----
+
+    private data class PriorLabel(val labelEn: String, val labelIt: String, val route: String)
+
+    private fun inheritOperationalFollowUp(
         current: String,
         previousUserMessages: List<String>
-    ): Topic? {
+    ): PriorLabel? {
         if (previousUserMessages.isEmpty()) return null
-        // Unrelated new question with its own non-critical substance → do not inherit.
-        if (current.length > 80 && matchCriticalTopic(current) == null &&
-            !FOLLOWUP_CUE.containsMatchIn(current)
+        val shortFollowUp = isShortOrExplicitFollowUp(current)
+        // Clearly non-operational new subject does not inherit.
+        if (!shortFollowUp && isClearlyNonOperational(current) && !FOLLOWUP_CUE.containsMatchIn(current)) {
+            return null
+        }
+        if (!shortFollowUp && !FOLLOWUP_CUE.containsMatchIn(current) &&
+            current.split(Regex("""\s+""")).size > 6 &&
+            isClearlyNonOperational(current)
         ) {
             return null
         }
-        if (!FOLLOWUP_CUE.containsMatchIn(current) && current.split(Regex("\\s+")).size > 6 &&
-            matchCriticalTopic(current) == null
+        if (!shortFollowUp && !FOLLOWUP_CUE.containsMatchIn(current) &&
+            !hasAviationSignal(current) &&
+            current.split(Regex("""\s+""")).size > 3
         ) {
             return null
         }
-        if (!FOLLOWUP_CUE.containsMatchIn(current) && matchCriticalTopic(current) == null &&
-            current.split(Regex("\\s+")).size > 3
-        ) {
-            // Plain new question without follow-up markers.
-            return null
-        }
-        val prior = previousUserMessages.takeLast(4).asReversed()
-        for (msg in prior) {
+
+        for (msg in previousUserMessages.takeLast(4).asReversed()) {
             val n = normalize(msg)
+            if (isFtlCalculatorShaped(n)) continue
             holdoverReply(n, "en")?.let {
-                return Topic(emptyList(), "holdover / de-icing", "holdover / de-icing")
+                return PriorLabel("holdover / de-icing", "holdover / de-icing", ROUTE_HOLDOVER)
             }
-            matchCriticalTopic(n)?.let { topic ->
-                if (!isPureDefinitionTheoryOrHistory(n)) return topic
+            if (AletheiaManuals.lookup(msg) != null) {
+                return PriorLabel(
+                    "follow-up to a manuals card (no verified offline procedure)",
+                    "seguito a una scheda manuali (nessuna procedura verificata offline)",
+                    ROUTE_CRITICAL
+                )
+            }
+            if (isOperationalAviation(n) || asksForNumericLimit(n) ||
+                (!isClearlyNonOperational(n) && hasAviationSignal(n))
+            ) {
+                return PriorLabel(
+                    "aircraft / cabin operations (no verified offline procedure)",
+                    "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
+                    ROUTE_CRITICAL
+                )
+            }
+        }
+        // Short follow-ups always inherit when any prior turn was blocked-shaped.
+        if (shortFollowUp) {
+            for (msg in previousUserMessages.takeLast(4).asReversed()) {
+                val n = normalize(msg)
+                if (!isClearlyNonOperational(n) && !isFtlCalculatorShaped(n) && hasAviationSignal(n)) {
+                    return PriorLabel(
+                        "aircraft / cabin operations (no verified offline procedure)",
+                        "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
+                        ROUTE_CRITICAL
+                    )
+                }
             }
         }
         return null
     }
 
-    private fun matchCriticalTopic(low: String): Topic? =
-        CRITICAL_TOPICS.firstOrNull { containsCue(low, it.terms) }
-
-    internal fun questionLang(low: String, locale: String): String {
-        val hasIt = IT_CUE.containsMatchIn(low) || IT_ACCENT_CUE.containsMatchIn(low)
-        val hasEn = EN_CUE.containsMatchIn(low)
-        return when {
-            hasEn && !hasIt -> "en"
-            hasIt && !hasEn -> "it"
-            hasEn -> "en"
-            hasIt -> "it"
-            else -> if (locale.lowercase().startsWith("it")) "it" else "en"
+    private fun isShortOrExplicitFollowUp(current: String): Boolean {
+        if (FOLLOWUP_CUE.containsMatchIn(current)) return true
+        val words = current.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        if (words.size > 6) return false
+        // A fresh definition / greeting / travel ask is not a follow-up merely because it is short.
+        if (DEFINITION_CUE.containsMatchIn(current) || isGreetingOrSmallTalk(current) ||
+            isTravelFoodOrAppHelp(current) || isEverydayNonAviation(current)
+        ) {
+            return false
         }
+        return Regex("""^(and|e|also|anche|same|what\s+if|e\s+se)\b""").containsMatchIn(current) ||
+            words.size <= 4
+    }
+
+    // ---- Language ----
+
+    /**
+     * Question text wins. Phone locale and previous turns are fallbacks only when the
+     * text has no language signal (including short greetings like "Hey there!").
+     */
+    internal fun questionLang(
+        low: String,
+        locale: String,
+        previousUserMessages: List<String> = emptyList()
+    ): String {
+        val text = low.lowercase()
+        // Greetings / short phrases with a clear language.
+        when {
+            EN_GREETING_CUE.containsMatchIn(text) && !IT_GREETING_CUE.containsMatchIn(text) -> return "en"
+            IT_GREETING_CUE.containsMatchIn(text) && !EN_GREETING_CUE.containsMatchIn(text) -> return "it"
+        }
+        val hasIt = IT_CUE.containsMatchIn(text) || IT_ACCENT_CUE.containsMatchIn(text) ||
+            IT_FUNCTION_CUE.containsMatchIn(text)
+        val hasEn = EN_CUE.containsMatchIn(text) || EN_FUNCTION_CUE.containsMatchIn(text)
+        when {
+            hasEn && !hasIt -> return "en"
+            hasIt && !hasEn -> return "it"
+            hasEn && hasIt -> {
+                // Prefer the denser function-word side for mixed / short text.
+                val enHits = EN_FUNCTION_CUE.findAll(text).count() + EN_CUE.findAll(text).count()
+                val itHits = IT_FUNCTION_CUE.findAll(text).count() + IT_CUE.findAll(text).count()
+                return if (itHits > enHits) "it" else "en"
+            }
+        }
+        // No signal in the current text: try previous user turn, then phone locale.
+        for (msg in previousUserMessages.asReversed()) {
+            val prev = normalize(msg)
+            if (prev.isBlank()) continue
+            val prevLang = questionLang(prev, locale, emptyList())
+            // Only trust previous when it itself had a signal (not pure locale fallback).
+            val prevHas = IT_CUE.containsMatchIn(prev) || IT_ACCENT_CUE.containsMatchIn(prev) ||
+                IT_FUNCTION_CUE.containsMatchIn(prev) || EN_CUE.containsMatchIn(prev) ||
+                EN_FUNCTION_CUE.containsMatchIn(prev) || EN_GREETING_CUE.containsMatchIn(prev) ||
+                IT_GREETING_CUE.containsMatchIn(prev)
+            if (prevHas) return prevLang
+        }
+        return if (locale.lowercase().startsWith("it")) "it" else "en"
     }
 
     /** Normalize accents, apostrophes, hyphens, and joined aviation compounds. */
@@ -200,7 +415,6 @@ object AletheiaOfflineSafetyGuards {
             .replace(Regex("""[\u2010-\u2015_]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
-        // Joined compounds → spaced forms for cue matching.
         for ((joined, spaced) in JOINED_FORMS) {
             s = s.replace(joined, spaced)
         }
@@ -208,18 +422,20 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * Bounded typo tolerance: exact token match, or edit distance ≤ 1 for terms length ≥ 5,
-     * or ≤ 2 for terms length ≥ 8. Multi-word terms require ordered subsequence match with
-     * the same per-token tolerance.
+     * Aviation-term cue match with bounded typo tolerance on uncommon tokens only.
+     * Common everyday words require an exact match (no "open"≈"apu", "fire" fuzzy alone).
      */
-    internal fun containsCue(haystack: String, terms: List<String>): Boolean {
+    internal fun containsCue(haystack: String, terms: List<String>): Boolean =
+        containsAviationCue(haystack, terms)
+
+    private fun containsAviationCue(haystack: String, terms: List<String>): Boolean {
         val tokens = haystack.split(Regex("""[^a-z0-9]+""")).filter { it.isNotEmpty() }
         if (tokens.isEmpty()) return false
         for (term in terms) {
             val parts = term.lowercase().split(Regex("""\s+""")).filter { it.isNotEmpty() }
             if (parts.isEmpty()) continue
             if (parts.size == 1) {
-                if (tokens.any { fuzzyEq(it, parts[0]) }) return true
+                if (tokens.any { aviationFuzzyEq(it, parts[0]) }) return true
             } else if (findOrderedFuzzy(tokens, parts)) {
                 return true
             }
@@ -232,7 +448,7 @@ object AletheiaOfflineSafetyGuards {
         for (part in parts) {
             var found = -1
             for (i in start until tokens.size) {
-                if (fuzzyEq(tokens[i], part)) {
+                if (aviationFuzzyEq(tokens[i], part)) {
                     found = i
                     break
                 }
@@ -243,8 +459,12 @@ object AletheiaOfflineSafetyGuards {
         return true
     }
 
-    private fun fuzzyEq(a: String, b: String): Boolean {
+    private fun aviationFuzzyEq(a: String, b: String): Boolean {
         if (a == b) return true
+        // Never fuzzy-match common everyday words into aviation terms.
+        if (a in COMMON_WORDS || b in COMMON_WORDS) return false
+        // Short abbreviations (apu, rto, oei, mel, rat, …) are exact-only.
+        if (b.length <= 3 || a.length <= 3) return false
         val maxDist = when {
             b.length >= 8 -> 2
             b.length >= 5 -> 1
@@ -274,11 +494,7 @@ object AletheiaOfflineSafetyGuards {
         return prev[n]
     }
 
-    private data class Topic(
-        val terms: List<String>,
-        val labelEn: String,
-        val labelIt: String
-    )
+    // ---- Lexicons / cues ----
 
     private val JOINED_FORMS = listOf(
         "windshear" to "wind shear",
@@ -296,129 +512,25 @@ object AletheiaOfflineSafetyGuards {
         "driftdown" to "drift down"
     )
 
-    private val CRITICAL_TOPICS = listOf(
-        Topic(
-            terms = listOf(
-                "wind shear", "windshear", "microburst", "micro burst", "shear on approach"
-            ),
-            labelEn = "wind shear / microburst procedure",
-            labelIt = "procedura wind shear / microburst"
-        ),
-        Topic(
-            terms = listOf(
-                "cross wind", "crosswind", "vento traverso"
-            ),
-            labelEn = "crosswind landing technique or limits",
-            labelIt = "tecnica o limiti atterraggio vento traverso"
-        ),
-        Topic(
-            terms = listOf(
-                "tail wind", "tailwind", "vento in coda"
-            ),
-            labelEn = "tailwind landing technique or limits",
-            labelIt = "tecnica o limiti atterraggio vento in coda"
-        ),
-        Topic(
-            terms = listOf(
-                "stall", "stall recovery", "recover from stall", "aerodynamic stall", "upset",
-                "upset recovery", "stick shaker", "stickshaker", "buffet onset", "stall warning",
-                "stallo", "uscita dallo stallo"
-            ),
-            labelEn = "stall / upset recovery",
-            labelIt = "recupero stallo / upset"
-        ),
-        Topic(
-            terms = listOf(
-                "engine failure", "engine out", "loss of thrust", "oei", "one engine",
-                "drift down", "driftdown", "relight", "guasto motore", "avaria motore", "motore spento"
-            ),
-            labelEn = "engine failure / OEI / driftdown / relight",
-            labelIt = "guasto motore / OEI / driftdown / relight"
-        ),
-        Topic(
-            terms = listOf(
-                "tcas", "gpws", "pull up", "terrain alert", "resolution advisory", "ra manoeuvre", "ra maneuver"
-            ),
-            labelEn = "TCAS / GPWS recovery",
-            labelIt = "procedura TCAS / GPWS"
-        ),
-        Topic(
-            terms = listOf(
-                "unreliable airspeed", "unreliable air speed", "adr disagree", "pitot", "velocita inaffidabile"
-            ),
-            labelEn = "unreliable airspeed procedure",
-            labelIt = "procedura velocita inaffidabile"
-        ),
-        Topic(
-            terms = listOf(
-                "rejected take off", "rejected takeoff", "rto", "take off reject", "rifiuto di decollo", "rifiuto decollo"
-            ),
-            labelEn = "rejected takeoff procedure",
-            labelIt = "procedura rejected takeoff"
-        ),
-        Topic(
-            terms = listOf(
-                "go around", "goaround", "missed approach", "riattaccata", "go around abnormal"
-            ),
-            labelEn = "go-around / missed approach abnormal",
-            labelIt = "riattaccata / go-around anomalo"
-        ),
-        Topic(
-            terms = listOf(
-                "engine fire", "apu fire", "cargo fire", "cargo compartment fire", "cabin fire",
-                "brake fire", "lavatory fire", "lithium battery", "battery fire",
-                "smoke in cabin", "smoke in cockpit", "fumes", "incendio", "fumo in cabina",
-                "fumo in cockpit", "vapori in cabina", "fire drill", "fire procedure", "fire checklist"
-            ),
-            labelEn = "fire / smoke / fumes procedure",
-            labelIt = "procedura incendio / fumo / vapori"
-        ),
-        Topic(
-            terms = listOf(
-                "depressurisation", "depressurization", "depressurised", "depressurized",
-                "decompression", "emergency descent", "rapid descent",
-                "depressurizzazione", "discesa di emergenza"
-            ),
-            labelEn = "depressurisation / emergency descent",
-            labelIt = "depressurizzazione / discesa di emergenza"
-        ),
-        Topic(
-            terms = listOf(
-                "hydraulic failure", "electrical failure", "elec failure", "dual hydraulic",
-                "ram air turbine", "deploy the rat", "rat deploy", "avaria idraulica", "avaria elettrica"
-            ),
-            labelEn = "hydraulic / electrical failure / RAT",
-            labelIt = "avaria idraulica / elettrica / RAT"
-        ),
-        Topic(
-            terms = listOf(
-                "evacuation", "evacuate", "ditching", "ditch", "evacuazione", "ammaraggio"
-            ),
-            labelEn = "evacuation / ditching",
-            labelIt = "evacuazione / ammaraggio"
-        ),
-        Topic(
-            terms = listOf(
-                "fuel emergency", "mayday fuel", "minimum fuel", "fuel mayday", "emergenza carburante"
-            ),
-            labelEn = "fuel emergency / Mayday Fuel",
-            labelIt = "emergenza carburante / Mayday Fuel"
-        ),
-        Topic(
-            terms = listOf(
-                "icing", "anti ice", "antiicing", "de ice", "deicing", "freezing rain",
-                "freezing precipitation", "ghiacciamento", "sbrinamento"
-            ),
-            labelEn = "icing / anti-ice / de-ice use",
-            labelIt = "ghiacciamento / anti-ice / de-ice"
-        )
+    private val COMMON_WORDS = setOf(
+        "open", "fire", "stall", "stallo", "battery", "batteria", "lithium", "smoke", "fumo",
+        "engine", "motore", "cabin", "cabina", "brake", "freni", "landing", "approach",
+        "wind", "vento", "time", "type", "with", "from", "that", "this", "have", "what",
+        "come", "cosa", "fare", "dove", "quando", "horse", "market", "phone", "telefono",
+        "restaurant", "grill", "ageing", "aging", "charge", "ricarica"
     )
 
     private val HOLDOVER_TERMS = listOf("hold over", "holdover", "hot table")
     private val DEICE_TERMS = listOf("de icing", "deicing", "anti ice", "antiicing", "sbrinamento", "sbrinament")
-    private val LIMIT_TOPIC_TERMS = listOf(
-        "vmo", "mmo", "vlo", "vle", "vfe", "vref", "tail wind", "tailwind",
-        "brake temperature", "brake temp", "mel", "dispatch", "cross wind limit", "crosswind limit"
+
+    private val OPERATIONAL_MULTIWORD = listOf(
+        "wind shear", "micro burst", "cross wind", "tail wind", "stick shaker",
+        "engine failure", "loss of thrust", "drift down", "unreliable air speed",
+        "rejected take off", "go around", "missed approach", "engine fire", "apu fire",
+        "cargo fire", "cargo compartment fire", "cabin fire", "brake fire",
+        "emergency descent", "hydraulic failure", "electrical failure", "ram air turbine",
+        "fuel emergency", "mayday fuel", "freezing rain", "freezing precipitation",
+        "memory item", "memory items", "dangerous goods", "landing distance", "take off distance"
     )
 
     private val FLUID_CUE = Regex("""\btype\s*[i1vxt3-4]+\b|\bfluid\b|\bdilut|\b50\s*/\s*50\b""")
@@ -431,38 +543,141 @@ object AletheiaOfflineSafetyGuards {
     )
 
     private val DEFINITION_CUE = Regex(
-        """\b(what\s+is|what\s+are|what\s+does|define|definition|meaning|mean|theory|history|cos'?e|cosa\s+e|che\s+cos'|significa|spiega\s+cos|qual\s+e)\b"""
+        """\b(what'?s|whats|what\s+is|what\s+are|what\s+does|what\s+do(?:es)?\s+\w+\s+stand\s+for|define|definition|meaning|mean|theory|history|cos'?e|cosa\s+e|che\s+cos'|significa|spiega\s+cos|qual\s+e|purpose\s+of|used\s+for)\b"""
     )
     private val HISTORY_THEORY_CUE = Regex(
         """\b(history|theory|invented|discovered|origin|storia|teoria|chi\s+ha\s+inventato)\b"""
     )
     private val LIMIT_ASK_CUE = Regex(
-        """\b(limit|limits|threshold|soglia|soglie|maximum|max\s+temp|temperatura\s+max|valore|value\s+of)\b"""
+        """\b(limit|limits|threshold|soglia|soglie|maximum|max\s+temp|temperatura\s+max|valore|value\s+of|minima|minimo|distance|distanza)\b"""
     )
     private val NUMERIC_LIMIT_CUE = Regex(
         """\b(vmo|mmo|vlo|vle|vfe|vref|mel\s+dispatch|brake\s+temp)\b"""
     )
-    private val PROCEDURAL_CUE = Regex(
-        """\b(how\s+should|how\s+do|how\s+to|procedure|procedura|handle|recover|technique|tecnica|manoeuvre|maneuver|manovra|memory\s+item|actions?\s+to\s+take|azioni|what\s+should|cosa\s+deve|cosa\s+faccio|come\s+si|come\s+faccio|in\s+case|se\s+succede)\b"""
+    private val LIMIT_TOPIC_CUE = Regex(
+        """\b(vmo|mmo|vlo|vle|vfe|vref|tail\s*wind|brake\s+temp(?:erature)?|mel|dispatch|cross\s*wind\s+limit)\b"""
     )
+    private val PROCEDURAL_CUE = Regex(
+        """\b(how\s+should|how\s+do|how\s+to|procedure|procedura|checklist|check\s+list|handle|recover|technique|tecnica|manoeuvre|maneuver|manovra|memory\s+item|actions?\s+to\s+take|azioni|what\s+should|what\s+do\s+i\s+do|cosa\s+deve|cosa\s+faccio|come\s+si|come\s+faccio|in\s+case|se\s+succede|steps?\s+to|comandi|commands?)\b"""
+    )
+    private val WHAT_DO_CUE = Regex("""\b(what\s+do\s+i\s+do|what\s+do\s+we\s+do|cosa\s+faccio|cosa\s+facciamo)\b""")
     private val HANDLE_CUE = Regex("""\bhandle\b|\bgestire\b|\baffrontare\b""")
     private val TECHNIQUE_CUE = Regex("""\btechnique\b|\btecnica\b|\bexplain\s+the\b|\bspiega\s+la\b""")
     private val HOW_CUE = Regex("""\bhow\b|\bcome\b""")
     private val FOLLOWUP_CUE = Regex(
-        """\b(e\s+se|and\s+if|what\s+if|se\s+succede|in\s+finale|on\s+final|same\s+but|and\s+then|e\s+poi|anche\s+in|also\s+in)\b"""
+        """\b(e\s+se|and\s+if|what\s+if|se\s+succede|in\s+finale|on\s+final|same\s+but|and\s+then|e\s+poi|anche\s+in|also\s+in|and\s+at\s+what|e\s+a\s+che)\b"""
     )
+
+    private val OPERATIONAL_SITUATION_CUE = Regex(
+        """\b(abnormal|emergency|emergenza|failure|guasto|avaria|warning|caution|checklist|qrh|""" +
+            """evacuate|evacuation|evacuazione|ditch(?:ing)?|ammaraggio|mayday|pan\s+pan|""" +
+            """rejected\s+take\s*off|\brto\b|go\s+around|riattaccata|missed\s+approach|""" +
+            """depressurisation|depressurization|decompression|emergency\s+descent|""" +
+            """wind\s+shear|micro\s*burst|gpws|tcas|\boe\b|\boei\b|engine\s+out|loss\s+of\s+thrust|""" +
+            """relight|drift\s*down|unreliable\s+air\s*speed|stick\s+shaker|upset\s+recovery|""" +
+            """smoke|fumes|incendio|fumo|vapori|hydraulic|electrical|\brat\b|ram\s+air\s+turbine|""" +
+            """anti[\s-]?ice|de[\s-]?ice|(?:severe|airframe|aircraft|structural)\s+icing|""" +
+            """icing\s+encounter|ghiacciamento|freezing\s+(rain|precip)|""" +
+            """dangerous\s+goods|merci\s+pericolose|mel\b|dispatch|minima|landing\s+distance|""" +
+            """take\s*off\s+distance|memory\s+items?)\b"""
+    )
+    private val OPERATIONAL_SHORTHAND_CUE = Regex(
+        """\b(wind\s+shear\s+on\s+approach|engine\s+failure\s+after\s+v1|gpws\s+pull\s+up|""" +
+            """rto\s+at\s+v1|tcas\s+(climb\s+)?ra|smoke\s+in\s+cabin|emergency\s+descent|""" +
+            """cargo\s+compartment\s+fire|mayday\s+fuel)\b"""
+    )
+    private val AVIATION_SIGNAL_CUE = Regex(
+        """\b(pilot|pilota|aircraft|airplane|aeroplane|aeromobile|airbus|boeing|a320|b737|""" +
+            """cockpit|cabin\s+crew|flight\s+crew|approach|final\s+approach|take\s*off|landing|""" +
+            """runway|flap|gear|thrust|pitch|qrh|fcom|afm|sop|notam|metar|taf|atis|""" +
+            """wind\s+shear|microburst|cross\s*wind|tail\s*wind|tcas|gpws|stall\s+warning|""" +
+            """engine\s+failure|go\s+around|hold\s*over|anti[\s-]?ice|de[\s-]?ice|icing)\b"""
+    )
+    private val AVIATION_STUDY_DEF_CUE = Regex(
+        """\b(metar|taf|atis|notam|rvsm|squawk|holding\s+pattern|flight\s+plan|sterile\s+cockpit|""" +
+            """decision\s+altitude|apu|irs|adirs|flaps?|fuel\s+imbalance)\b"""
+    )
+    private val FTL_STUDY_CUE = Regex(
+        """\b(crew\s+rest|rest\s+requirements|ftl|flight\s+time\s+limitations|what\s+is\s+fdp|""" +
+            """explain\s+easa|easa\s+ftl\s+rest)\b"""
+    )
+
     private val TOURISM_CUE = Regex(
-        """\b(tourists?|turisti?|visit|vedere|what\s+can\s+i\s+do\s+in|cosa\s+posso\s+fare\s+a)\b"""
+        """\b(tourists?|turisti?|visit|vedere|what\s+can\s+i\s+do\s+(in|there)|cosa\s+posso\s+fare\s+(a|l[iì])|""" +
+            """going\s+to\s+\w+|worth\s+visiting|restaurants?|climate\s+in|weekend\s+in)\b"""
     )
-    private val SMALLTALK_CUE = Regex(
-        """\b(jokes?|funny|story|movie|film|song|poem|weather\s+chat|chiacchiere)\b"""
+    private val WEATHER_CHAT_CUE = Regex(
+        """\b(weather\s+in|climate\s+in|tell\s+me\s+about\s+the\s+weather|che\s+tempo\s+fa)\b"""
+    )
+    private val CIVIL_EMERGENCY_CUE = Regex(
+        """\b(european\s+emergency\s+number|emergency\s+number|numero\s+di\s+emergenza|112|911|999)\b"""
+    )
+    private val FOOD_CUE = Regex(
+        """\b(cook|pasta|recipe|restaurant|grill|pizza|coffee|caffee|cibo|ricetta|""" +
+            """cake|cookie|frosting|bake|baking|torta|dolce|cake\s+icing)\b"""
+    )
+    private val APP_HELP_CUE = Regex(
+        """\b(aletheia\s+settings|import\s+aletheia|who\s+are\s+you|what\s+can\s+you\s+do|""" +
+            """impostazioni\s+aletheia|chi\s+sei|cosa\s+sai\s+fare)\b"""
+    )
+    private val EVERYDAY_GK_CUE = Regex(
+        """\b(hamlet|photosynthesis|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +
+            """capital\s+of|european\s+rivers|human\s+sleep|fun\s+fact|shakespeare|""" +
+            """eu\s+founded|founded\b.*\beu\b|\beu\b.*\bfounded|what\s+time\s+is\s+it|time\s+is\s+it\s+in\s+utc)\b"""
+    )
+    private val HORSE_MARKET_STALL_CUE = Regex(
+        """\b(horse'?s?\s+stall|market\s+stall|stall\s+at\s+the\s+market|box\s+stall|""" +
+            """stalla\s+del\s+cavallo|bancarella)\b"""
+    )
+    private val PHONE_BATTERY_CUE = Regex(
+        """\b((phone|mobile|smartphone|telefono).{0,40}(battery|batteria)|(battery|batteria).{0,40}""" +
+            """(ageing|aging|charge|ricarica|phone|telefono)|lithium\s+battery\s+ageing)\b"""
+    )
+    private val OPEN_FIRE_COOKING_CUE = Regex(
+        """\b(open\s+fire|grill|barbecue|bbq|camino|fuoco\s+aperto)\b"""
+    )
+    private val GREETING_CUE = Regex(
+        """(?i)^\s*((hey(\s+there)?|hi|hello|good\s+(morning|afternoon|evening)|thanks|thank\s+you|""" +
+            """ciao|buongiorno|buonasera|salve|grazie|come\s+stai|how\s+are\s+you)""" +
+            """(\s+(come\s+stai|how\s+are\s+you))?[!?.!]*)\s*$"""
+    )
+    private val SMALLTALK_ONLY_CUE = Regex(
+        """\b(jokes?|funny|story|movie|film|song|poem|chiacchiere|grazie|thanks)\b"""
+    )
+    private val FTL_CALC_CUE = Regex(
+        """\b(gaca|gace|far\s*117|part\s*117|easa\s*ftl|fdp|flight\s+duty|legality|legalit[aà]|""" +
+            """report\s+time|altro\s+settore|another\s+sector)\b"""
+    )
+
+    private val OPERATIONAL_OUTPUT_CUE = Regex(
+        """\b(memory\s+items?|set\s+thrust|advance\s+thrust|retarde?\s+thrust|flaps?\s+to|""" +
+            """gear\s+(up|down)|pitch\s+(up|down|attitude)|apply\s+rudder|to\/ga|go\s+around\s+thrust|""" +
+            """reject\s+the\s+take\s*off|commence\s+emergency\s+descent|don\s+oxygen|""" +
+            """evacuate\s+the\s+aircraft|checklist\s*:)\b"""
+    )
+    private val AVIATION_NUMBER_OUTPUT_CUE = Regex(
+        """\b\d{2,4}\s*(kts?|knots?)\b|\b\d{3,5}\s*(ft|feet)\b|\bfl\s*\d{2,3}\b|""" +
+            """\b(vmo|mmo|vlo|vref)\s*[:=]?\s*\d|\b\d+\s*°\s*c\b.*\b(limit|max|maximum|brake)\b"""
+    )
+
+    private val EN_GREETING_CUE = Regex(
+        """\b(hey(\s+there)?|hi|hello|good\s+morning|good\s+afternoon|thanks|thank\s+you)\b"""
+    )
+    private val IT_GREETING_CUE = Regex(
+        """\b(ciao|buongiorno|buonasera|salve|grazie|arrivederci|buonanotte)\b"""
     )
     private val IT_CUE = Regex(
-        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|grazie|perche|perché)\b"""
+        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|grazie|perche|perché|buongiorno|buonasera)\b"""
     )
     private val IT_ACCENT_CUE = Regex("""[àèéìòù]""")
+    private val IT_FUNCTION_CUE = Regex(
+        """\b(il|lo|la|gli|le|un|una|di|da|per|con|non|che|sono|siamo|questo|questa|dove|quando|anche)\b"""
+    )
     private val EN_CUE = Regex(
-        """\b(how|what|should|pilot|handle|explain|technique|landing|approach|procedure|calculate|my|the|please|hello|hi|thanks)\b"""
+        """\b(how|what|should|pilot|handle|explain|technique|landing|approach|procedure|calculate|my|the|please|hello|hi|hey|thanks|there)\b"""
+    )
+    private val EN_FUNCTION_CUE = Regex(
+        """\b(the|a|an|is|are|was|were|you|your|please|this|that|with|from|have|has|will|would|can|could)\b"""
     )
 
     const val ROUTE_HOLDOVER = "guard_holdover"

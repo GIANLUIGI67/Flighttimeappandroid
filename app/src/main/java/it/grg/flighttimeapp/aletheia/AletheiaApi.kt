@@ -162,7 +162,8 @@ class AletheiaApi(
                 // Network problem: keeps the text it had before (no server-problem copy).
                 transportFailure -> AletheiaError.Network(message.ifBlank { code })
                 lower.contains("consent choice required") -> AletheiaError.ConsentRequired()
-                lower.contains("app check") -> AletheiaError.Network(message.ifBlank { "App Check failed" })
+                lower.contains("app check") || lower.contains("appcheck") ->
+                    AletheiaError.Network(message.ifBlank { "App Check failed" })
                 normalizedCode == "RESOURCE_EXHAUSTED" ||
                     lower.contains("daily online limit") ||
                     (lower.contains("quota") && !lower.contains("invalid")) ->
