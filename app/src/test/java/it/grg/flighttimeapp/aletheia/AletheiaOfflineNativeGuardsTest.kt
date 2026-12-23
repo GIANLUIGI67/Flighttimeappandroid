@@ -182,6 +182,19 @@ class AletheiaOfflineNativeGuardsTest {
     }
 
     @Test
+    fun clarificationKeepsPriorRegulationAndSectors() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "report time 07:00",
+            "en",
+            listOf("Check my GACA legality, 2 sectors")
+        )!!
+        assertTrue(a.contains("Regulation: GACA"))
+        assertTrue(a.contains("Sectors/legs planned: 2"))
+        assertTrue(a.contains("07:00"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+    }
+
+    @Test
     fun repeatedAnotherSector_bumpsTwice() {
         val historyRoot = "I started duty at 1640, Gaca regulation, 1 sector. What is my legality?"
         val firstAsk = "If they ask me to do another sector can I do it?"

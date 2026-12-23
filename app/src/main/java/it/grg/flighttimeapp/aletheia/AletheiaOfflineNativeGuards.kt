@@ -209,13 +209,14 @@ object AletheiaOfflineNativeGuards {
                 continue
             }
             if (calculatorRequestDomain(previous) != "duty") break
-            val fieldPrompt = (fragments + current).joinToString("\n")
-            if (fieldPrompt.toByteArray(Charsets.UTF_8).size > 4096) return current
+            // Include the initiating duty request so clarification turns keep regulation/sectors.
+            val merged = (listOf(previous) + fragments + listOf(current)).joinToString("\n")
+            if (merged.toByteArray(Charsets.UTF_8).size > 4096) return current
             val pendingScope = (listOf(previous) + fragments).joinToString("\n")
             val parsed = parseDutyInput(pendingScope.lowercase())
             val pending = parsed.issues.isEmpty() &&
                 (parsed.regulation == null || parsed.startMinutes == null || parsed.sectors == null)
-            return if (pending) fieldPrompt else current
+            return if (pending) merged else current
         }
         if (fragments.isNotEmpty()) {
             val fieldPrompt = (fragments + current).joinToString("\n")

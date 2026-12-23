@@ -75,5 +75,12 @@ class AletheiaAnswerFormatterTest {
             longSecond,
             AletheiaAnswerFormatter.trimIncompleteTrailingSentence(longSecond)
         )
+        // Complete multi-sentence answers must not be truncated after the first stop.
+        val complete =
+            "First sentence is complete. Second sentence is also complete!"
+        assertEquals(
+            complete,
+            AletheiaAnswerFormatter.trimIncompleteTrailingSentence(complete)
+        )
     }
 }
