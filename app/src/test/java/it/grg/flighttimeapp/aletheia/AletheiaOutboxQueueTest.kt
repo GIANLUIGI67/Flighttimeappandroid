@@ -442,4 +442,78 @@ class AletheiaOutboxQueueTest {
         assertEquals(0, env.repo.flushOutbox())
         assertTrue(env.outbox.pending().isEmpty())
     }
+
+    @Test
+    fun pauseDispatch_blocksFlushUntilResume() = runBlocking {
+        val env = TestEnv()
+        consented(env)
+        env.outbox.enqueue(
+            AletheiaOutboxEntry(
+                messageId = "m1", prompt = "p", answer = "a", source = "offline",
+                createdAtMs = 1, entryId = "e1", uid = "uid-test"
+            )
+        )
+        env.outbox.pauseDispatch()
+        assertEquals(0, env.repo.flushOutbox())
+        assertEquals(1, env.outbox.pending().size)
+        assertTrue(env.backend.turns.isEmpty())
+        env.outbox.resumeDispatch()
+        assertEquals(1, env.repo.flushOutbox())
+        assertTrue(env.outbox.pending().isEmpty())
+    }
+
+    @Test
+    fun deleteMyData_pausesFlushSoSettingsSyncCannotUpload() = runBlocking {
+        val env = TestEnv(online = false)
+        consented(env, true)
+        env.repo.sendOffline("What is V1?")
+        assertEquals(1, env.outbox.pending().size)
+        env.online = true
+        env.backend.deleteDelayMs = 80
+        env.backend.onDelete = {
+            // Mimic Settings onResume flush while delete awaits the server.
+            runBlocking {
+                assertEquals(0, env.repo.flushOutbox())
+            }
+            assertEquals(1, env.outbox.pending().size)
+            assertTrue(env.backend.turns.isEmpty())
+        }
+        env.repo.deleteMyData()
+        assertTrue(env.outbox.pending().isEmpty())
+        assertTrue(env.backend.turns.isEmpty())
+        assertEquals(0, env.repo.flushOutbox())
+    }
+
+    @Test
+    fun olderFailedVote_afterNewerOnlineSuccess_doesNotRequeue() = runBlocking {
+        val env = TestEnv(online = true)
+        consented(env, true)
+        val msg = AletheiaChatMessage(
+            id = "m-super",
+            role = AletheiaChatMessage.Role.ASSISTANT,
+            text = "answer",
+            prompt = "prompt",
+            source = AletheiaSource.OFFLINE,
+            engine = AletheiaEngine.DETERMINISTIC
+        )
+        env.backend.onSubmitFeedback = { payload ->
+            if (payload.rating == AletheiaFeedbackRating.BAD) {
+                // Newer Good completes online while this older Bad call is still open.
+                env.backend.onSubmitFeedback = null
+                runBlocking {
+                    env.repo.feedback(msg, AletheiaFeedbackRating.GOOD, null)
+                }
+                throw AletheiaError.Network("stale fail")
+            }
+        }
+        val olderOutcome = env.repo.feedback(msg, AletheiaFeedbackRating.BAD, "bad")
+        assertEquals(AletheiaRepository.FeedbackOutcome.SENT, olderOutcome)
+        assertTrue(
+            "superseded Bad must not sit in the outbox after Good succeeded online",
+            env.outbox.pending().none {
+                it.messageId == "m-super" && it.kind == AletheiaOutboxEntry.KIND_FEEDBACK
+            }
+        )
+        assertEquals(AletheiaFeedbackRating.GOOD, env.backend.feedbacks.last().rating)
+    }
 }

@@ -2,6 +2,7 @@ package it.grg.flighttimeapp.aletheia
 
 import android.content.Context
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -32,6 +33,11 @@ class AletheiaRepository(
      * before delete cannot repopulate the cleared outbox.
      */
     @Volatile private var dataClearGeneration = 0
+    /**
+     * Latest successful online feedback submit-start per messageId. An older in-flight vote
+     * that fails afterwards must not re-queue and overwrite a newer choice.
+     */
+    private val lastOnlineFeedbackStartedAtMs = ConcurrentHashMap<String, Long>()
 
     enum class FeedbackOutcome { SENT, QUEUED }
 
@@ -237,18 +243,33 @@ class AletheiaRepository(
             if (!hasNetwork()) throw AletheiaError.Network("offline")
             backend.submitFeedback(payload)
             if (clearGen != dataClearGeneration) return FeedbackOutcome.SENT
+            lastOnlineFeedbackStartedAtMs.merge(payload.messageId, submitStartedAtMs) { a, b ->
+                maxOf(a, b)
+            }
             // Drop only votes queued before this online attempt; a newer mid-flight vote stays.
             outbox.removeFeedback(payload.messageId, olderThanExclusiveMs = submitStartedAtMs)
             FeedbackOutcome.SENT
         } catch (_: Exception) {
             if (clearGen != dataClearGeneration) return FeedbackOutcome.SENT
+            val lastOnline = lastOnlineFeedbackStartedAtMs[payload.messageId] ?: Long.MIN_VALUE
+            if (submitStartedAtMs <= lastOnline) {
+                // A newer online vote already won; do not resurrect this superseded rating.
+                return FeedbackOutcome.SENT
+            }
+            val hasNewerQueued = outbox.pending().any {
+                it.messageId == payload.messageId &&
+                    it.kind == AletheiaOutboxEntry.KIND_FEEDBACK &&
+                    it.createdAtMs > submitStartedAtMs
+            }
+            if (hasNewerQueued) return FeedbackOutcome.QUEUED
             outbox.enqueue(
                 AletheiaOutboxEntry(
                     messageId = payload.messageId,
                     prompt = payload.prompt,
                     answer = payload.answer,
                     source = payload.mode,
-                    createdAtMs = System.currentTimeMillis(),
+                    // Stamp at submit start so a later failure cannot outrank a newer vote.
+                    createdAtMs = submitStartedAtMs,
                     kind = AletheiaOutboxEntry.KIND_FEEDBACK,
                     mode = payload.mode,
                     locale = payload.locale,
@@ -264,20 +285,22 @@ class AletheiaRepository(
     }
 
     /**
-     * aletheiaDeleteMyData: abort in-flight uploads, tombstone on the server, then clear the
-     * local queue only after the server confirms. A rejected delete keeps the outbox intact.
+     * aletheiaDeleteMyData: pause outbox dispatch, tombstone on the server, then clear the
+     * local queue only after the server confirms. A rejected delete keeps the outbox intact
+     * and resumes syncing.
      */
     suspend fun deleteMyData(source: String = SOURCE_DELETE): AletheiaDeleteResult {
         if (!hasNetwork()) throw AletheiaError.Network("offline")
-        outbox.abortFlush()
+        outbox.pauseDispatch()
         val result = try {
             backend.deleteMyData(source)
         } catch (e: Exception) {
-            // Queue preserved so unsent turns/votes can still sync after a failed delete.
+            outbox.resumeDispatch()
             throw e
         }
         dataClearGeneration++
         outbox.clearStorage()
+        outbox.resumeDispatch()
         prefs.clearPendingOnline()
         prefs.consentAnswered = true
         prefs.trainingConsentGranted = false

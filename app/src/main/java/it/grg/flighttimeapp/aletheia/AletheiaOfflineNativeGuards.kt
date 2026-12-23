@@ -31,6 +31,13 @@ object AletheiaOfflineNativeGuards {
             dutyLegalityResponse(sectorBump, historyBlob, bumpLang)?.let { return it }
         }
 
+        // A lone clarifying clock must replace an ambiguous prior start/current, not merge or-alts.
+        val fieldClarify = resolveAmbiguousFieldClarification(trimmed, previousUserMessages)
+        if (fieldClarify != null) {
+            val clarifyLang = effectiveLang(fieldClarify, locale)
+            dutyLegalityResponse(fieldClarify, historyBlob, clarifyLang)?.let { return it }
+        }
+
         val followup = resolveCalculatorFollowup(trimmed, previousUserMessages)
         if (followup != trimmed) {
             val mergedLang = effectiveLang(followup, locale)
@@ -175,8 +182,16 @@ object AletheiaOfflineNativeGuards {
                 // Relative bump needs a single historical total; conflicting history → ask again.
                 if ("num_sectors" in base.issues) return null
                 val priorSectors = base.sectors ?: return null
-                // Restatements of the same "one extra sector" scenario must not stack.
-                priorSectors + 1
+                if (CUMULATIVE_ANOTHER.containsMatchIn(low)) {
+                    // Explicitly cumulative ("after that extra one") stacks on prior another-asks.
+                    val trailingAnothers = prior.asReversed()
+                        .takeWhile { ANOTHER_SECTOR.containsMatchIn(it.lowercase()) }
+                        .size
+                    priorSectors + trailingAnothers + 1
+                } else {
+                    // Restatements of the same one-extra scenario stay at +1.
+                    priorSectors + 1
+                }
             }
             else -> {
                 // Explicit "total N sectors" replaces the plan even if history has several totals.
@@ -192,6 +207,70 @@ object AletheiaOfflineNativeGuards {
         }
         return "$regLabel, report time %02d:%02d local, total $newSectors sectors"
             .format(start.first, start.second)
+    }
+
+    /**
+     * When the prior turn left start/current ambiguous ("09:00 or 07:00") and the user
+     * replies with a single clock, rebuild a clean duty prompt instead of merging or-alts.
+     */
+    private fun resolveAmbiguousFieldClarification(
+        current: String,
+        previousUserQuestions: List<String>
+    ): String? {
+        if (!calculatorFieldFragment(current)) return null
+        val prior = previousUserQuestions.lastOrNull() ?: return null
+        val base = parseDutyInput(prior.lowercase())
+        val clar = parseDutyInput(current.lowercase())
+        val reg = base.regulation ?: return null
+        val sectors = base.sectors ?: return null
+        if ("num_sectors" in base.issues || "regulation" in base.issues) return null
+        val label = when (reg) {
+            "gaca" -> "GACA"
+            "easa" -> "EASA FTL"
+            "far117" -> "FAR 117"
+            else -> return null
+        }
+
+        val clarifiesStart = clar.startMinutes != null &&
+            "start" !in clar.issues &&
+            clar.sectors == null &&
+            clar.regulation == null &&
+            (base.startMinutes == null || "start" in base.issues)
+
+        val clarifiesCurrent = clar.currentMinutes != null &&
+            "current" !in clar.issues &&
+            clar.startMinutes == null &&
+            clar.sectors == null &&
+            clar.regulation == null &&
+            (base.currentMinutes == null || "current" in base.issues) &&
+            base.startMinutes != null &&
+            "start" !in base.issues
+
+        // Bare "07:00" is parsed as start; treat it as clarifying current when only current is open.
+        val bareClockAsCurrent = !clarifiesStart &&
+            clar.startMinutes != null &&
+            "start" !in clar.issues &&
+            clar.currentMinutes == null &&
+            clar.sectors == null &&
+            clar.regulation == null &&
+            base.startMinutes != null &&
+            "start" !in base.issues &&
+            (base.currentMinutes == null || "current" in base.issues)
+
+        return when {
+            clarifiesStart -> {
+                val start = clar.start!!
+                "$label, report time %02d:%02d local, total $sectors sectors"
+                    .format(start.first, start.second)
+            }
+            clarifiesCurrent || bareClockAsCurrent -> {
+                val start = base.start!!
+                val now = if (clarifiesCurrent) clar.current!! else clar.start!!
+                "$label, report time %02d:%02d local, current time %02d:%02d, total $sectors sectors"
+                    .format(start.first, start.second, now.first, now.second)
+            }
+            else -> null
+        }
     }
 
     private fun resolveCalculatorFollowup(
@@ -214,9 +293,13 @@ object AletheiaOfflineNativeGuards {
             if (merged.toByteArray(Charsets.UTF_8).size > 4096) return current
             val pendingScope = (listOf(previous) + fragments).joinToString("\n")
             val parsed = parseDutyInput(pendingScope.lowercase())
-            val pending = parsed.issues.isEmpty() &&
-                (parsed.regulation == null || parsed.startMinutes == null || parsed.sectors == null)
-            return if (pending) merged else current
+            val missingFields = parsed.regulation == null ||
+                parsed.startMinutes == null ||
+                parsed.sectors == null
+            // Ambiguous start/sectors/regulation still merge so a clarifying fragment can resolve them.
+            val needsClarificationMerge = missingFields ||
+                parsed.issues.any { it in setOf("start", "current", "num_sectors", "regulation") }
+            return if (needsClarificationMerge) merged else current
         }
         if (fragments.isNotEmpty()) {
             val fieldPrompt = (fragments + current).joinToString("\n")
@@ -250,8 +333,8 @@ object AletheiaOfflineNativeGuards {
         }
         val duty = Regex("""\b(?:legality|legalit[àa]|duty|fdp|servizio)\b""").containsMatchIn(low)
         val schemeWithFields = Regex(
-            """\b(?:faa|easa|gaca|gace|far|part\s*117)\b.{0,100}\b(?:report|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
-                """|\b(?:report|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|gaca|gace|far|part\s*117)\b"""
+            """\b(?:faa|easa|gaca|gace|far|part\s*117)\b.{0,100}\b(?:report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
+                """|\b(?:report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|gaca|gace|far|part\s*117)\b"""
         ).containsMatchIn(low)
         if (!duty && !schemeWithFields) return null
         val calculation = Regex(
@@ -301,6 +384,8 @@ object AletheiaOfflineNativeGuards {
     ) {
         val start: Pair<Int, Int>?
             get() = startMinutes?.let { it / 60 to it % 60 }
+        val current: Pair<Int, Int>?
+            get() = currentMinutes?.let { it / 60 to it % 60 }
     }
 
     private val DUTY_START_LABEL =
@@ -331,18 +416,22 @@ object AletheiaOfflineNativeGuards {
     private val DUTY_INTENT = Regex(
         """\b(legality|legalit[aà]|fdp|flight\s+duty|gaca|gace|far\s*117|far117|part\s*117|om-a|oma|settori|tratte)\b""" +
             """|\b(check|calculate|calcola|controlla|ck|want|voglio|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
-            """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|report|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
-            """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|report|duty|fdp)\b""" +
-            """|\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|part\s*117).{0,80}\b(sector|sectors|legs?|settori|report|start|duty)\b""" +
-            // Scheme name + duty fields (bare FAA is not Part 117 — still catch so we ask which scheme).
-            """|\b(?:faa|easa|far|part\s*117)\b.{0,100}\b(report|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
-            """|\b(report|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|far|part\s*117)\b"""
+            """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
+            """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|report(?:ing)?\s*time|duty|fdp)\b""" +
+            """|\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|part\s*117).{0,80}\b(sector|sectors|legs?|settori|report(?:ing)?\s*time|start|duty)\b""" +
+            // Scheme + duty fields. Use "report time" (not bare "report") so "EASA report on …" stays manuals.
+            """|\b(?:faa|easa|far|part\s*117)\b.{0,100}\b(report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
+            """|\b(report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|far|part\s*117)\b"""
     )
     private val PRIOR_DUTY = Regex(
         """\b(legality|legal|duty|fdp|flight\s+duty|gaca|gace|far\s*117|easa|faa|om[\s-]*a|oma|legalit[aà]|servizio|settori|tratte)\b"""
     )
     private val ANOTHER_SECTOR = Regex(
         """\banother\s+sector|\bun\s+altro\s+settor|\bdo\s+another\s+sector|\bcan\s+i\s+do\s+another"""
+    )
+    /** Explicitly cumulative vs a restatement of the same one-extra scenario. */
+    private val CUMULATIVE_ANOTHER = Regex(
+        """\b(?:after\s+that|after\s+the\s+extra|another\s+(?:\w+\s+){0,4}after|and\s+then\s+another|on\s+top\s+of\s+(?:that|it)|plus\s+another)\b"""
     )
     private val SECTOR_ONLY_ASK = Regex(
         """^\s*(?:total\s+)?(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\s*[?]?\s*$"""
@@ -459,12 +548,19 @@ object AletheiaOfflineNativeGuards {
         }
 
         val bareClocks = bare.mapNotNull { dutyClock(it.first) }
-        if (starts.isNotEmpty()) {
-            // "report time 09:00 or 07:00" — an or-alternative is a second conflicting start.
+        if (starts.isNotEmpty() || currents.isNotEmpty()) {
+            // "09:00 or 07:00" alternatives attach to the preceding labelled field (start vs now).
             for ((token, range) in bare) {
                 val before = low.substring(0, range.first)
-                if (Regex("""\b(?:or|oppure|/)\s*$""").containsMatchIn(before)) {
-                    starts += dutyClock(token) ?: -1
+                if (!Regex("""\b(?:or|oppure|/)\s*$""").containsMatchIn(before)) continue
+                val clock = dutyClock(token) ?: -1
+                val lastNow = Regex("""\b$DUTY_NOW_LABEL\b""").findAll(before).lastOrNull()
+                val lastStart = Regex("""\b$DUTY_START_LABEL\b""").findAll(before).lastOrNull()
+                when {
+                    lastNow != null && (lastStart == null || lastNow.range.first >= lastStart.range.first) ->
+                        currents += clock
+                    lastStart != null -> starts += clock
+                    starts.isNotEmpty() -> starts += clock
                 }
             }
             // Otherwise do not merge bare tokens (avoids FAR 117 → 01:17).

@@ -18,6 +18,7 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 import it.grg.flighttimeapp.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -222,7 +223,8 @@ class AletheiaSettingsActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             val text = try {
-                val result = repo.deleteMyData()
+                // Survives Activity teardown so pause→server→clear cannot leave a half-deleted local queue.
+                val result = withContext(NonCancellable) { repo.deleteMyData() }
                 restoreSwitch(false)
                 refreshQueueStatus()
                 when (AletheiaUiRules.deleteOutcome(result)) {

@@ -65,6 +65,16 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         synchronized(processLock) { processClearGeneration++ }
     }
 
+    /** Block new [flush] calls until [resumeDispatch] (delete-my-data in progress). */
+    fun pauseDispatch() {
+        processDispatchPaused = true
+        abortFlush()
+    }
+
+    fun resumeDispatch() {
+        processDispatchPaused = false
+    }
+
     /** Wipe pending + discarded after the server confirmed delete-my-data. */
     suspend fun clearStorage() {
         if (processFlushMutex.tryLock()) {
@@ -110,6 +120,10 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         currentUid: String?
     ): Int = processFlushMutex.withLock {
         withContext(Dispatchers.IO) {
+            if (processDispatchPaused) {
+                Log.i(TAG, "Outbox flush skipped: dispatch paused (delete-my-data)")
+                return@withContext 0
+            }
             val genAtStart = processClearGeneration
             val snapshot = synchronized(processLock) { loadUnlocked() }
             if (snapshot.isEmpty()) return@withContext 0
@@ -282,5 +296,8 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
 
         @Volatile
         private var processClearGeneration = 0
+
+        @Volatile
+        private var processDispatchPaused = false
     }
 }

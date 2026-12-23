@@ -260,4 +260,66 @@ class AletheiaOfflineNativeGuardsTest {
         assertTrue(a.contains("07:00"))
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
     }
+
+    @Test
+    fun cumulativeAnotherSector_afterThat_stacks() {
+        val root = "Gaca, report time 16:40 local, total 2 sectors"
+        val firstAsk = "What if I add another sector?"
+        val first = AletheiaOfflineNativeGuards.reply(firstAsk, "en", listOf(root))!!
+        assertTrue(first.contains("Sectors/legs planned: 3"))
+        val second = AletheiaOfflineNativeGuards.reply(
+            "And after that, can I do another sector?",
+            "en",
+            listOf(root, firstAsk)
+        )!!
+        assertTrue(
+            "cumulative ask must stack to 4 sectors, got:\n$second",
+            second.contains("Sectors/legs planned: 4")
+        )
+    }
+
+    @Test
+    fun reportTimeClarification_keepsRegulationAndSectors() {
+        val ambiguous = "Check my GACA duty: report time 09:00 or 07:00, 2 sectors"
+        val ask = AletheiaOfflineNativeGuards.reply(ambiguous, "en")!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
+        val clarified = AletheiaOfflineNativeGuards.reply("07:00", "en", listOf(ambiguous))!!
+        assertTrue(
+            "clarification must keep GACA + 2 sectors, got:\n$clarified",
+            clarified.contains("Regulation: GACA")
+        )
+        assertTrue(clarified.contains("Sectors/legs planned: 2"))
+        assertTrue(clarified.contains("07:00"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(clarified))
+    }
+
+    @Test
+    fun currentTimeAlternatives_doNotInvalidateReportTime() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "GACA, report time 08:00 local, current time 10:00 or 11:00, total 2 sectors",
+            "en"
+        )!!
+        assertTrue(
+            "report time must stay valid while current-time alts are clarified, got:\n$a",
+            a.contains("08:00") || a.contains("current", ignoreCase = true)
+        )
+        assertFalse(
+            "must not re-ask for report/start when only current time is ambiguous, got:\n$a",
+            a.contains("local duty/report start time")
+        )
+        assertTrue(a.contains("current", ignoreCase = true) || a.contains("ora", ignoreCase = true))
+    }
+
+    @Test
+    fun easaSafetyReport_isNotDutyCalculator() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "Summarize the EASA report on sterile cockpit",
+            "en"
+        )
+        assertEquals(
+            "EASA safety-report wording must not open the FTL calculator",
+            null,
+            a
+        )
+    }
 }

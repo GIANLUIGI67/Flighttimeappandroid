@@ -65,8 +65,10 @@ class FakeBackend : AletheiaBackend {
     var feedbackResult: Boolean? = null
     var logTurnDelayMs: Long = 0L
     var feedbackDelayMs: Long = 0L
+    var deleteDelayMs: Long = 0L
     var onLogTurn: ((AletheiaTurnLog) -> Unit)? = null
     var onSubmitFeedback: ((AletheiaFeedbackPayload) -> Unit)? = null
+    var onDelete: ((String) -> Unit)? = null
     var deleteResult = AletheiaDeleteResult(true, false, 3, 1, 2)
     var chatAnswer = "Online answer."
     var chatSource: AletheiaSource = AletheiaSource.ONLINE
@@ -127,6 +129,8 @@ class FakeBackend : AletheiaBackend {
 
     override suspend fun deleteMyData(source: String): AletheiaDeleteResult {
         calls += "aletheiaDeleteMyData"
+        if (deleteDelayMs > 0) kotlinx.coroutines.delay(deleteDelayMs)
+        onDelete?.invoke(source)
         deletes += source
         return deleteResult
     }
