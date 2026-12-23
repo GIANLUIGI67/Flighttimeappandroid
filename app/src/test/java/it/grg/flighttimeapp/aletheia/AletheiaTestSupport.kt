@@ -195,11 +195,12 @@ class TestEnv(
     val outbox = AletheiaOutbox(outboxStore)
     val store = AletheiaLocalModelStore(modelsDir)
     private var ids = 0
+    val offline = AletheiaOfflineEngine(store, runtime)
     val repo = AletheiaRepository(
         prefs = prefs,
         backend = backend,
         outbox = outbox,
-        offline = AletheiaOfflineEngine(store, runtime),
+        offline = offline,
         network = { online },
         localeProvider = { locale },
         newId = { "id-%08d".format(++ids) },
