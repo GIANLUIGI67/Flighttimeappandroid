@@ -276,7 +276,9 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         answer = e.answer,
         mode = modeOf(e),
         locale = e.locale ?: "en",
-        engine = AletheiaEngine.fromApi(e.engine)
+        engine = AletheiaEngine.fromApi(e.engine),
+        // Creation time only — never flush/retry time. Legacy/missing → null (do not invent).
+        clientCreatedAt = e.createdAtMs.takeIf { it > 0L }
     )
 
     private fun toFeedback(e: AletheiaOutboxEntry) = AletheiaFeedbackPayload(

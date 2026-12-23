@@ -54,7 +54,13 @@ data class AletheiaTurnLog(
     val mode: String,
     val locale: String,
     /** null only for entries queued by 1.12.15, whose engine is unknown (never guessed). */
-    val engine: AletheiaEngine?
+    val engine: AletheiaEngine?,
+    /**
+     * Epoch milliseconds when the turn was created on device (outbox [AletheiaOutboxEntry.createdAtMs]).
+     * Sent as `clientCreatedAt` so Functions (PR #5) can keep content after delete-my-data when
+     * the value is >= deletion time. Null when unknown — never invent flush/retry time.
+     */
+    val clientCreatedAt: Long? = null
 )
 
 data class AletheiaFeedbackPayload(

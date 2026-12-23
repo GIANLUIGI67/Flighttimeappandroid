@@ -228,6 +228,7 @@ object AletheiaPayloads {
             "mode" to turn.mode,
             "locale" to turn.locale
         )
+        turn.clientCreatedAt?.let { payload["clientCreatedAt"] = it }
         payload.putAll(info.provenance())
         turn.engine?.let { engine ->
             payload["engine"] = engine.apiEngine
