@@ -27,10 +27,26 @@ object AletheiaOfflineSafetyGuards {
         val normalized = normalize(trimmed)
         val lang = questionLang(normalized, locale, previousUserMessages)
 
-        // FTL-shaped prompts are answered by the calculator (engine step 1) — never block here.
-        if (isFtlCalculatorShaped(normalized)) return null
-
         holdoverReply(normalized, lang)?.let { return Reply(it, ROUTE_HOLDOVER) }
+
+        // FTL + emergency/critical: never return a legality-only answer that ignores the emergency.
+        // (Engine also discards a calculator hit for the same mix.)
+        if (mixesFtlWithBlockingOperational(trimmed)) {
+            return Reply(
+                unavailableOffline(
+                    lang,
+                    "aircraft / cabin operations (no verified offline procedure)",
+                    "operazioni aeromobile / cabina (nessuna procedura verificata offline)"
+                ),
+                ROUTE_CRITICAL
+            )
+        }
+
+        // Calculator already ran in the engine. FTL-shaped with no calculator answer must not
+        // open the free model — ask for the missing / unparsed duty fields instead.
+        if (isFtlCalculatorShaped(normalized)) {
+            return Reply(ftlIncompleteAsk(lang), ROUTE_FTL_INCOMPLETE)
+        }
 
         inheritOperationalFollowUp(normalized, previousUserMessages)?.let { prior ->
             return Reply(unavailableOffline(lang, prior.labelEn, prior.labelIt), prior.route)
@@ -126,6 +142,27 @@ object AletheiaOfflineSafetyGuards {
         "aircraft / cabin operations (no verified offline procedure)",
         "operazioni aeromobile / cabina (nessuna procedura verificata offline)"
     )
+
+    /**
+     * True when the prompt mixes FTL calculator data with an operational/emergency ask
+     * that must not be ignored in favour of a legality-only answer.
+     */
+    fun mixesFtlWithBlockingOperational(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank() || !isFtlCalculatorShaped(low)) return false
+        return isOperationalAviation(low) || asksForActionOrProcedure(low) || asksForNumericLimit(low)
+    }
+
+    private fun ftlIncompleteAsk(lang: String): String =
+        if (lang == "it") {
+            "Per completare il calcolo manca: normativa (FAR 117, EASA FTL o GACA); " +
+                "ora locale di inizio duty/report; numero totale di settori/tratte (volati + pianificati). " +
+                "Se un campo e' presente ma non riconosciuto, riformulalo (es. \"report time 21:00\", \"1 tratta\")."
+        } else {
+            "To complete the calculation I still need: regulation (FAR 117, EASA FTL, or GACA); " +
+                "local duty/report start time; total sectors/legs (flown + planned). " +
+                "If a field is present but was not recognised, restate it (e.g. \"report time 21:00\", \"1 sector\")."
+        }
 
     private fun unavailableOffline(lang: String, labelEn: String, labelIt: String): String {
         return if (lang == "it") {
@@ -683,4 +720,5 @@ object AletheiaOfflineSafetyGuards {
     const val ROUTE_HOLDOVER = "guard_holdover"
     const val ROUTE_CRITICAL = "guard_critical_procedure"
     const val ROUTE_LIMITS = "guard_unverified_limits"
+    const val ROUTE_FTL_INCOMPLETE = "guard_ftl_incomplete"
 }

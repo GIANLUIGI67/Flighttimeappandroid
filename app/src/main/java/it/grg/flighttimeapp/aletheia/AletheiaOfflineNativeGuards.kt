@@ -21,6 +21,9 @@ object AletheiaOfflineNativeGuards {
             .takeLast(6)
             .joinToString("\n") { "User: $it" }
 
+        // Another duty/shift is a new duty — never bump today's sector count.
+        resolveAnotherDutyAsk(trimmed, lang)?.let { return it }
+
         // Prefer the current turn alone when it already carries a complete FTL calc.
         val alone = dutyLegalityResponse(trimmed, historyBlob, lang)
         if (alone != null && isCompleteDutyCalculation(alone)) return alone
@@ -163,34 +166,49 @@ object AletheiaOfflineNativeGuards {
     /**
      * After a complete prior calc, "another sector" / "can I do another sector" bumps sector count by 1
      * (or uses an explicit new total) while keeping regulation + start.
+     * Explicit "total N sectors" turns after the base plan update the running count before any bump.
      */
     private fun resolveSectorBumpFollowup(
         current: String,
         previousUserQuestions: List<String>
     ): String? {
         val low = current.lowercase()
-        if (!ANOTHER_SECTOR.containsMatchIn(low) && !SECTOR_ONLY_ASK.containsMatchIn(low)) return null
+        if (ANOTHER_DUTY.containsMatchIn(low)) return null
+        val isAnotherSector = ANOTHER_SECTOR.containsMatchIn(low)
+        // Strict sector-only / total asks — not full clarifications that also change report/now.
+        val isSectorOnly = SECTOR_ONLY_ASK.containsMatchIn(low) || TOTAL_SECTORS_ASK.containsMatchIn(low)
+        if (!isAnotherSector && !isSectorOnly) return null
         val prior = previousUserQuestions.takeLast(6)
         if (prior.isEmpty()) return null
 
         // Use the most recent complete duty plan only — joining older calcs mixed starts/sectors.
-        val baseMsg = prior.asReversed().firstOrNull { msg ->
+        val baseIdx = prior.indexOfLast { msg ->
             val p = parseDutyInput(msg.lowercase())
             p.regulation != null && p.startMinutes != null && p.sectors != null &&
                 "regulation" !in p.issues && "start" !in p.issues && "num_sectors" !in p.issues
-        } ?: return null
-        val base = parseDutyInput(baseMsg.lowercase())
-        if (base.regulation == null || base.startMinutes == null) return null
+        }
+        if (baseIdx < 0) return null
+        val base = parseDutyInput(prior[baseIdx].lowercase())
+        if (base.regulation == null || base.startMinutes == null || base.sectors == null) return null
+
+        // Walk messages after the base plan: totals replace the count; another-sector asks stack +1.
+        var running = base.sectors!!
+        for (msg in prior.drop(baseIdx + 1)) {
+            val mLow = msg.lowercase()
+            when {
+                ANOTHER_DUTY.containsMatchIn(mLow) -> { /* ignore — different duty */ }
+                ANOTHER_SECTOR.containsMatchIn(mLow) -> running += 1
+                else -> {
+                    val p = parseDutyInput(mLow)
+                    if (p.sectors != null && "num_sectors" !in p.issues) {
+                        running = p.sectors!!
+                    }
+                }
+            }
+        }
 
         val newSectors = when {
-            ANOTHER_SECTOR.containsMatchIn(low) -> {
-                val priorSectors = base.sectors ?: return null
-                // Consecutive "another sector" asks stack (+1 each), including restatements.
-                val trailingAnothers = prior.asReversed()
-                    .takeWhile { ANOTHER_SECTOR.containsMatchIn(it.lowercase()) }
-                    .size
-                priorSectors + trailingAnothers + 1
-            }
+            isAnotherSector -> running + 1
             else -> {
                 // Explicit "total N sectors" replaces the plan even if history has several totals.
                 parseDutyInput(low).sectors ?: return null
@@ -205,6 +223,23 @@ object AletheiaOfflineNativeGuards {
         }
         return "$regLabel, report time %02d:%02d local, total $newSectors sectors"
             .format(start.first, start.second)
+    }
+
+    /** "Another duty/shift/turno" is a new duty — ask for its fields; never invent or bump sectors. */
+    private fun resolveAnotherDutyAsk(current: String, lang: String): String? {
+        val low = current.lowercase()
+        if (!ANOTHER_DUTY.containsMatchIn(low)) return null
+        // Sector/leg wording wins over duty/shift ("another sector" / "altro settore").
+        if (ANOTHER_SECTOR.containsMatchIn(low)) return null
+        return if (lang == "it") {
+            "Un altro turno/servizio e' un duty diverso: non aggiungo un settore al duty di oggi.\n" +
+                "Per calcolare il nuovo duty mi servono (senza inventare valori): normativa (FAR 117, EASA FTL o GACA); " +
+                "ora locale di inizio duty/report; numero totale di settori/tratte; riposo precedente."
+        } else {
+            "Another duty or shift is a different duty: I will not add a sector to today's duty.\n" +
+                "To calculate the new duty I need (without inventing any value): regulation (FAR 117, EASA FTL, or GACA); " +
+                "local duty/report start time; total sectors/legs; preceding rest."
+        }
     }
 
     /**
@@ -565,16 +600,28 @@ object AletheiaOfflineNativeGuards {
             """|\b(check|calculate|calcola|controlla|ck|want|voglio|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
             """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|$REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
             """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|$REPORT_CLOCK_CUE|duty|fdp)\b""" +
-            """|\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|part\s*117).{0,80}\b(sector|sectors|legs?|settori|$REPORT_CLOCK_CUE|start|duty)\b""" +
+            """|\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|part\s*117).{0,80}\b(sector|sectors|legs?|settori|tratt[ae]|$REPORT_CLOCK_CUE|start|duty)\b""" +
             // Scheme + duty fields. "report time/at" only — not bare "report" ("EASA report on …").
-            """|\b(?:faa|easa|far|part\s*117)\b.{0,100}\b($REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
-            """|\b($REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|far|part\s*117)\b"""
+            // Include singular/plural tratta for Italian sector asks.
+            """|\b(?:faa|easa|far|part\s*117)\b.{0,100}\b($REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratt[ae]|duty|fdp|servizio)\b""" +
+            """|\b($REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratt[ae]|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|far|part\s*117)\b"""
     )
     private val PRIOR_DUTY = Regex(
         """\b(legality|legal|duty|fdp|flight\s+duty|gaca|gace|far\s*117|easa|faa|om[\s-]*a|oma|legalit[aà]|servizio|settori|tratte)\b"""
     )
+    /** Requires sector/leg/settore/tratta — not bare "another" / "un altro" (duty/shift). */
     private val ANOTHER_SECTOR = Regex(
-        """\banother\s+sector|\bun\s+altro\s+settor|\bposso\s+fare\s+un\s+altro|\bdo\s+another\s+sector|\bcan\s+i\s+do\s+another"""
+        """\b(?:another|one\s+more)\s+(?:sector|leg)s?\b""" +
+            """|\b(?:add|do)\s+(?:an?\s+)?(?:another\s+)?(?:extra\s+)?(?:sector|leg)s?\b""" +
+            """|\b(?:can\s+i\s+(?:do|add)|what\s+if\s+i\s+add)\s+(?:an?\s+)?(?:another\s+)?(?:sector|leg)s?\b""" +
+            """|\b(?:un\s+altro|un'?altra)\s+(?:settore|settori|tratta|tratte)\b""" +
+            """|\bposso\s+fare\s+un\s+altro\s+(?:settore|settori|tratta|tratte)\b"""
+    )
+    /** Different duty/shift/turno — never treat as +1 sector on the current plan. */
+    private val ANOTHER_DUTY = Regex(
+        """\b(?:another|new|different)\s+(?:duty|shift|turn)\b""" +
+            """|\b(?:un\s+altro|un'?altra|nuovo|nuova)\s+(?:turno|servizio|duty)\b""" +
+            """|\b(?:can\s+i\s+do|posso\s+fare)\s+(?:another\s+(?:duty|shift)|un\s+altro\s+turno)\b"""
     )
     /** Explicitly cumulative vs a restatement of the same one-extra scenario. */
     private val CUMULATIVE_ANOTHER = Regex(
@@ -582,6 +629,10 @@ object AletheiaOfflineNativeGuards {
     )
     private val SECTOR_ONLY_ASK = Regex(
         """^\s*(?:total\s+)?(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\s*[?]?\s*$"""
+    )
+    /** Explicit cumulative totals, including Italian "totale N settori". */
+    private val TOTAL_SECTORS_ASK = Regex(
+        """^\s*(?:total(?:e|i)?|totale)\s+\d+\s+(?:sectors?|legs?|settori|tratte)\s*[?]?\s*$"""
     )
 
     private fun normalizedParameterText(text: String): String =

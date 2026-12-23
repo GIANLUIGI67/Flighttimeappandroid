@@ -96,10 +96,11 @@ object AletheiaAnswerFormatter {
         if (trimmed.isEmpty()) return trimmed
         val last = trimmed.last()
         // Quotes / closing paren count as finished terminals (common in model output).
+        // Still strip a trailing orphan numbered marker such as "\n3." before returning.
         if (last == '.' || last == '!' || last == '?' || last == ':' || last == '…' ||
             last == ')' || last == '"' || last == '\'' || last == '\u2019' || last == '\u201d'
         ) {
-            return trimmed
+            return stripOrphanListMarker(trimmed)
         }
         // Split on sentence end after a letter (not after "3." list markers).
         val parts = trimmed.split(Regex("(?<=[A-Za-z][.!?])(?:\\s+|\\n+)"))

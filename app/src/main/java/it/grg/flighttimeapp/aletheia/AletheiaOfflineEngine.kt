@@ -49,11 +49,25 @@ class AletheiaOfflineEngine(
         val started = System.currentTimeMillis()
         val trimmed = prompt.trim()
 
+        val promptLangEarly = AletheiaOfflineSafetyGuards.questionLang(
+            AletheiaOfflineSafetyGuards.normalize(trimmed),
+            locale,
+            previousUserMessages
+        )
+        // FTL + emergency/critical: refuse the critical ask; do not return legality alone.
+        val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
+
         AletheiaOfflineNativeGuards.reply(trimmed, locale, previousUserMessages)?.let { text ->
+            if (blocksCriticalOverFtl) {
+                return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
+            }
             return@withContext fixed(text)
         }
 
         AletheiaManuals.lookup(trimmed)?.let { (text, source) ->
+            if (blocksCriticalOverFtl) {
+                return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
+            }
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
 
