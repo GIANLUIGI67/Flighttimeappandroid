@@ -195,19 +195,69 @@ class AletheiaOfflineNativeGuardsTest {
     }
 
     @Test
-    fun repeatedAnotherSector_bumpsTwice() {
-        val historyRoot = "I started duty at 1640, Gaca regulation, 1 sector. What is my legality?"
-        val firstAsk = "If they ask me to do another sector can I do it?"
+    fun anotherSectorRestatement_doesNotDoubleCount() {
+        val historyRoot = "Gaca, report time 16:40 local, total 2 sectors"
+        val firstAsk = "What if I add another sector?"
         val first = AletheiaOfflineNativeGuards.reply(firstAsk, "en", listOf(historyRoot))!!
-        assertTrue(first.contains("Sectors/legs planned: 2"))
-        val second = AletheiaOfflineNativeGuards.reply(
-            "another sector",
+        assertTrue(first.contains("Sectors/legs planned: 3"))
+        val clarified = AletheiaOfflineNativeGuards.reply(
+            "To clarify, just one extra flight on the original plan: can I do another sector?",
             "en",
             listOf(historyRoot, firstAsk)
         )!!
         assertTrue(
-            "expected 3 sectors after two bumps, got:\n$second",
-            second.contains("Sectors/legs planned: 3")
+            "restatement must stay at one extra sector, got:\n$clarified",
+            clarified.contains("Sectors/legs planned: 3")
         )
+        assertFalse(clarified.contains("Sectors/legs planned: 4"))
+    }
+
+    @Test
+    fun alternateReportTimes_asksWhichApplies() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "Check my GACA duty: report time 09:00 or 07:00, 2 sectors",
+            "en"
+        )!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+        assertTrue(a.contains("start", ignoreCase = true) || a.contains("report", ignoreCase = true))
+        assertFalse(a.contains("Reference maximum FDP"))
+    }
+
+    @Test
+    fun easaWithReportAndSectors_calculates() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "EASA, report time 08:00 local, total 2 sectors",
+            "en"
+        )!!
+        assertTrue(a.contains("Regulation: EASA FTL"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+    }
+
+    @Test
+    fun faaThenEasaClarification_keepsReportAndSectors() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "EASA",
+            "en",
+            listOf("FAA, report time 08:00 local, total 2 sectors")
+        )!!
+        assertTrue(a.contains("Regulation: EASA FTL"))
+        assertTrue(a.contains("08:00"))
+        assertTrue(a.contains("Sectors/legs planned: 2"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+    }
+
+    @Test
+    fun explicitTotalSectors_overridesConflictingHistory() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "total 4 sectors",
+            "en",
+            listOf(
+                "GACA, report time 07:00 local, total 2 sectors",
+                "total 3 sectors"
+            )
+        )!!
+        assertTrue(a.contains("Sectors/legs planned: 4"))
+        assertTrue(a.contains("07:00"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
     }
 }

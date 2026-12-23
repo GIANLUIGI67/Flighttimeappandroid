@@ -222,6 +222,7 @@ class AletheiaRepository(
             throw AletheiaError.Backend(NOTE_REQUIRED)
         }
         val clearGen = dataClearGeneration
+        val submitStartedAtMs = System.currentTimeMillis()
         val payload = AletheiaFeedbackPayload(
             messageId = message.id,
             rating = rating,
@@ -236,8 +237,8 @@ class AletheiaRepository(
             if (!hasNetwork()) throw AletheiaError.Network("offline")
             backend.submitFeedback(payload)
             if (clearGen != dataClearGeneration) return FeedbackOutcome.SENT
-            // A successful online vote supersedes any older queued rating for this message.
-            outbox.removeFeedback(payload.messageId)
+            // Drop only votes queued before this online attempt; a newer mid-flight vote stays.
+            outbox.removeFeedback(payload.messageId, olderThanExclusiveMs = submitStartedAtMs)
             FeedbackOutcome.SENT
         } catch (_: Exception) {
             if (clearGen != dataClearGeneration) return FeedbackOutcome.SENT
@@ -263,15 +264,20 @@ class AletheiaRepository(
     }
 
     /**
-     * aletheiaDeleteMyData: abort/wait for outbox flush and clear local queue first, then
-     * tombstone on the server. Consent becomes No locally.
+     * aletheiaDeleteMyData: abort in-flight uploads, tombstone on the server, then clear the
+     * local queue only after the server confirms. A rejected delete keeps the outbox intact.
      */
     suspend fun deleteMyData(source: String = SOURCE_DELETE): AletheiaDeleteResult {
         if (!hasNetwork()) throw AletheiaError.Network("offline")
-        // Invalidate in-flight answer/feedback writers, stop uploads, then tombstone.
+        outbox.abortFlush()
+        val result = try {
+            backend.deleteMyData(source)
+        } catch (e: Exception) {
+            // Queue preserved so unsent turns/votes can still sync after a failed delete.
+            throw e
+        }
         dataClearGeneration++
-        outbox.clear()
-        val result = backend.deleteMyData(source)
+        outbox.clearStorage()
         prefs.clearPendingOnline()
         prefs.consentAnswered = true
         prefs.trainingConsentGranted = false

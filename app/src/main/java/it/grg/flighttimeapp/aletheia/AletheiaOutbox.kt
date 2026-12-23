@@ -44,14 +44,41 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         }
     }
 
-    /** Drop queued feedback for [messageId] after a newer vote was sent online successfully. */
-    fun removeFeedback(messageId: String) {
+    /**
+     * Drop queued feedback for [messageId] that was already present when an online vote started.
+     * Entries created at or after [olderThanExclusiveMs] (a newer vote queued mid-flight) are kept.
+     */
+    fun removeFeedback(messageId: String, olderThanExclusiveMs: Long = Long.MAX_VALUE) {
         synchronized(processLock) {
             val list = loadUnlocked().toMutableList()
             list.removeAll {
-                it.messageId == messageId && kindOf(it) == AletheiaOutboxEntry.KIND_FEEDBACK
+                it.messageId == messageId &&
+                    kindOf(it) == AletheiaOutboxEntry.KIND_FEEDBACK &&
+                    it.createdAtMs < olderThanExclusiveMs
             }
             saveUnlocked(list)
+        }
+    }
+
+    /** Stop an in-flight [flush] without erasing the queue (used before a delete-my-data call). */
+    fun abortFlush() {
+        synchronized(processLock) { processClearGeneration++ }
+    }
+
+    /** Wipe pending + discarded after the server confirmed delete-my-data. */
+    suspend fun clearStorage() {
+        if (processFlushMutex.tryLock()) {
+            try {
+                synchronized(processLock) {
+                    prefs.edit().remove(KEY).remove(KEY_DISCARDED).commit()
+                }
+            } finally {
+                processFlushMutex.unlock()
+            }
+        } else {
+            synchronized(processLock) {
+                prefs.edit().remove(KEY).remove(KEY_DISCARDED).commit()
+            }
         }
     }
 
@@ -69,28 +96,8 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
      * cannot deadlock the process-wide flush mutex.
      */
     suspend fun clear() {
-        synchronized(processLock) { processClearGeneration++ }
-        if (processFlushMutex.tryLock()) {
-            try {
-                synchronized(processLock) {
-                    prefs.edit()
-                        .remove(KEY)
-                        .remove(KEY_DISCARDED)
-                        .commit()
-                }
-            } finally {
-                processFlushMutex.unlock()
-            }
-        } else {
-            // Flush holds the mutex: generation bump aborts further items; clear prefs now so
-            // the finishing flush does not rewrite after delete-my-data.
-            synchronized(processLock) {
-                prefs.edit()
-                    .remove(KEY)
-                    .remove(KEY_DISCARDED)
-                    .commit()
-            }
-        }
+        abortFlush()
+        clearStorage()
     }
 
     /**

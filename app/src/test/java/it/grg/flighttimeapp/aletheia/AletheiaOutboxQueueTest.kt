@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -333,6 +334,67 @@ class AletheiaOutboxQueueTest {
         assertEquals(0, env.repo.flushOutbox())
         assertEquals(1, env.outbox.pending().size)
         assertTrue(env.backend.turns.isEmpty())
+    }
+
+    @Test
+    fun failedDeleteMyData_preservesQueue() = runBlocking {
+        val env = TestEnv(online = false)
+        consented(env, true)
+        env.repo.sendOffline("What is V1?")
+        assertEquals(1, env.outbox.pending().size)
+        env.online = true
+        val throwing = object : AletheiaBackend by env.backend {
+            override suspend fun deleteMyData(source: String): AletheiaDeleteResult {
+                throw AletheiaError.Backend("Delete request rejected")
+            }
+        }
+        val repo = AletheiaRepository(
+            prefs = env.prefs,
+            backend = throwing,
+            outbox = env.outbox,
+            offline = env.offline,
+            network = { true },
+            localeProvider = { "en" },
+            newId = { "id-del" },
+            currentUid = { env.uid }
+        )
+        try {
+            repo.deleteMyData()
+            fail("expected delete failure")
+        } catch (_: AletheiaError.Backend) {
+        }
+        assertEquals(1, env.outbox.pending().size)
+        assertEquals(1, env.repo.flushOutbox())
+    }
+
+    @Test
+    fun onlineVoteSuccess_doesNotDropNewerQueuedVote() = runBlocking {
+        val env = TestEnv(online = true)
+        consented(env, true)
+        val msg = AletheiaChatMessage(
+            id = "m-vote",
+            role = AletheiaChatMessage.Role.ASSISTANT,
+            text = "answer",
+            prompt = "prompt",
+            source = AletheiaSource.OFFLINE,
+            engine = AletheiaEngine.DETERMINISTIC
+        )
+        env.backend.feedbackDelayMs = 40
+        env.backend.onSubmitFeedback = {
+            // While Good is in flight, Partial fails and queues.
+            env.online = false
+            runBlocking {
+                env.repo.feedback(msg, AletheiaFeedbackRating.PARTIAL, "needs work")
+            }
+            env.online = true
+        }
+        val outcome = env.repo.feedback(msg, AletheiaFeedbackRating.GOOD, null)
+        assertEquals(AletheiaRepository.FeedbackOutcome.SENT, outcome)
+        val pending = env.outbox.pending().filter {
+            it.messageId == "m-vote" && it.kind == AletheiaOutboxEntry.KIND_FEEDBACK
+        }
+        assertEquals(1, pending.size)
+        assertEquals(AletheiaFeedbackRating.PARTIAL.apiValue, pending.single().rating)
     }
 
     @Test
