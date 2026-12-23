@@ -65,7 +65,13 @@ data class AletheiaFeedbackPayload(
     val answer: String,
     val mode: String,
     val locale: String,
-    val engine: AletheiaEngine?
+    val engine: AletheiaEngine?,
+    /**
+     * Epoch milliseconds when the user cast this vote. Sent as `clientCreatedAt` so the
+     * server (Functions PR #5 / future) can keep the latest vote; today's deployed Functions
+     * ignore unknown fields.
+     */
+    val clientCreatedAt: Long? = null
 )
 
 data class AletheiaDeleteResult(

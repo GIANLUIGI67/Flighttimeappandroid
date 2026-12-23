@@ -195,21 +195,93 @@ class AletheiaOfflineNativeGuardsTest {
     }
 
     @Test
-    fun anotherSectorRestatement_doesNotDoubleCount() {
+    fun anotherSectorTwiceInARow_stacks() {
         val historyRoot = "Gaca, report time 16:40 local, total 2 sectors"
         val firstAsk = "What if I add another sector?"
         val first = AletheiaOfflineNativeGuards.reply(firstAsk, "en", listOf(historyRoot))!!
         assertTrue(first.contains("Sectors/legs planned: 3"))
-        val clarified = AletheiaOfflineNativeGuards.reply(
-            "To clarify, just one extra flight on the original plan: can I do another sector?",
+        val second = AletheiaOfflineNativeGuards.reply(
+            "can I do another sector?",
             "en",
             listOf(historyRoot, firstAsk)
         )!!
         assertTrue(
-            "restatement must stay at one extra sector, got:\n$clarified",
-            clarified.contains("Sectors/legs planned: 3")
+            "two another-sector asks in a row must stack to 4, got:\n$second",
+            second.contains("Sectors/legs planned: 4")
         )
-        assertFalse(clarified.contains("Sectors/legs planned: 4"))
+    }
+
+    @Test
+    fun gaca735amWithoutReportWord_calculates() {
+        val a = AletheiaOfflineNativeGuards.reply("GACA 735 am 3 sectors", "en")!!
+        assertTrue("expected complete calc, got:\n$a", AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+        assertTrue(a.contains("07:35"))
+        assertTrue(a.contains("Sectors/legs planned: 3"))
+    }
+
+    @Test
+    fun gaceWithoutReportWord_calculates() {
+        val a = AletheiaOfflineNativeGuards.reply("Gace 07:35 am 2 sectors", "en")!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+        assertTrue(a.contains("Regulation: GACA"))
+        assertTrue(a.contains("07:35"))
+    }
+
+    @Test
+    fun italianAltroSettore_answersInItalian() {
+        val root = "Gaca, report time 16:40 local, total 2 sectors"
+        val a = AletheiaOfflineNativeGuards.reply(
+            "Posso fare un altro settore?",
+            "it",
+            listOf(root)
+        )!!
+        assertTrue(a.contains("Settori/tratte pianificati: 3") || a.contains("Normativa: GACA"))
+        assertTrue(a.contains("Normativa:") || a.contains("FDP massimo"))
+        assertFalse(a.contains("Regulation:"))
+    }
+
+    @Test
+    fun anotherSector_afterTwoCompleteCalcs_usesLatest() {
+        val history = listOf(
+            "Gaca, report time 08:00 local, total 2 sectors",
+            "Gaca, report time 16:40 local, total 2 sectors"
+        )
+        val a = AletheiaOfflineNativeGuards.reply(
+            "If they ask me to do another sector can I do it?",
+            "en",
+            history
+        )!!
+        assertTrue(
+            "must use latest 16:40 plan, got:\n$a",
+            a.contains("16:40") && a.contains("Sectors/legs planned: 3")
+        )
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+    }
+
+    @Test
+    fun far117_part117_nospace_andPlusOneDay() {
+        val spaced = AletheiaOfflineNativeGuards.reply(
+            "FAR 117 report 23:30 2 sectors",
+            "en"
+        )!!
+        assertTrue(spaced.contains("Regulation: FAR 117"))
+        assertTrue(spaced.contains("23:30"))
+        assertFalse(spaced.contains("01:17"))
+        assertTrue(spaced.contains("+1 day") || spaced.contains("Base legality ends at: 11:"))
+
+        val part = AletheiaOfflineNativeGuards.reply(
+            "Part 117, report time 08:00 local, total 2 sectors",
+            "en"
+        )!!
+        assertTrue(part.contains("Regulation: FAR 117"))
+        assertFalse(part.contains("01:17"))
+
+        val nospace = AletheiaOfflineNativeGuards.reply(
+            "FAR117 report time 08:00 local total 2 sectors",
+            "en"
+        )!!
+        assertTrue(nospace.contains("Regulation: FAR 117"))
+        assertFalse(nospace.contains("01:17"))
     }
 
     @Test

@@ -132,20 +132,20 @@ class AletheiaSettingsActivity : AppCompatActivity() {
     private fun refreshQueueStatus() {
         val pending = repo.outboxPendingCount()
         val discarded = repo.outboxDiscardedCount()
-        val pendingText = if (pending == 0 && discarded == 0) {
+        val dropped = repo.outboxDroppedDueToCapCount()
+        val pendingText = if (pending == 0 && discarded == 0 && dropped == 0) {
             getString(R.string.aletheia_queue_empty)
         } else {
             getString(R.string.aletheia_queue_pending, pending)
         }
-        val discardedText = if (discarded == 0) {
-            ""
-        } else {
-            getString(R.string.aletheia_queue_discarded, discarded)
+        val extras = buildList {
+            if (discarded > 0) add(getString(R.string.aletheia_queue_discarded, discarded))
+            if (dropped > 0) add(getString(R.string.aletheia_queue_dropped_cap, dropped))
         }
-        queueStatus.text = if (discardedText.isEmpty()) {
+        queueStatus.text = if (extras.isEmpty()) {
             pendingText
         } else {
-            getString(R.string.aletheia_queue_status_format, pendingText, discardedText)
+            getString(R.string.aletheia_queue_status_format, pendingText, extras.joinToString("\n"))
         }
     }
 

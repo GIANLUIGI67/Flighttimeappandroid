@@ -363,6 +363,7 @@
     <string name="aletheia_queue_empty">Nessuna chat o voto in attesa di sincronizzazione.</string>
     <string name="aletheia_queue_pending">In attesa di invio: %1$d</string>
     <string name="aletheia_queue_discarded">Fermati dopo rifiuti ripetuti: %1$d (non verranno ritentati; le chat sullo schermo non si perdono)</string>
+    <string name="aletheia_queue_dropped_cap">Persi per limite coda (i piu\' vecchi): %1$d</string>
     <string name="aletheia_queue_status_format">%1$s\n%2$s</string>
     <string name="aletheia_plan_name_free">Free</string>
     <string name="aletheia_plan_name_plus">Plus</string>

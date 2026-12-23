@@ -74,6 +74,10 @@ class AletheiaManualsTest {
         assertTrue(AletheiaManuals.isClearlyOffDomainForOffline("Scrivi una funzione in python"))
         assertFalse(AletheiaManuals.isClearlyOffDomainForOffline("GACA, 5:00 inizio duty, 4 settori"))
         assertFalse(AletheiaManuals.isClearlyOffDomainForOffline("What is V1?"))
+        // Travel / general knowledge must reach the model, not the off-domain refusal.
+        assertFalse(AletheiaManuals.isClearlyOffDomainForOffline("What can I do in Jeddah?"))
+        assertFalse(AletheiaManuals.isClearlyOffDomainForOffline("Climate in Constantine as a tourist"))
+        assertFalse(AletheiaManuals.isClearlyOffDomainForOffline("What is the European emergency number?"))
     }
 
     @Test

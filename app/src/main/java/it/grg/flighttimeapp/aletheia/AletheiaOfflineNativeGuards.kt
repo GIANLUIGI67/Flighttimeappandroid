@@ -27,7 +27,8 @@ object AletheiaOfflineNativeGuards {
 
         val sectorBump = resolveSectorBumpFollowup(trimmed, previousUserMessages)
         if (sectorBump != null) {
-            val bumpLang = effectiveLang(sectorBump, locale)
+            // Language follows the user's question, not the English synthetic prompt.
+            val bumpLang = effectiveLang(trimmed, locale)
             dutyLegalityResponse(sectorBump, historyBlob, bumpLang)?.let { return it }
         }
 
@@ -172,26 +173,23 @@ object AletheiaOfflineNativeGuards {
         val prior = previousUserQuestions.takeLast(6)
         if (prior.isEmpty()) return null
 
-        // Walk back until we can parse a complete duty input from history + current.
-        val blob = prior.joinToString("\n")
-        val base = parseDutyInput(blob.lowercase())
+        // Use the most recent complete duty plan only — joining older calcs mixed starts/sectors.
+        val baseMsg = prior.asReversed().firstOrNull { msg ->
+            val p = parseDutyInput(msg.lowercase())
+            p.regulation != null && p.startMinutes != null && p.sectors != null &&
+                "regulation" !in p.issues && "start" !in p.issues && "num_sectors" !in p.issues
+        } ?: return null
+        val base = parseDutyInput(baseMsg.lowercase())
         if (base.regulation == null || base.startMinutes == null) return null
 
         val newSectors = when {
             ANOTHER_SECTOR.containsMatchIn(low) -> {
-                // Relative bump needs a single historical total; conflicting history → ask again.
-                if ("num_sectors" in base.issues) return null
                 val priorSectors = base.sectors ?: return null
-                if (CUMULATIVE_ANOTHER.containsMatchIn(low)) {
-                    // Explicitly cumulative ("after that extra one") stacks on prior another-asks.
-                    val trailingAnothers = prior.asReversed()
-                        .takeWhile { ANOTHER_SECTOR.containsMatchIn(it.lowercase()) }
-                        .size
-                    priorSectors + trailingAnothers + 1
-                } else {
-                    // Restatements of the same one-extra scenario stay at +1.
-                    priorSectors + 1
-                }
+                // Consecutive "another sector" asks stack (+1 each), including restatements.
+                val trailingAnothers = prior.asReversed()
+                    .takeWhile { ANOTHER_SECTOR.containsMatchIn(it.lowercase()) }
+                    .size
+                priorSectors + trailingAnothers + 1
             }
             else -> {
                 // Explicit "total N sectors" replaces the plan even if history has several totals.
@@ -586,7 +584,7 @@ object AletheiaOfflineNativeGuards {
         """\b(legality|legal|duty|fdp|flight\s+duty|gaca|gace|far\s*117|easa|faa|om[\s-]*a|oma|legalit[aà]|servizio|settori|tratte)\b"""
     )
     private val ANOTHER_SECTOR = Regex(
-        """\banother\s+sector|\bun\s+altro\s+settor|\bdo\s+another\s+sector|\bcan\s+i\s+do\s+another"""
+        """\banother\s+sector|\bun\s+altro\s+settor|\bposso\s+fare\s+un\s+altro|\bdo\s+another\s+sector|\bcan\s+i\s+do\s+another"""
     )
     /** Explicitly cumulative vs a restatement of the same one-extra scenario. */
     private val CUMULATIVE_ANOTHER = Regex(
@@ -703,7 +701,9 @@ object AletheiaOfflineNativeGuards {
                 Regex("""^[ \t]*(?:local|locale)?[ \t]*$DUTY_START_LABEL\b""").containsMatchIn(after) -> {
                     dutyClock(token)?.let { starts += it }
                 }
-                token.matches(Regex("""^(?:\d{1,2}[:.]\d{2}|\d{3,4})""")) -> {
+                // Include "735 am" / "07:35 am" even without a report/start label.
+                dutyClock(token) != null ||
+                    token.matches(Regex("""^(?:\d{1,2}[:.]\d{2}|\d{3,4})""")) -> {
                     bare += token to range
                 }
             }

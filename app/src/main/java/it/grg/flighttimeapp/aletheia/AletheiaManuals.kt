@@ -222,15 +222,17 @@ object AletheiaManuals {
      * Off-domain for Offline GGUF (religion, generic coding, pure tourism) —
      * Online may still answer; Offline should refuse gracefully.
      */
+    /**
+     * Narrow offline refusal: religion and coding only. General knowledge and travel
+     * must reach the on-device model; safety-critical aviation is handled separately.
+     */
     fun isClearlyOffDomainForOffline(question: String): Boolean {
         if (isAviationTopic(question)) return false
         val q = question.lowercase()
         val off = listOf(
-            "bible", "bibbia", "quran", "corano", "torah", "thora", "torah",
+            "bible", "bibbia", "quran", "corano", "torah", "thora",
             "profet", "prophet", "jesus", "muhammad", "allah", "church", "mosque",
-            "python", "javascript", "function in", "scrivi una funzione", "code snippet",
-            "turista", "tourist", "taksim", "istanbul visit", "jeddah", "cosa posso vedere",
-            "what can i visit", "what can i do in", "re dell", "king of saudi"
+            "python", "javascript", "function in", "scrivi una funzione", "code snippet"
         )
         return off.any { q.contains(it) }
     }

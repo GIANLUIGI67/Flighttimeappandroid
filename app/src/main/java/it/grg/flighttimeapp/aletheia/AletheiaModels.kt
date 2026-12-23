@@ -119,7 +119,11 @@ sealed class AletheiaError(message: String) : Exception(message) {
     class ConsentRequired : AletheiaError("Consent choice required before using Aletheia.")
     class DailyLimitReached(val remaining: Int = 0) : AletheiaError("Daily online limit reached.")
     class Network(message: String) : AletheiaError(message)
-    class Backend(message: String) : AletheiaError(message)
+    /**
+     * Server/callable failure. Prefer [code] (Firebase Functions code name such as
+     * `INVALID_ARGUMENT`) for permanent-vs-retry classification; [message] is for UI/logs.
+     */
+    class Backend(message: String, val code: String? = null) : AletheiaError(message)
     /**
      * The callable answered INTERNAL / UNKNOWN (for example HTTP 500): the server failed while
      * the network worked. The UI shows "the online service had a problem", never a network hint.

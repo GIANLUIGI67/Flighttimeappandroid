@@ -121,9 +121,12 @@ class AletheiaOfflineEngineTest {
         val v1 = engine(env).answer("What is V1?", "en")
         assertEquals(AletheiaSource.MANUALS, v1.source)
         assertEquals(AletheiaEngine.DETERMINISTIC, v1.engine)
+        // Question language wins over phone locale for fixed texts.
         val bible = engine(env).answer("What is the bible?", "it")
         assertEquals(AletheiaEngine.DETERMINISTIC, bible.engine)
-        assertEquals(AletheiaOfflineTexts.offDomain("it"), bible.text)
+        assertEquals(AletheiaOfflineTexts.offDomain("en"), bible.text)
+        val bibbia = engine(env).answer("Cos'e la bibbia?", "en")
+        assertEquals(AletheiaOfflineTexts.offDomain("it"), bibbia.text)
         assertTrue(env.runtime.prompts.isEmpty())
     }
 

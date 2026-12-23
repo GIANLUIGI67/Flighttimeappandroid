@@ -48,7 +48,7 @@ class AletheiaOfflineEngine(
         val started = System.currentTimeMillis()
         val trimmed = prompt.trim()
 
-        AletheiaOfflineSafetyGuards.reply(trimmed, locale)?.let { hit ->
+        AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)?.let { hit ->
             return@withContext fixed(hit.text)
         }
 
@@ -64,13 +64,19 @@ class AletheiaOfflineEngine(
         // Keep this call site so retrieval can slot in before off-domain / GGUF.
         manualPageSearch(trimmed)?.let { return@withContext it }
 
+        val promptLang = AletheiaOfflineSafetyGuards.questionLang(
+            AletheiaOfflineSafetyGuards.normalize(trimmed),
+            locale
+        )
+
+        // Religion / coding only — general knowledge and travel reach the on-device model.
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
-            return@withContext fixed(AletheiaOfflineTexts.offDomain(locale))
+            return@withContext fixed(AletheiaOfflineTexts.offDomain(promptLang))
         }
 
         val record = store.installedModel()
             ?: installBundledModel()
-            ?: return@withContext fixed(AletheiaOfflineTexts.modelMissing(locale))
+            ?: return@withContext fixed(AletheiaOfflineTexts.modelMissing(promptLang))
 
         val nCtx = if (powerSave() || lowRam()) AletheiaLlamaRuntime.LOW_RAM_N_CTX else AletheiaLlamaRuntime.DEFAULT_N_CTX
         val maxTok = if (powerSave()) AletheiaLlamaRuntime.POWER_SAVE_MAX_TOKENS else AletheiaLlamaRuntime.DEFAULT_MAX_TOKENS
@@ -80,9 +86,7 @@ class AletheiaOfflineEngine(
             Log.e(TAG, "on-device model load failed", t)
             false
         }
-        if (!loaded) return@withContext fixed(AletheiaOfflineTexts.runtimeUnavailable(locale))
-
-        val promptLang = AletheiaOfflineSafetyGuards.questionLang(trimmed.lowercase(), locale)
+        if (!loaded) return@withContext fixed(AletheiaOfflineTexts.runtimeUnavailable(promptLang))
         val raw = try {
             runtime.generate(
                 AletheiaOfflineTexts.chatMlPrompt(AletheiaOfflineTexts.systemPrompt(promptLang), trimmed),

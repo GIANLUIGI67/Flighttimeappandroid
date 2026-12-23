@@ -446,6 +446,7 @@
     <string name="aletheia_queue_empty">No chats or ratings waiting to sync.</string>
     <string name="aletheia_queue_pending">Waiting to send: %1$d</string>
     <string name="aletheia_queue_discarded">Stopped after repeated rejection: %1$d (they will not be retried; older chats are not lost from your screen)</string>
+    <string name="aletheia_queue_dropped_cap">Dropped by queue cap (oldest first): %1$d</string>
     <string name="aletheia_queue_status_format">%1$s\n%2$s</string>
     <string name="aletheia_plan_name_free">Free</string>
     <string name="aletheia_plan_name_plus">Plus</string>

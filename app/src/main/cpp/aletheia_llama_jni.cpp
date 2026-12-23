@@ -171,17 +171,23 @@ Java_it_grg_flighttimeapp_aletheia_AletheiaLlamaNative_nativeCompletionInit(
     const auto tokens_list = common_tokenize(context, text, /* add_special */ false, parse_special);
 
     auto n_ctx = llama_n_ctx(context);
-    auto n_kv_req = tokens_list.size() + (size_t)n_len;
-    // Refuse when the prompt alone, or prompt + requested generation, would exceed context
-    // or the batch capacity (batch is sized to n_ctx). Never write past either limit.
-    if (tokens_list.size() + 16 > (size_t)n_ctx || n_kv_req > n_ctx) {
+    // Refuse only when the prompt itself cannot fit (plus a tiny generation floor).
+    // Java generationLimit shortens n_len so prompt + output stays within n_ctx — do not
+    // reject a valid 700–1000 token prompt on a 1024 low-RAM context just because the
+    // caller asked for a large n_len budget.
+    if (tokens_list.size() + 16 > (size_t)n_ctx) {
         LOGe(
-            "prompt/context overflow: prompt=%zu n_len=%d n_kv_req=%zu n_ctx=%u",
+            "prompt/context overflow: prompt=%zu n_len=%d n_ctx=%u",
             tokens_list.size(),
             (int)n_len,
-            n_kv_req,
             n_ctx
         );
+        common_batch_clear(*batch);
+        env->ReleaseStringUTFChars(jtext, text);
+        return -1;
+    }
+    // Still never write past the batch (sized to n_ctx).
+    if (tokens_list.size() > (size_t)n_ctx) {
         common_batch_clear(*batch);
         env->ReleaseStringUTFChars(jtext, text);
         return -1;
@@ -195,6 +201,9 @@ Java_it_grg_flighttimeapp_aletheia_AletheiaLlamaNative_nativeCompletionInit(
     }
     if (llama_decode(context, *batch) != 0) {
         LOGe("llama_decode() failed during prompt");
+        common_batch_clear(*batch);
+        env->ReleaseStringUTFChars(jtext, text);
+        return -1;
     }
     env->ReleaseStringUTFChars(jtext, text);
     return batch->n_tokens;

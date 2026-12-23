@@ -95,13 +95,29 @@ object AletheiaAnswerFormatter {
         val trimmed = text.trimEnd()
         if (trimmed.isEmpty()) return trimmed
         val last = trimmed.last()
-        if (last == '.' || last == '!' || last == '?' || last == ':' || last == '…') return trimmed
-        val parts = trimmed.split(Regex("(?<=[.!?])\\s+"))
+        // Quotes / closing paren count as finished terminals (common in model output).
+        if (last == '.' || last == '!' || last == '?' || last == ':' || last == '…' ||
+            last == ')' || last == '"' || last == '\'' || last == '\u2019' || last == '\u201d'
+        ) {
+            return trimmed
+        }
+        // Split on sentence end + whitespace, but keep paragraph newlines when rejoining.
+        val parts = trimmed.split(Regex("(?<=[.!?])(?:\\s+|\\n+)"))
         if (parts.size < 2) return trimmed
         val trailing = parts.last().trim()
         // Keep a long trailing clause that looks finished even without terminal punctuation.
         if (trailing.split(Regex("\\s+")).size >= 8) return trimmed
-        val withoutLast = parts.dropLast(1).joinToString(" ").trim()
+        val kept = parts.dropLast(1)
+        // Prefer the original newline separation between kept sentences when present.
+        val withoutLast = if (trimmed.contains('\n')) {
+            val cutAt = trimmed.lastIndexOf(parts[parts.lastIndex - 1]).let { idx ->
+                if (idx < 0) -1 else idx + parts[parts.lastIndex - 1].length
+            }
+            if (cutAt > 0) trimmed.substring(0, cutAt).trimEnd()
+            else kept.joinToString("\n").trim()
+        } else {
+            kept.joinToString(" ").trim()
+        }
         return withoutLast.ifBlank { trimmed }
     }
 

@@ -213,6 +213,8 @@ class AletheiaRepository(
 
     fun outboxDiscardedCount(): Int = outbox.discardedCount()
 
+    fun outboxDroppedDueToCapCount(): Int = outbox.droppedDueToCapCount()
+
     /**
      * Rating + optional note with the same fields iOS sends (prompt, answer, mode, locale)
      * plus provenance. If the callable fails the rating is queued, not lost (iOS outbox).
@@ -225,7 +227,7 @@ class AletheiaRepository(
         if (prefs.trainingConsentGranted && note.isNullOrBlank() &&
             (rating == AletheiaFeedbackRating.BAD || rating == AletheiaFeedbackRating.PARTIAL)
         ) {
-            throw AletheiaError.Backend(NOTE_REQUIRED)
+            throw AletheiaError.Backend(NOTE_REQUIRED, code = "INVALID_ARGUMENT")
         }
         val clearGen = dataClearGeneration
         val submitStartedAtMs = System.currentTimeMillis()
@@ -237,10 +239,13 @@ class AletheiaRepository(
             answer = message.text,
             mode = (message.source ?: AletheiaSource.ONLINE).logMode,
             locale = locale(),
-            engine = message.engine
+            engine = message.engine,
+            clientCreatedAt = submitStartedAtMs
         )
         return try {
             if (!hasNetwork()) throw AletheiaError.Network("offline")
+            // Consent must reach the server before votes that depend on training consent.
+            ensureConsentSyncedIfNeeded()
             backend.submitFeedback(payload)
             if (clearGen != dataClearGeneration) return FeedbackOutcome.SENT
             lastOnlineFeedbackStartedAtMs.merge(payload.messageId, submitStartedAtMs) { a, b ->

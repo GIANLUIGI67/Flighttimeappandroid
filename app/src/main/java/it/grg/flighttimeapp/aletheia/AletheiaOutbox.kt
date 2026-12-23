@@ -39,8 +39,20 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
                 entry
             }
             list.add(withId)
-            while (list.size > MAX_ITEMS) list.removeAt(0)
-            saveUnlocked(list)
+            var dropped = 0
+            while (list.size > MAX_ITEMS) {
+                list.removeAt(0)
+                dropped++
+            }
+            if (dropped > 0) {
+                val prev = prefs.getInt(KEY_DROPPED_CAP, 0)
+                prefs.edit()
+                    .putInt(KEY_DROPPED_CAP, prev + dropped)
+                    .putString(KEY, gson.toJson(list))
+                    .commit()
+            } else {
+                saveUnlocked(list)
+            }
         }
     }
 
@@ -80,14 +92,22 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         if (processFlushMutex.tryLock()) {
             try {
                 synchronized(processLock) {
-                    prefs.edit().remove(KEY).remove(KEY_DISCARDED).commit()
+                    prefs.edit()
+                        .remove(KEY)
+                        .remove(KEY_DISCARDED)
+                        .remove(KEY_DROPPED_CAP)
+                        .commit()
                 }
             } finally {
                 processFlushMutex.unlock()
             }
         } else {
             synchronized(processLock) {
-                prefs.edit().remove(KEY).remove(KEY_DISCARDED).commit()
+                prefs.edit()
+                    .remove(KEY)
+                    .remove(KEY_DISCARDED)
+                    .remove(KEY_DROPPED_CAP)
+                    .commit()
             }
         }
     }
@@ -99,6 +119,11 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
     fun pendingCount(): Int = pending().size
 
     fun discardedCount(): Int = discarded().size
+
+    /** Entries dropped because the queue exceeded [MAX_ITEMS] (oldest first). */
+    fun droppedDueToCapCount(): Int = synchronized(processLock) {
+        prefs.getInt(KEY_DROPPED_CAP, 0)
+    }
 
     /**
      * Bumps the clear generation so an in-flight [flush] stops further uploads, then clears
@@ -222,13 +247,22 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
     private fun legacyKey(e: AletheiaOutboxEntry): String =
         "legacy:${e.messageId}:${kindOf(e)}:${e.createdAtMs}"
 
+    /**
+     * Permanent only when the server rejected the payload itself ([INVALID_ARGUMENT] /
+     * explicit feedback rejection). Never discard for network, UNAVAILABLE,
+     * DEADLINE_EXCEEDED, INTERNAL, RESOURCE_EXHAUSTED, UNAUTHENTICATED, or App Check.
+     * PERMISSION_DENIED / FAILED_PRECONDITION stay retryable (consent / entitlement can recover).
+     */
     private fun isPermanentBackendError(e: AletheiaError.Backend): Boolean {
+        val code = e.code.orEmpty().uppercase().replace('-', '_')
+        if (code in TRANSIENT_BACKEND_CODES) return false
+        if (code == "INVALID_ARGUMENT") return true
         val m = e.message.orEmpty().lowercase()
-        return m.contains("invalid") ||
-            m.contains("invalid-argument") ||
-            m.contains("failed-precondition") ||
-            m.contains("permission-denied") ||
-            m.contains("feedback rejected")
+        if (m.contains("app check")) return false
+        if (m.contains("feedback rejected") || m.contains("invalid argument")) return true
+        // Legacy hyphenated messages without a code field.
+        if (code.isBlank() && (m.contains("invalid-argument") || m == "invalid")) return true
+        return false
     }
 
     private fun kindOf(e: AletheiaOutboxEntry): String = e.kind ?: AletheiaOutboxEntry.KIND_LOG_TURN
@@ -254,7 +288,8 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         answer = e.answer,
         mode = modeOf(e),
         locale = e.locale ?: "en",
-        engine = AletheiaEngine.fromApi(e.engine)
+        engine = AletheiaEngine.fromApi(e.engine),
+        clientCreatedAt = e.createdAtMs
     )
 
     private fun loadUnlocked(): List<AletheiaOutboxEntry> {
@@ -289,6 +324,19 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         const val MAX_ITEMS = 200
         const val MAX_DISCARDED = 50
         const val MAX_ATTEMPTS = 3
+        private const val KEY_DROPPED_CAP = "dropped_due_to_cap"
+
+        private val TRANSIENT_BACKEND_CODES = setOf(
+            "UNAVAILABLE",
+            "DEADLINE_EXCEEDED",
+            "INTERNAL",
+            "RESOURCE_EXHAUSTED",
+            "UNAUTHENTICATED",
+            "ABORTED",
+            "CANCELLED",
+            "PERMISSION_DENIED",
+            "FAILED_PRECONDITION"
+        )
 
         /** Shared across every AletheiaOutbox instance in the process. */
         private val processLock = Any()

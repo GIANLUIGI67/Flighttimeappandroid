@@ -227,7 +227,7 @@ class AletheiaOutboxQueueTest {
                 uid = "uid-test"
             )
         )
-        env.backend.logTurnError = AletheiaError.Backend("invalid-argument")
+        env.backend.logTurnError = AletheiaError.Backend("bad payload", code = "INVALID_ARGUMENT")
         repeat(AletheiaOutbox.MAX_ATTEMPTS) {
             assertEquals(0, env.repo.flushOutbox())
         }
