@@ -68,5 +68,12 @@ class AletheiaAnswerFormatterTest {
             "Complete only.",
             AletheiaAnswerFormatter.trimIncompleteTrailingSentence("Complete only.")
         )
+        // A long second sentence without terminal punctuation is kept (not a stump).
+        val longSecond =
+            "First sentence is complete. This second sentence has enough words to look finished even without a stop"
+        assertEquals(
+            longSecond,
+            AletheiaAnswerFormatter.trimIncompleteTrailingSentence(longSecond)
+        )
     }
 }

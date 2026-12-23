@@ -18,6 +18,9 @@ import kotlinx.coroutines.withContext
  *
  * Each entry keeps a stable [AletheiaOutboxEntry.messageId] across resends (server dedupe)
  * and a unique [AletheiaOutboxEntry.entryId] so a vote changed mid-flush is not dropped.
+ *
+ * Flush / clear / enqueue share process-wide locks so Hub, Chat, Settings and Application
+ * instances of this class cannot race the same prefs file.
  */
 class AletheiaOutbox(private val prefs: SharedPreferences) {
     constructor(context: Context) : this(
@@ -25,14 +28,9 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
     )
 
     private val gson = Gson()
-    private val lock = Any()
-    private val flushMutex = Mutex()
-
-    @Volatile
-    private var clearGeneration = 0
 
     fun enqueue(entry: AletheiaOutboxEntry) {
-        synchronized(lock) {
+        synchronized(processLock) {
             val list = loadUnlocked().toMutableList()
             list.removeAll { it.messageId == entry.messageId && kindOf(it) == kindOf(entry) }
             val withId = if (entry.entryId.isNullOrBlank()) {
@@ -46,53 +44,79 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         }
     }
 
-    fun pending(): List<AletheiaOutboxEntry> = synchronized(lock) { loadUnlocked() }
+    /** Drop queued feedback for [messageId] after a newer vote was sent online successfully. */
+    fun removeFeedback(messageId: String) {
+        synchronized(processLock) {
+            val list = loadUnlocked().toMutableList()
+            list.removeAll {
+                it.messageId == messageId && kindOf(it) == AletheiaOutboxEntry.KIND_FEEDBACK
+            }
+            saveUnlocked(list)
+        }
+    }
 
-    fun discarded(): List<AletheiaOutboxEntry> = synchronized(lock) { loadDiscardedUnlocked() }
+    fun pending(): List<AletheiaOutboxEntry> = synchronized(processLock) { loadUnlocked() }
 
-    /** Waiting turns/votes still eligible to send. */
+    fun discarded(): List<AletheiaOutboxEntry> = synchronized(processLock) { loadDiscardedUnlocked() }
+
     fun pendingCount(): Int = pending().size
 
-    /** Permanently rejected entries kept for visibility (not retried). */
     fun discardedCount(): Int = discarded().size
 
     /**
-     * Clears the live queue and discarded list. Bumps [clearGeneration] so an in-flight
-     * [flush] stops uploading and does not re-save cleared items.
+     * Bumps the clear generation so an in-flight [flush] stops further uploads, then clears
+     * pending + discarded. Uses tryLock so a clear triggered from inside an upload callback
+     * cannot deadlock the process-wide flush mutex.
      */
-    fun clear() {
-        synchronized(lock) {
-            clearGeneration++
-            prefs.edit()
-                .remove(KEY)
-                .remove(KEY_DISCARDED)
-                .commit()
+    suspend fun clear() {
+        synchronized(processLock) { processClearGeneration++ }
+        if (processFlushMutex.tryLock()) {
+            try {
+                synchronized(processLock) {
+                    prefs.edit()
+                        .remove(KEY)
+                        .remove(KEY_DISCARDED)
+                        .commit()
+                }
+            } finally {
+                processFlushMutex.unlock()
+            }
+        } else {
+            // Flush holds the mutex: generation bump aborts further items; clear prefs now so
+            // the finishing flush does not rewrite after delete-my-data.
+            synchronized(processLock) {
+                prefs.edit()
+                    .remove(KEY)
+                    .remove(KEY_DISCARDED)
+                    .commit()
+            }
         }
     }
 
     /**
-     * Uploads a snapshot under a single-flight mutex. Removes only by [AletheiaOutboxEntry.entryId]
-     * so a newer vote enqueued during flush is kept. Permanently rejected entries move to discarded.
-     * Returns how many items were successfully uploaded.
+     * Uploads a snapshot under a process-wide single-flight mutex. Removes only by
+     * [AletheiaOutboxEntry.entryId] so a newer vote enqueued during flush is kept.
+     * Permanently rejected entries move to discarded. Returns how many items were uploaded.
      */
     suspend fun flush(
         backend: AletheiaBackend,
         currentUid: String?
-    ): Int = flushMutex.withLock {
+    ): Int = processFlushMutex.withLock {
         withContext(Dispatchers.IO) {
-            val genAtStart = clearGeneration
-            val snapshot = synchronized(lock) { loadUnlocked() }
+            val genAtStart = processClearGeneration
+            val snapshot = synchronized(processLock) { loadUnlocked() }
             if (snapshot.isEmpty()) return@withContext 0
             val uploadedIds = linkedSetOf<String>()
             val permanentFailures = mutableListOf<AletheiaOutboxEntry>()
             for (item in snapshot) {
-                if (clearGeneration != genAtStart) {
+                if (processClearGeneration != genAtStart) {
                     Log.i(TAG, "Outbox flush aborted after delete-my-data / clear")
                     break
                 }
                 val owner = item.uid
-                if (!owner.isNullOrBlank() && !currentUid.isNullOrBlank() && owner != currentUid) {
-                    Log.w(TAG, "Skipping outbox item ${item.messageId}: uid mismatch")
+                // Owner-tagged entries must only upload under that same signed-in uid.
+                if (!owner.isNullOrBlank() && (currentUid.isNullOrBlank() || owner != currentUid)) {
+                    Log.w(TAG, "Skipping outbox item ${item.messageId}: uid mismatch or missing")
                     continue
                 }
                 try {
@@ -101,28 +125,34 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
                         else -> backend.logTurn(toTurnLog(item))
                     }
                     if (ok) {
+                        // A clear/delete-my-data that raced this upload must not keep the entry
+                        // as a successful local sync; the server tombstone follows clear().
+                        if (processClearGeneration != genAtStart) {
+                            Log.i(TAG, "Discarding upload success after clear for ${item.messageId}")
+                            break
+                        }
                         item.entryId?.let { uploadedIds.add(it) }
                             ?: uploadedIds.add(legacyKey(item))
                     } else {
-                        // Server returned ok:false — treat as permanent reject for this payload.
                         permanentFailures += bumpAttempts(item)
                     }
                 } catch (e: AletheiaError.Backend) {
+                    if (processClearGeneration != genAtStart) break
                     if (isPermanentBackendError(e)) {
                         permanentFailures += bumpAttempts(item)
                     } else {
                         Log.w(TAG, "Outbox sync failed for ${item.messageId}: ${e.message}")
                     }
                 } catch (e: Exception) {
+                    if (processClearGeneration != genAtStart) break
                     Log.w(TAG, "Outbox sync failed for ${item.messageId}: ${e.message}")
                 }
             }
-            if (clearGeneration != genAtStart) {
-                // Delete won: do not write removals back onto a cleared queue.
+            if (processClearGeneration != genAtStart) {
                 return@withContext uploadedIds.size
             }
-            synchronized(lock) {
-                if (clearGeneration != genAtStart) return@synchronized
+            synchronized(processLock) {
+                if (processClearGeneration != genAtStart) return@synchronized
                 val latest = loadUnlocked().toMutableList()
                 latest.removeAll { entry ->
                     val id = entry.entryId
@@ -132,16 +162,24 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
                 for (failed in permanentFailures) {
                     val idx = latest.indexOfFirst { sameEntry(it, failed) }
                     if ((failed.attemptCount ?: 0) >= MAX_ATTEMPTS) {
-                        if (idx >= 0) latest.removeAt(idx)
-                        discarded.removeAll { sameEntry(it, failed) }
-                        discarded.add(failed.copy(permanentReason = failed.permanentReason ?: "rejected"))
+                        if (idx >= 0) {
+                            latest.removeAt(idx)
+                            discarded.removeAll { sameEntry(it, failed) }
+                            discarded.add(
+                                failed.copy(permanentReason = failed.permanentReason ?: "rejected")
+                            )
+                        }
+                        // If the entry was replaced mid-flight (idx < 0), do not invent a discard.
                     } else if (idx >= 0) {
                         latest[idx] = failed
                     }
                 }
                 while (discarded.size > MAX_DISCARDED) discarded.removeAt(0)
-                saveUnlocked(latest)
-                saveDiscardedUnlocked(discarded)
+                // Persist pending + discarded in one commit so a crash cannot drop both.
+                prefs.edit()
+                    .putString(KEY, gson.toJson(latest))
+                    .putString(KEY_DISCARDED, gson.toJson(discarded))
+                    .commit()
             }
             uploadedIds.size
         }
@@ -222,10 +260,6 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         prefs.edit().putString(KEY, gson.toJson(list)).commit()
     }
 
-    private fun saveDiscardedUnlocked(list: List<AletheiaOutboxEntry>) {
-        prefs.edit().putString(KEY_DISCARDED, gson.toJson(list)).commit()
-    }
-
     companion object {
         private const val TAG = "AletheiaOutbox"
         const val PREFS = "aletheia_outbox"
@@ -234,5 +268,12 @@ class AletheiaOutbox(private val prefs: SharedPreferences) {
         const val MAX_ITEMS = 200
         const val MAX_DISCARDED = 50
         const val MAX_ATTEMPTS = 3
+
+        /** Shared across every AletheiaOutbox instance in the process. */
+        private val processLock = Any()
+        private val processFlushMutex = Mutex()
+
+        @Volatile
+        private var processClearGeneration = 0
     }
 }

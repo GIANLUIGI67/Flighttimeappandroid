@@ -142,7 +142,8 @@ class FakeRuntime(
     var native: Boolean = true,
     var loads: Boolean = true,
     var output: String = "1. FDP depends on the scheme and report time.\n2. Verify against your OM-A.",
-    var generateError: Throwable? = null
+    var generateError: Throwable? = null,
+    var onGenerate: (suspend () -> Unit)? = null
 ) : AletheiaLocalRuntime {
     val prompts = mutableListOf<String>()
     val loadedPaths = mutableListOf<Pair<String, Int>>()
@@ -156,6 +157,7 @@ class FakeRuntime(
     override suspend fun generate(prompt: String, maxTokens: Int): String {
         prompts += prompt
         this.maxTokens += maxTokens
+        onGenerate?.invoke()
         generateError?.let { throw it }
         return output
     }

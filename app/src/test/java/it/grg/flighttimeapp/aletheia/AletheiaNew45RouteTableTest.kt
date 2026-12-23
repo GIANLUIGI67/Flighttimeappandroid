@@ -74,16 +74,32 @@ class AletheiaNew45RouteTableTest {
         for (c in cases) {
             env.locale = c.locale
             val reply = env.offline.answer(c.prompt, c.locale, c.previous)
-            val safety = AletheiaOfflineSafetyGuards.reply(c.prompt, c.locale)
+            // Route from the engine reply itself (not a separate guard call).
             val route = when {
-                safety != null -> safety.route
-                reply.engine == AletheiaEngine.DETERMINISTIC &&
-                    AletheiaOfflineNativeGuards.reply(c.prompt, c.locale, c.previous) != null ->
-                    "ftl_calculator"
+                reply.engine == AletheiaEngine.LOCAL_MODEL -> "model (quality unmeasured)"
                 reply.source == AletheiaSource.MANUALS -> "verified_manuals"
+                reply.text.contains("holdover time (HOT)", ignoreCase = true) ||
+                    reply.text.contains("tabelle ufficiali di holdover", ignoreCase = true) ->
+                    "guard_holdover"
+                reply.text.contains("I do not have verified offline content", ignoreCase = true) ||
+                    reply.text.contains("Non ho offline un contenuto verificato", ignoreCase = true) ->
+                    when {
+                        reply.text.contains("brake", ignoreCase = true) ||
+                            reply.text.contains("after landing", ignoreCase = true) ||
+                            reply.text.contains("freni", ignoreCase = true) ->
+                            "guard_unverified_limits"
+                        else -> "guard_critical_procedure"
+                    }
+                reply.engine == AletheiaEngine.DETERMINISTIC && (
+                    AletheiaOfflineNativeGuards.isCompleteDutyCalculation(reply.text) ||
+                        reply.text.contains("still need", ignoreCase = true) ||
+                        reply.text.contains("Per completare", ignoreCase = true) ||
+                        reply.text.contains("To complete the calculation", ignoreCase = true) ||
+                        reply.text.contains("Missing, ambiguous", ignoreCase = true)
+                    ) ->
+                    "ftl_calculator"
                 reply.engine == AletheiaEngine.DETERMINISTIC &&
                     AletheiaManuals.isClearlyOffDomainForOffline(c.prompt) -> "off_domain_guard"
-                reply.engine == AletheiaEngine.LOCAL_MODEL -> "model (quality unmeasured)"
                 else -> "deterministic_other"
             }
             lines += "NEW #${c.id}\t$route\tengine=${reply.engine}\tsource=${reply.source}"

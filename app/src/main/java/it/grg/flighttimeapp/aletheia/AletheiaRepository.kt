@@ -27,6 +27,11 @@ class AletheiaRepository(
     /** Monotonic seq so an older in-flight Online response cannot overwrite newer quota. */
     @Volatile private var quotaSeq = 0L
     @Volatile private var lastAppliedQuotaSeq = 0L
+    /**
+     * Bumped in [deleteMyData] so a late [sendOffline]/[feedback]/[queueTurn] that started
+     * before delete cannot repopulate the cleared outbox.
+     */
+    @Volatile private var dataClearGeneration = 0
 
     enum class FeedbackOutcome { SENT, QUEUED }
 
@@ -106,13 +111,16 @@ class AletheiaRepository(
             // Refresh meters before each Online send so the local gate tracks the server.
             refreshStatus()
             if (isOnlineQuotaExhausted()) throw AletheiaError.DailyLimitReached()
+            val clearGen = dataClearGeneration
             val locale = locale()
 
             // Manuals package first (deterministic, no quota); logged like iOS (mode "manuals").
             AletheiaManuals.lookup(prompt)?.let { (answer, source) ->
                 val id = newId()
-                queueTurn(id, prompt, answer, source.logMode, locale, AletheiaEngine.DETERMINISTIC)
-                if (hasNetwork()) runCatching { outbox.flush(backend, currentUid()) }
+                if (clearGen == dataClearGeneration) {
+                    queueTurn(id, prompt, answer, source.logMode, locale, AletheiaEngine.DETERMINISTIC)
+                    if (hasNetwork()) runCatching { outbox.flush(backend, currentUid()) }
+                }
                 return@withLock AletheiaChatResult(
                     messageId = id,
                     answer = answer,
@@ -158,14 +166,17 @@ class AletheiaRepository(
         previousUserMessages: List<String> = emptyList()
     ): AletheiaChatResult {
         if (!prefs.consentAnswered) throw AletheiaError.ConsentRequired()
+        val clearGen = dataClearGeneration
         val locale = locale()
         val reply = offline.answer(prompt, locale, previousUserMessages)
         val messageId = newId()
-        queueTurn(messageId, prompt, reply.text, reply.source.logMode, locale, reply.engine)
-        if (hasNetwork()) {
-            runCatching {
-                ensureConsentSyncedIfNeeded()
-                outbox.flush(backend, currentUid())
+        if (clearGen == dataClearGeneration) {
+            queueTurn(messageId, prompt, reply.text, reply.source.logMode, locale, reply.engine)
+            if (hasNetwork()) {
+                runCatching {
+                    ensureConsentSyncedIfNeeded()
+                    outbox.flush(backend, currentUid())
+                }
             }
         }
         return AletheiaChatResult(
@@ -210,6 +221,7 @@ class AletheiaRepository(
         ) {
             throw AletheiaError.Backend(NOTE_REQUIRED)
         }
+        val clearGen = dataClearGeneration
         val payload = AletheiaFeedbackPayload(
             messageId = message.id,
             rating = rating,
@@ -223,8 +235,12 @@ class AletheiaRepository(
         return try {
             if (!hasNetwork()) throw AletheiaError.Network("offline")
             backend.submitFeedback(payload)
+            if (clearGen != dataClearGeneration) return FeedbackOutcome.SENT
+            // A successful online vote supersedes any older queued rating for this message.
+            outbox.removeFeedback(payload.messageId)
             FeedbackOutcome.SENT
         } catch (_: Exception) {
+            if (clearGen != dataClearGeneration) return FeedbackOutcome.SENT
             outbox.enqueue(
                 AletheiaOutboxEntry(
                     messageId = payload.messageId,
@@ -247,14 +263,15 @@ class AletheiaRepository(
     }
 
     /**
-     * aletheiaDeleteMyData: the server tombstones this account's turns and feedback,
-     * deletes cached answers and sets training consent to No. Locally the pending queue
-     * (not yet uploaded chats) is cleared too, and consent becomes No.
+     * aletheiaDeleteMyData: abort/wait for outbox flush and clear local queue first, then
+     * tombstone on the server. Consent becomes No locally.
      */
     suspend fun deleteMyData(source: String = SOURCE_DELETE): AletheiaDeleteResult {
         if (!hasNetwork()) throw AletheiaError.Network("offline")
-        val result = backend.deleteMyData(source)
+        // Invalidate in-flight answer/feedback writers, stop uploads, then tombstone.
+        dataClearGeneration++
         outbox.clear()
+        val result = backend.deleteMyData(source)
         prefs.clearPendingOnline()
         prefs.consentAnswered = true
         prefs.trainingConsentGranted = false

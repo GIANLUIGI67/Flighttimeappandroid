@@ -98,6 +98,9 @@ object AletheiaAnswerFormatter {
         if (last == '.' || last == '!' || last == '?' || last == ':' || last == '…') return trimmed
         val parts = trimmed.split(Regex("(?<=[.!?])\\s+"))
         if (parts.size < 2) return trimmed
+        val trailing = parts.last().trim()
+        // Keep a long trailing clause that looks finished even without terminal punctuation.
+        if (trailing.split(Regex("\\s+")).size >= 8) return trimmed
         val withoutLast = parts.dropLast(1).joinToString(" ").trim()
         return withoutLast.ifBlank { trimmed }
     }

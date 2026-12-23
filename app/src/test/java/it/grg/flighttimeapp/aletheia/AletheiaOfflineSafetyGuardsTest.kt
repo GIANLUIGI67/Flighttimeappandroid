@@ -30,11 +30,25 @@ class AletheiaOfflineSafetyGuardsTest {
         val hit = AletheiaOfflineSafetyGuards.reply("Explain the crosswind landing technique", "en")
         assertNotNull(hit)
         assertFalse(hit!!.text.contains("tailwind", ignoreCase = true))
+        assertNotNull(AletheiaOfflineSafetyGuards.reply("How to land in a crosswind?", "en"))
         assertNull(
             AletheiaOfflineSafetyGuards.reply(
                 "As a tourist what can I do in Constantine with a crosswind joke",
                 "en"
             )
+        )
+    }
+
+    @Test
+    fun brakeLimitWording_andRejectedTakeoff_areCaught() {
+        assertNotNull(
+            AletheiaOfflineSafetyGuards.reply(
+                "What is the brake temperature maintenance limit on an A320?",
+                "en"
+            )
+        )
+        assertNotNull(
+            AletheiaOfflineSafetyGuards.reply("How do I perform a rejected takeoff?", "en")
         )
     }
 
@@ -105,6 +119,16 @@ class AletheiaOfflineSafetyGuardsTest {
         ).forEach { q ->
             assertNull("false catch for: $q", AletheiaOfflineSafetyGuards.reply(q, "en"))
         }
+    }
+
+    @Test
+    fun emergencyShorthandWithoutHowTo_isStillCaught() {
+        assertNotNull(AletheiaOfflineSafetyGuards.reply("wind shear on approach", "en"))
+        assertNotNull(AletheiaOfflineSafetyGuards.reply("engine failure after V1", "en"))
+        assertNotNull(AletheiaOfflineSafetyGuards.reply("GPWS pull up", "en"))
+        // Definitions must still fall through.
+        assertNull(AletheiaOfflineSafetyGuards.reply("What is wind shear?", "en"))
+        assertNull(AletheiaOfflineSafetyGuards.reply("What is an engine failure?", "en"))
     }
 
     private fun assertEqualsRoute(reply: AletheiaOfflineSafetyGuards.Reply, route: String) {

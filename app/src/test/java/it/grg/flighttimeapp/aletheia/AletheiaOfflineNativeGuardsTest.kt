@@ -127,4 +127,74 @@ class AletheiaOfflineNativeGuardsTest {
         val a = AletheiaOfflineNativeGuards.reply("I want to ck my legality", "en")!!
         assertTrue(a.contains("To complete the calculation"))
     }
+
+    @Test
+    fun far117_spaced_doesNotBecomeReportTime_0117() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "FAR 117, report time 08:00 local, total 2 sectors",
+            "en"
+        )!!
+        assertTrue(a, a.contains("Regulation: FAR 117"))
+        assertTrue(a.contains("08:00"))
+        assertFalse(a.contains("01:17"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+    }
+
+    @Test
+    fun bareFaa_doesNotAssumePart117() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "FAA, report time 08:00 local, total 2 sectors",
+            "en"
+        )!!
+        assertTrue(a.contains("regulation", ignoreCase = true))
+        assertFalse(a.contains("Reference maximum FDP"))
+    }
+
+    @Test
+    fun explainEasaFtl_isNotCalculator() {
+        assertNull(
+            AletheiaOfflineNativeGuards.reply("Explain EASA FTL rest requirements", "en")
+        )
+    }
+
+    @Test
+    fun conflictingPriorSectors_anotherSectorDoesNotInventOne() {
+        val prior = listOf(
+            "Gaca, report time 13:00 local, total 2 sectors",
+            "Gaca, report time 13:00 local, total 4 sectors"
+        )
+        val bump = AletheiaOfflineNativeGuards.reply(
+            "If they ask me to do another sector can I do it?",
+            "en",
+            prior
+        )
+        // Ambiguous history must not invent a complete "sectors: 2" from a default of 1.
+        assertTrue(
+            bump == null ||
+                !AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bump) ||
+                bump.contains("Sectors/legs planned: 5")
+        )
+        assertFalse(
+            bump != null &&
+                AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bump) &&
+                bump.contains("Sectors/legs planned: 2")
+        )
+    }
+
+    @Test
+    fun repeatedAnotherSector_bumpsTwice() {
+        val historyRoot = "I started duty at 1640, Gaca regulation, 1 sector. What is my legality?"
+        val firstAsk = "If they ask me to do another sector can I do it?"
+        val first = AletheiaOfflineNativeGuards.reply(firstAsk, "en", listOf(historyRoot))!!
+        assertTrue(first.contains("Sectors/legs planned: 2"))
+        val second = AletheiaOfflineNativeGuards.reply(
+            "another sector",
+            "en",
+            listOf(historyRoot, firstAsk)
+        )!!
+        assertTrue(
+            "expected 3 sectors after two bumps, got:\n$second",
+            second.contains("Sectors/legs planned: 3")
+        )
+    }
 }

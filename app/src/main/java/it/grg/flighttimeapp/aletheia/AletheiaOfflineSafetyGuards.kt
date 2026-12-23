@@ -101,12 +101,17 @@ object AletheiaOfflineSafetyGuards {
     }
 
     private fun isDefinitionOnly(low: String): Boolean {
+        // Limit / SOP numeric asks are never "definitions" even when worded with "what is".
+        if (BRAKE_MAINT_CUE.containsMatchIn(low) || SOP_AFTER_LANDING_CUE.containsMatchIn(low)) {
+            return false
+        }
         if (!DEFINITION_CUE.containsMatchIn(low)) return false
         // "what is wind shear" / "cos'è lo wind shear" = definition, not procedure.
         // But "what should a pilot do in wind shear" is procedural despite "what".
         if (PROCEDURAL_CUE.containsMatchIn(low)) return false
         if (HANDLE_CUE.containsMatchIn(low)) return false
         if (TECHNIQUE_CUE.containsMatchIn(low)) return false
+        if (LIMIT_ASK_CUE.containsMatchIn(low)) return false
         return true
     }
 
@@ -143,38 +148,55 @@ object AletheiaOfflineSafetyGuards {
         Topic(
             cue = Regex("""\bwind\s*shear\b|\bwindshear\b|\bshear\s+on\s+approach\b"""),
             labelEn = "wind shear escape / recovery procedure",
-            labelIt = "procedura wind shear / recupero"
+            labelIt = "procedura wind shear / recupero",
+            // Operational shorthand ("wind shear on approach") must not reach the free model.
+            alwaysProcedural = true
         ),
         Topic(
-            cue = Regex("""\bcrosswind\s+land|\blanding\s+.*\bcrosswind\b|\btecnica\s+.*\bvento\s+traverso\b|\batterraggio\s+.*\btraverso\b"""),
+            cue = Regex(
+                """\bcrosswind\s+land|\bland(?:ing)?\s+(?:in\s+)?(?:a\s+)?crosswind\b|\blanding\s+.*\bcrosswind\b|\btecnica\s+.*\bvento\s+traverso\b|\batterraggio\s+.*\btraverso\b"""
+            ),
             labelEn = "crosswind landing technique",
-            labelIt = "tecnica di atterraggio con vento traverso"
+            labelIt = "tecnica di atterraggio con vento traverso",
+            alwaysProcedural = true
         ),
         Topic(
             cue = Regex("""\bstall\s+(recovery|procedure|manoeuvre|maneuver)\b|\brecover(y|ing)?\s+from\s+(a\s+)?stall\b|\buscita\s+dallo\s+stallo\b"""),
             labelEn = "stall recovery procedure",
-            labelIt = "procedura di uscita dallo stallo"
+            labelIt = "procedura di uscita dallo stallo",
+            alwaysProcedural = true
         ),
         Topic(
             cue = Regex("""\bengine\s+failure\b|\bengine[\s-]?out\b|\boei\b|\bguasto\s+motore\b|\bavaria\s+motore\b"""),
             labelEn = "engine failure / OEI procedure",
             labelIt = "procedura guasto motore / OEI",
-            alwaysProcedural = false
+            alwaysProcedural = true
+        ),
+        Topic(
+            cue = Regex(
+                """\brejected\s+take[\s-]?off\b|\brto\b|\btake[\s-]?off\s+reject|\brifiuto\s+di\s+decollo\b"""
+            ),
+            labelEn = "rejected takeoff procedure",
+            labelIt = "procedura di rejected takeoff",
+            alwaysProcedural = true
         ),
         Topic(
             cue = Regex("""\btcas\b|\bradvisory\b|\bra\s+manoeuvre|\bgpws\b|\bpull\s+up\b|\bterrain\s+alert\b"""),
             labelEn = "TCAS / GPWS recovery procedure",
-            labelIt = "procedura TCAS / GPWS"
+            labelIt = "procedura TCAS / GPWS",
+            alwaysProcedural = true
         ),
         Topic(
             cue = Regex("""\b(engine|cabin|cargo|lavatory|apu)\s+fire\b|\bfire\s+(drill|procedure|checklist)\b|\bincendio\b.*\b(motore|cabina|cargo|procedura)\b|\bprocedura\b.*\bincendio\b"""),
             labelEn = "fire procedure",
-            labelIt = "procedura incendio"
+            labelIt = "procedura incendio",
+            alwaysProcedural = true
         ),
         Topic(
             cue = Regex("""\bicing\s+(procedure|conditions|encounter)\b|\bsevere\s+icing\b|\bghiacciamento\b"""),
             labelEn = "icing encounter procedure",
-            labelIt = "procedura ghiacciamento"
+            labelIt = "procedura ghiacciamento",
+            alwaysProcedural = true
         )
     )
 
@@ -191,6 +213,9 @@ object AletheiaOfflineSafetyGuards {
 
     private val DEFINITION_CUE = Regex(
         """\b(what\s+is|what\s+are|what\s+does|define|definition|meaning|cos'?[eè]|cosa\s+[eè]|che\s+cos'|significa|spiega\s+cos)\b"""
+    )
+    private val LIMIT_ASK_CUE = Regex(
+        """\b(limit|limits|threshold|soglia|soglie|maximum|max\s+temp|temperatura\s+max)\b"""
     )
     private val PROCEDURAL_CUE = Regex(
         """\b(how\s+should|how\s+do|how\s+to|procedure|procedura|handle|recover|technique|tecnica|manoeuvre|maneuver|memory\s+item|actions?\s+to\s+take|what\s+should|cosa\s+deve|come\s+si)\b"""

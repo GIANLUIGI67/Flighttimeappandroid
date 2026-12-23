@@ -170,8 +170,17 @@ object AletheiaOfflineNativeGuards {
         val base = parseDutyInput(blob.lowercase())
         if (base.regulation == null || base.startMinutes == null) return null
 
+        // Conflicting sector counts in history → do not invent a bump from "1".
+        if ("num_sectors" in base.issues) return null
         val newSectors = when {
-            ANOTHER_SECTOR.containsMatchIn(low) -> (base.sectors ?: 1) + 1
+            ANOTHER_SECTOR.containsMatchIn(low) -> {
+                val priorSectors = base.sectors ?: return null
+                // Count trailing "another sector" user turns so a second bump is +2, not +1 again.
+                val trailingAnothers = prior.asReversed()
+                    .takeWhile { ANOTHER_SECTOR.containsMatchIn(it.lowercase()) }
+                    .size
+                priorSectors + trailingAnothers + 1
+            }
             else -> parseDutyInput(low).sectors ?: return null
         }
         val start = base.start ?: return null
@@ -251,16 +260,16 @@ object AletheiaOfflineNativeGuards {
 
     private fun isDefinitionOnlyRegulationAsk(low: String): Boolean {
         if (!Regex(
-                """\b(what\s+is|what\s+are|what\s+does|who\s+is|cos'?e|cosa\s+e|che\s+cos'?e|significa)\b"""
+                """\b(what\s+is|what\s+are|what\s+does|who\s+is|cos'?e|cosa\s+e|che\s+cos'?e|significa|explain|spiega|define|definition)\b"""
             ).containsMatchIn(low)
         ) {
             return false
         }
         val without = Regex(
-            """\b(gaca|gace|far\s*117|far117|easa|eu\s*ftl|faa|om[\s-]*a|oma|flight\s+duty|duty|fdp)\b"""
+            """\b(gaca|gace|far\s*117|far117|easa\s*ftl|easa|eu\s*ftl|faa|om[\s-]*a|oma|flight\s+duty|duty|fdp|rest|requirements?)\b"""
         ).replace(low, " ")
         return !Regex(
-            """\b(legality|legal|sector|sectors|leg|legs|legalit[aà]|servizio|settori|tratte)\b"""
+            """\b(legality|legal|sector|sectors|leg|legs|legalit[aà]|servizio|settori|tratte|report|start)\b"""
         ).containsMatchIn(without)
     }
 
@@ -297,8 +306,9 @@ object AletheiaOfflineNativeGuards {
         """(?<![\w./+%\-])(?<!\d:)[+\-]?\s*\d[\w.:/+%\-]*(?:,\d+)?(?:\s*(?:[/+:\-]|\bto(?=\s*\d)|\ba(?=\s*\d))\s*[+\-]?\d[\w.:/+%\-]*)*(?:\s+(?:[ap]\.?m\.?(?:/[ap]\.?m\.?)?|(?:utc|gmt)(?:[+\-]\d+(?::\d+)?)?|local[e]?|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|ore|minutes?|minuti|h)\b\.?|\s*\([^()]*\))*"""
     )
     private val DUTY_REGULATIONS = listOf(
-        "far117" to Regex("""\b(far\s*117|far117|faa)\b"""),
-        "easa" to Regex("""\b(easa|easa\s*ftl|eu\s*ftl|european)\b"""),
+        // Do not map bare "FAA" to Part 117 — ask the pilot to name the scheme.
+        "far117" to Regex("""\b(far\s*117|far117|part\s*117)\b"""),
+        "easa" to Regex("""\b(easa\s*ftl|eu\s*ftl|easa)\b"""),
         // Gace = light typo for GACA (required Android fix vs iOS base).
         "gaca" to Regex("""\b(gaca|gace)\b""")
     )
@@ -310,14 +320,17 @@ object AletheiaOfflineNativeGuards {
      * steal the turn from the model or manuals.
      */
     private val DUTY_INTENT = Regex(
-        """\b(legality|legalit[aà]|fdp|flight\s+duty|gaca|gace|far\s*117|far117|easa|om-a|oma|settori|tratte)\b""" +
+        """\b(legality|legalit[aà]|fdp|flight\s+duty|gaca|gace|far\s*117|far117|om-a|oma|settori|tratte)\b""" +
             """|\b(check|calculate|calcola|controlla|ck|want|voglio|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
             """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|report|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
             """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|report|duty|fdp)\b""" +
-            """|\b(gaca|gace|easa|far\s*117).{0,80}\b(sector|sectors|legs?|settori|report|start|duty)\b"""
+            """|\b(gaca|gace|easa\s*ftl|far\s*117).{0,80}\b(sector|sectors|legs?|settori|report|start|duty)\b""" +
+            // Bare "FAA" is not Part 117 — still catch duty-shaped asks so we request FAR 117 / EASA / GACA.
+            """|\bfaa\b.{0,100}\b(report|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
+            """|\b(report|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\bfaa\b"""
     )
     private val PRIOR_DUTY = Regex(
-        """\b(legality|legal|duty|fdp|flight\s+duty|gaca|gace|far\s*117|easa|om[\s-]*a|oma|legalit[aà]|servizio|settori|tratte)\b"""
+        """\b(legality|legal|duty|fdp|flight\s+duty|gaca|gace|far\s*117|easa|faa|om[\s-]*a|oma|legalit[aà]|servizio|settori|tratte)\b"""
     )
     private val ANOTHER_SECTOR = Regex(
         """\banother\s+sector|\bun\s+altro\s+settor|\bdo\s+another\s+sector|\bcan\s+i\s+do\s+another"""
@@ -328,6 +341,19 @@ object AletheiaOfflineNativeGuards {
 
     private fun normalizedParameterText(text: String): String =
         text.lowercase().replace('−', '-')
+
+    /** True when [token] is the "117" of FAR/Part 117 (must not become 01:17). */
+    private fun isRegulationNumberToken(
+        token: String,
+        regulations: Set<String>,
+        low: String,
+        range: IntRange
+    ): Boolean {
+        if ("far117" !in regulations) return false
+        if (!token.matches(Regex("""^117$"""))) return false
+        val before = low.substring(0, range.first)
+        return Regex("""\b(?:far|part)\s*$""").containsMatchIn(before)
+    }
 
     /** Accept H:MM, HHMM, Hmm (735), and optional am/pm. */
     internal fun dutyClock(value: String): Int? {
@@ -393,6 +419,8 @@ object AletheiaOfflineNativeGuards {
 
         for ((tokenRaw, range) in dutyQuantities(low)) {
             val token = tokenRaw.trim().replace(Regex("""\.+$"""), "")
+            // "117" inside "FAR 117" / "Part 117" must never become a report clock.
+            if (isRegulationNumberToken(token, regulations, low, range)) continue
             val before = low.substring(0, range.first)
             val after = low.substring(range.last + 1)
             when {
@@ -421,11 +449,11 @@ object AletheiaOfflineNativeGuards {
             }
         }
 
+        val bareClocks = bare.mapNotNull { dutyClock(it.first) }
         if (starts.isNotEmpty()) {
-            starts.addAll(bare.mapNotNull { dutyClock(it.first) })
+            // Already have labelled start(s); do not merge bare tokens (avoids FAR 117 → 01:17).
         } else if (Regex("""\b$DUTY_EXPLICIT_START_LABEL\b""").containsMatchIn(low)) {
-            val bareClocks = bare.mapNotNull { dutyClock(it.first) }
-            if (bareClocks.size == 1) starts += bareClocks[0] else starts += -1
+            if (bareClocks.size == 1) starts += bareClocks[0] else if (bareClocks.isNotEmpty()) starts += -1
         } else {
             var compact = low
             for ((_, pattern) in DUTY_REGULATIONS) {
@@ -436,7 +464,7 @@ object AletheiaOfflineNativeGuards {
                 compact = compact.replaceFirst(token, " ")
             }
             if (bare.isNotEmpty() && compact.matches(Regex("""^[\s,;:=0-9]*$"""))) {
-                starts.addAll(bare.mapNotNull { dutyClock(it.first) })
+                starts.addAll(bareClocks)
             }
         }
 

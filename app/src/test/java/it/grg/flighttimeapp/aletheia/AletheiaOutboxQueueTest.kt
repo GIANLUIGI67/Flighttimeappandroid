@@ -307,6 +307,53 @@ class AletheiaOutboxQueueTest {
     }
 
     @Test
+    fun twoOutboxInstances_shareFlushMutex_sendOnce() = runBlocking {
+        val env = TestEnv(online = false)
+        consented(env)
+        env.repo.sendOffline("What is V1?")
+        env.online = true
+        env.backend.logTurnDelayMs = 60
+        val other = AletheiaOutbox(env.outboxStore)
+        val a = async { env.outbox.flush(env.backend, env.uid) }
+        val b = async { other.flush(env.backend, env.uid) }
+        assertEquals(1, a.await() + b.await())
+        assertEquals(1, env.backend.turns.size)
+    }
+
+    @Test
+    fun ownerTaggedEntry_skippedWhenCurrentUidMissing() = runBlocking {
+        val env = TestEnv(uid = null)
+        consented(env)
+        env.outbox.enqueue(
+            AletheiaOutboxEntry(
+                messageId = "m1", prompt = "p", answer = "a", source = "offline",
+                createdAtMs = 1, entryId = "e1", uid = "uid-a"
+            )
+        )
+        assertEquals(0, env.repo.flushOutbox())
+        assertEquals(1, env.outbox.pending().size)
+        assertTrue(env.backend.turns.isEmpty())
+    }
+
+    @Test
+    fun sendOfflineFinishingAfterDeleteMyData_doesNotRepopulateQueue() = runBlocking {
+        val env = TestEnv(online = true)
+        consented(env, true)
+        env.installModel(verified = true)
+        env.runtime.output =
+            "The APU provides electrical power and bleed air on the ground and in flight."
+        env.runtime.onGenerate = {
+            env.repo.deleteMyData()
+        }
+        // On-domain, not manuals/safety — reaches the local model path so generate runs.
+        val result = env.repo.sendOffline("What is the purpose of the APU")
+        assertTrue(result.answer.isNotBlank())
+        assertTrue(env.outbox.pending().isEmpty())
+        assertTrue(env.backend.deletes.isNotEmpty())
+        assertEquals(0, env.repo.flushOutbox())
+    }
+
+    @Test
     fun clearAbortsInFlightFlushWithoutRewritingQueue() = runBlocking {
         val env = TestEnv()
         consented(env)
@@ -324,7 +371,7 @@ class AletheiaOutboxQueueTest {
         )
         env.backend.logTurnDelayMs = 30
         env.backend.onLogTurn = {
-            env.outbox.clear()
+            runBlocking { env.outbox.clear() }
         }
         env.repo.flushOutbox()
         assertTrue(env.outbox.pending().isEmpty())
