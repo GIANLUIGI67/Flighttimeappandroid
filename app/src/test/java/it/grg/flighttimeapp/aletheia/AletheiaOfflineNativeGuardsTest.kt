@@ -322,4 +322,67 @@ class AletheiaOfflineNativeGuardsTest {
             a
         )
     }
+
+    @Test
+    fun italianOraLocaleAlternatives_askWhichReportTime() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "GACA, inizio servizio alle 09:00 ora locale oppure 07:00, 2 settori",
+            "it"
+        )!!
+        assertFalse(
+            "must not silently pick 09:00 when oppure offers 07:00, got:\n$a",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a)
+        )
+        assertTrue(a.contains("inizio", ignoreCase = true) || a.contains("report", ignoreCase = true))
+    }
+
+    @Test
+    fun labeledReportTimeCorrection_updatesStartNotCurrent() {
+        val prior = "GACA, report time 16:40 local, total 2 sectors"
+        val first = AletheiaOfflineNativeGuards.reply(prior, "en")!!
+        assertTrue(first.contains("16:40"))
+        val corrected = AletheiaOfflineNativeGuards.reply(
+            "Report time 17:00",
+            "en",
+            listOf(prior)
+        )!!
+        assertTrue(
+            "labeled correction must recompute from 17:00, got:\n$corrected",
+            corrected.contains("17:00")
+        )
+        assertFalse(corrected.contains("16:40"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(corrected))
+    }
+
+    @Test
+    fun reportTimeWas_withCurrentTime_keepsStart() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "GACA, report time was 08:00, current time 11:00, 2 sectors",
+            "en"
+        )!!
+        assertTrue(
+            "report time was 08:00 must be recognized, got:\n$a",
+            a.contains("08:00")
+        )
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+    }
+
+    @Test
+    fun easaReportAt_opensCalculatorAndSectorsFollowupCompletes() {
+        val ask = AletheiaOfflineNativeGuards.reply(
+            "Under EASA I report at 07:00",
+            "en"
+        )!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
+        assertTrue(ask.contains("sector", ignoreCase = true) || ask.contains("settori", ignoreCase = true))
+        val done = AletheiaOfflineNativeGuards.reply(
+            "2 sectors",
+            "en",
+            listOf("Under EASA I report at 07:00")
+        )!!
+        assertTrue(done.contains("Regulation: EASA FTL"))
+        assertTrue(done.contains("07:00"))
+        assertTrue(done.contains("Sectors/legs planned: 2"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(done))
+    }
 }

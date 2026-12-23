@@ -231,23 +231,33 @@ object AletheiaOfflineNativeGuards {
             else -> return null
         }
 
+        val labeledStartCue = Regex(
+            """\b(?:$REPORT_CLOCK_CUE|start|inizio)\b"""
+        ).containsMatchIn(current.lowercase())
+
         val clarifiesStart = clar.startMinutes != null &&
             "start" !in clar.issues &&
             clar.sectors == null &&
             clar.regulation == null &&
-            (base.startMinutes == null || "start" in base.issues)
+            (
+                base.startMinutes == null ||
+                    "start" in base.issues ||
+                    // Explicit report/start correction after a complete prior calc.
+                    labeledStartCue
+                )
 
         val clarifiesCurrent = clar.currentMinutes != null &&
             "current" !in clar.issues &&
             clar.startMinutes == null &&
             clar.sectors == null &&
             clar.regulation == null &&
-            (base.currentMinutes == null || "current" in base.issues) &&
+            "current" in base.issues &&
             base.startMinutes != null &&
             "start" !in base.issues
 
-        // Bare "07:00" is parsed as start; treat it as clarifying current when only current is open.
+        // Bare "07:00" → current only when the calculator asked to clarify current time.
         val bareClockAsCurrent = !clarifiesStart &&
+            !labeledStartCue &&
             clar.startMinutes != null &&
             "start" !in clar.issues &&
             clar.currentMinutes == null &&
@@ -255,7 +265,7 @@ object AletheiaOfflineNativeGuards {
             clar.regulation == null &&
             base.startMinutes != null &&
             "start" !in base.issues &&
-            (base.currentMinutes == null || "current" in base.issues)
+            "current" in base.issues
 
         return when {
             clarifiesStart -> {
@@ -333,8 +343,8 @@ object AletheiaOfflineNativeGuards {
         }
         val duty = Regex("""\b(?:legality|legalit[àa]|duty|fdp|servizio)\b""").containsMatchIn(low)
         val schemeWithFields = Regex(
-            """\b(?:faa|easa|gaca|gace|far|part\s*117)\b.{0,100}\b(?:report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
-                """|\b(?:report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|gaca|gace|far|part\s*117)\b"""
+            """\b(?:faa|easa|gaca|gace|far|part\s*117)\b.{0,100}\b(?:$REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
+                """|\b(?:$REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|gaca|gace|far|part\s*117)\b"""
         ).containsMatchIn(low)
         if (!duty && !schemeWithFields) return null
         val calculation = Regex(
@@ -392,10 +402,14 @@ object AletheiaOfflineNativeGuards {
         """(?:duty(?:\s+(?:start|starts|started))?|report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|servizio)"""
     private val DUTY_EXPLICIT_START_LABEL =
         """(?:report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa])"""
-    private val DUTY_NOW_LABEL = """(?:now|current(?:\s*time)?|adesso|ora)"""
+    // Bare Italian "ora" means "hour/time" (as in "ora locale"), not "current time".
+    private val DUTY_NOW_LABEL = """(?:now|current(?:\s*time)?|adesso|ora\s+attuale)"""
     private val DUTY_SECTOR_LABEL =
         """(?:sectors?|segments?|seg|legs?|flights?|tratt[ae]|tapp[ae]|settor[ei])"""
-    private val DUTY_SEPARATOR = """\s*(?:(?:time|at|alle|is|was|ore)\s+)?[:=]?\s*"""
+    // Allow compounds such as "time was" / "time at".
+    private val DUTY_SEPARATOR = """\s*(?:(?:time|at|alle|is|was|ore)\s+)*[:=]?\s*"""
+    /** Report-clock cue for intent/routing: "report time" / "report at", not "report on …". */
+    private val REPORT_CLOCK_CUE = """report(?:ing)?\s*(?:time|at)"""
     private val DUTY_QUANTITY = Regex(
         """(?<![\w./+%\-])(?<!\d:)[+\-]?\s*\d[\w.:/+%\-]*(?:,\d+)?(?:\s*(?:[/+:\-]|\bto(?=\s*\d)|\ba(?=\s*\d))\s*[+\-]?\d[\w.:/+%\-]*)*(?:\s+(?:[ap]\.?m\.?(?:/[ap]\.?m\.?)?|(?:utc|gmt)(?:[+\-]\d+(?::\d+)?)?|local[e]?|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|ore|minutes?|minuti|h)\b\.?|\s*\([^()]*\))*"""
     )
@@ -416,12 +430,12 @@ object AletheiaOfflineNativeGuards {
     private val DUTY_INTENT = Regex(
         """\b(legality|legalit[aà]|fdp|flight\s+duty|gaca|gace|far\s*117|far117|part\s*117|om-a|oma|settori|tratte)\b""" +
             """|\b(check|calculate|calcola|controlla|ck|want|voglio|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
-            """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
-            """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|report(?:ing)?\s*time|duty|fdp)\b""" +
-            """|\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|part\s*117).{0,80}\b(sector|sectors|legs?|settori|report(?:ing)?\s*time|start|duty)\b""" +
-            // Scheme + duty fields. Use "report time" (not bare "report") so "EASA report on …" stays manuals.
-            """|\b(?:faa|easa|far|part\s*117)\b.{0,100}\b(report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
-            """|\b(report(?:ing)?\s*time|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|far|part\s*117)\b"""
+            """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|$REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
+            """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|$REPORT_CLOCK_CUE|duty|fdp)\b""" +
+            """|\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|part\s*117).{0,80}\b(sector|sectors|legs?|settori|$REPORT_CLOCK_CUE|start|duty)\b""" +
+            // Scheme + duty fields. "report time/at" only — not bare "report" ("EASA report on …").
+            """|\b(?:faa|easa|far|part\s*117)\b.{0,100}\b($REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b""" +
+            """|\b($REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte|duty|fdp|servizio)\b.{0,100}\b(?:faa|easa|far|part\s*117)\b"""
     )
     private val PRIOR_DUTY = Regex(
         """\b(legality|legal|duty|fdp|flight\s+duty|gaca|gace|far\s*117|easa|faa|om[\s-]*a|oma|legalit[aà]|servizio|settori|tratte)\b"""
@@ -548,8 +562,10 @@ object AletheiaOfflineNativeGuards {
         }
 
         val bareClocks = bare.mapNotNull { dutyClock(it.first) }
+        val orAltBare = mutableSetOf<Int>()
         if (starts.isNotEmpty() || currents.isNotEmpty()) {
             // "09:00 or 07:00" alternatives attach to the preceding labelled field (start vs now).
+            // Prefer the field of the nearest preceding clock assignment, not a later "ora" filler.
             for ((token, range) in bare) {
                 val before = low.substring(0, range.first)
                 if (!Regex("""\b(?:or|oppure|/)\s*$""").containsMatchIn(before)) continue
@@ -562,11 +578,17 @@ object AletheiaOfflineNativeGuards {
                     lastStart != null -> starts += clock
                     starts.isNotEmpty() -> starts += clock
                 }
+                orAltBare += range.first
             }
             // Otherwise do not merge bare tokens (avoids FAR 117 → 01:17).
-        } else if (Regex("""\b$DUTY_EXPLICIT_START_LABEL\b""").containsMatchIn(low)) {
-            if (bareClocks.size == 1) starts += bareClocks[0] else if (bareClocks.isNotEmpty()) starts += -1
-        } else {
+        }
+        if (starts.isEmpty() && Regex("""\b$DUTY_EXPLICIT_START_LABEL\b""").containsMatchIn(low)) {
+            // Recover unassigned bare clocks after "report time was …" when a current time is also present.
+            val leftover = bare.mapNotNull { (token, range) ->
+                if (range.first in orAltBare) null else dutyClock(token)
+            }
+            if (leftover.size == 1) starts += leftover[0] else if (leftover.isNotEmpty()) starts += -1
+        } else if (starts.isEmpty() && currents.isEmpty()) {
             var compact = low
             for ((_, pattern) in DUTY_REGULATIONS) {
                 compact = pattern.replace(compact, " ")
