@@ -1,0 +1,537 @@
+package it.grg.flighttimeapp.aletheia
+
+/**
+ * Offline FTL/legality deterministic calculator ported from iOS
+ * `AletheiaOfflineNativeGuards.swift` (branch aletheia/offline-base-ios-20261223),
+ * with Android-required fixes: 3-digit clocks (`735 am`), light GACA typos (`Gace`),
+ * question-language replies, and `another sector` follow-ups after a complete calc.
+ */
+object AletheiaOfflineNativeGuards {
+
+    fun reply(
+        prompt: String,
+        locale: String,
+        previousUserMessages: List<String> = emptyList()
+    ): String? {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) return null
+
+        val lang = effectiveLang(trimmed, locale)
+        val historyBlob = previousUserMessages
+            .takeLast(6)
+            .joinToString("\n") { "User: $it" }
+
+        // Prefer the current turn alone when it already carries a complete FTL calc.
+        val alone = dutyLegalityResponse(trimmed, historyBlob, lang)
+        if (alone != null && isCompleteDutyCalculation(alone)) return alone
+
+        val sectorBump = resolveSectorBumpFollowup(trimmed, previousUserMessages)
+        if (sectorBump != null) {
+            val bumpLang = effectiveLang(sectorBump, locale)
+            dutyLegalityResponse(sectorBump, historyBlob, bumpLang)?.let { return it }
+        }
+
+        val followup = resolveCalculatorFollowup(trimmed, previousUserMessages)
+        if (followup != trimmed) {
+            val mergedLang = effectiveLang(followup, locale)
+            val merged = dutyLegalityResponse(followup, historyBlob, mergedLang)
+            if (merged != null) {
+                if (isCompleteDutyCalculation(merged)) return merged
+                return alone ?: merged
+            }
+        }
+        return alone
+    }
+
+    internal fun isCompleteDutyCalculation(answer: String): Boolean {
+        val low = answer.lowercase()
+        val hasFdp = low.contains("fdp") || low.contains("maximum fdp") || low.contains("fdp massimo")
+        val hasEnd = low.contains("17:") || low.contains("legality ends") || low.contains("legalita") ||
+            low.contains("termina alle") || low.contains("ends at")
+        return hasFdp && hasEnd
+    }
+
+    // ---- Duty legality ----
+
+    private fun dutyLegalityResponse(prompt: String, history: String, lang: String): String? {
+        val low = prompt.lowercase()
+        if (containsReligionCue(low)) return null
+        if (isHoldoverAsk(low)) return null
+        if (isDefinitionOnlyRegulationAsk(low)) return null
+
+        val isDutyIntent = DUTY_INTENT.containsMatchIn(low)
+        val immediateHistory = mostRecentUserPrompt(history).lowercase()
+        val priorDutyContext = PRIOR_DUTY.containsMatchIn(immediateHistory)
+
+        if (!isDutyIntent && !(priorDutyContext && isFieldLikeDutyFragment(low))) return null
+
+        val parsed = parseDutyInput(low)
+        val regulation = parsed.regulation
+        val label = when (regulation) {
+            "gaca" -> "GACA"
+            "easa" -> "EASA FTL"
+            "far117" -> "FAR 117"
+            else -> ""
+        }
+        val start = parsed.start
+        val sectors = parsed.sectors
+
+        if (regulation == null || start == null || sectors == null || parsed.issues.isNotEmpty()) {
+            val missing = mutableListOf<String>()
+            if (regulation == null) {
+                missing += if (lang == "it") {
+                    "normativa (FAR 117, EASA FTL o GACA)"
+                } else {
+                    "regulation (FAR 117, EASA FTL, or GACA)"
+                }
+            }
+            if (start == null) {
+                missing += if (lang == "it") {
+                    "ora locale di inizio duty/report"
+                } else {
+                    "local duty/report start time"
+                }
+            }
+            if (sectors == null) {
+                missing += if (lang == "it") {
+                    "numero totale di settori/tratte (volati + pianificati)"
+                } else {
+                    "total sectors/legs (flown + planned)"
+                }
+            }
+            if ("current" in parsed.issues) {
+                missing += if (lang == "it") "ora locale attuale" else "current local time"
+            }
+            if (missing.isEmpty()) return null
+            val heading = if (parsed.issues.isEmpty()) {
+                if (lang == "it") "Per completare il calcolo manca: " else "To complete the calculation I still need: "
+            } else {
+                if (lang == "it") {
+                    "Dati mancanti, ambigui o non validi da chiarire: "
+                } else {
+                    "Missing, ambiguous, or invalid inputs to clarify: "
+                }
+            }
+            return heading + missing.joinToString("; ") + "."
+        }
+
+        val maxFdp = maxFdpHours(regulation, start.first, start.second, sectors) ?: return null
+        val totalMinutes = start.first * 60 + start.second + kotlin.math.round(maxFdp * 60.0).toInt()
+        val endHour = (totalMinutes / 60) % 24
+        val endMinute = totalMinutes % 60
+        val plusDay = if (totalMinutes >= 24 * 60) " +1 day" else ""
+        val wocl = start.first in 2..5
+        val fdpText = formatHours(maxFdp)
+        val endText = "%02d:%02d%s".format(endHour, endMinute, plusDay)
+        val startText = "%02d:%02d".format(start.first, start.second)
+
+        return if (lang == "it") {
+            buildString {
+                append("Normativa: $label\n")
+                append("Inizio duty/report: $startText locale\n")
+                append("Settori/tratte pianificati: $sectors\n")
+                append("FDP massimo di riferimento: $fdpText\n")
+                append("La legalita' termina alle: $endText locale.")
+                if (wocl) append("\nAttenzione: il duty inizia nella WOCL 02:00-05:59 locale.")
+                append("\n\nVerifica sempre con OM-A di compagnia, normativa applicabile, estensioni, riposi, acclimatazione, augmentation e discrezione comandante. Questo e' un calcolo di riferimento.")
+            }
+        } else {
+            buildString {
+                append("Regulation: $label\n")
+                append("Duty/report start: $startText local\n")
+                append("Sectors/legs planned: $sectors\n")
+                append("Reference maximum FDP: $fdpText\n")
+                append("Base legality ends at: $endText local.")
+                if (wocl) append("\nCaution: duty starts within WOCL 02:00-05:59 local.")
+                append("\n\nAlways verify with the company OM-A, applicable regulation, extensions, rest, acclimatisation, augmentation, and commander discretion. This is a reference calculation.")
+            }
+        }
+    }
+
+    private fun isFieldLikeDutyFragment(low: String): Boolean = calculatorFieldFragment(low)
+
+    // ---- Multi-turn follow-up ----
+
+    /**
+     * After a complete prior calc, "another sector" / "can I do another sector" bumps sector count by 1
+     * (or uses an explicit new total) while keeping regulation + start.
+     */
+    private fun resolveSectorBumpFollowup(
+        current: String,
+        previousUserQuestions: List<String>
+    ): String? {
+        val low = current.lowercase()
+        if (!ANOTHER_SECTOR.containsMatchIn(low) && !SECTOR_ONLY_ASK.containsMatchIn(low)) return null
+        val prior = previousUserQuestions.takeLast(6)
+        if (prior.isEmpty()) return null
+
+        // Walk back until we can parse a complete duty input from history + current.
+        val blob = prior.joinToString("\n")
+        val base = parseDutyInput(blob.lowercase())
+        if (base.regulation == null || base.startMinutes == null) return null
+
+        val newSectors = when {
+            ANOTHER_SECTOR.containsMatchIn(low) -> (base.sectors ?: 1) + 1
+            else -> parseDutyInput(low).sectors ?: return null
+        }
+        val start = base.start ?: return null
+        val regLabel = when (base.regulation) {
+            "gaca" -> "GACA"
+            "easa" -> "EASA FTL"
+            "far117" -> "FAR 117"
+            else -> return null
+        }
+        return "$regLabel, report time %02d:%02d local, total $newSectors sectors"
+            .format(start.first, start.second)
+    }
+
+    private fun resolveCalculatorFollowup(
+        current: String,
+        previousUserQuestions: List<String>
+    ): String {
+        if (current.toByteArray(Charsets.UTF_8).size > 512) return current
+        if (!calculatorFieldFragment(current)) return current
+
+        val fragments = mutableListOf<String>()
+        for (previous in previousUserQuestions.takeLast(6).asReversed()) {
+            if (previous.toByteArray(Charsets.UTF_8).size > 1024) break
+            if (calculatorFieldFragment(previous)) {
+                fragments.add(0, previous)
+                continue
+            }
+            if (calculatorRequestDomain(previous) != "duty") break
+            val fieldPrompt = (fragments + current).joinToString("\n")
+            if (fieldPrompt.toByteArray(Charsets.UTF_8).size > 4096) return current
+            val pendingScope = (listOf(previous) + fragments).joinToString("\n")
+            val parsed = parseDutyInput(pendingScope.lowercase())
+            val pending = parsed.issues.isEmpty() &&
+                (parsed.regulation == null || parsed.startMinutes == null || parsed.sectors == null)
+            return if (pending) fieldPrompt else current
+        }
+        if (fragments.isNotEmpty()) {
+            val fieldPrompt = (fragments + current).joinToString("\n")
+            if (fieldPrompt.toByteArray(Charsets.UTF_8).size > 4096) return current
+            val parsed = parseDutyInput(fragments.joinToString("\n").lowercase())
+            val pending = parsed.issues.isEmpty() &&
+                (parsed.regulation == null || parsed.startMinutes == null || parsed.sectors == null)
+            if (pending) return fieldPrompt
+        }
+        return current
+    }
+
+    private fun calculatorFieldFragment(text: String): Boolean {
+        val low = normalizedParameterText(text)
+        if (low.isBlank() || low.toByteArray(Charsets.UTF_8).size > 512) return false
+        var residue = DUTY_QUANTITY.replace(low, " ")
+        for ((_, pattern) in DUTY_REGULATIONS) {
+            residue = pattern.replace(residue, " ")
+        }
+        residue = DUTY_FILLER.replace(residue, " ")
+        return residue.matches(Regex("""^[\s,;:=/%.°+\-]*$"""))
+    }
+
+    private fun calculatorRequestDomain(text: String): String? {
+        val low = normalizedParameterText(text)
+        val duty = Regex("""\b(?:legality|legalit[àa]|duty|fdp|servizio)\b""").containsMatchIn(low)
+        if (!duty) return null
+        if (Regex(
+                """\b(?:define|definition|meaning|explain|differ|difference|religious|religion|islamic|christian|significato|definizione|spiega|religioso)\b"""
+            ).containsMatchIn(low)
+        ) {
+            return null
+        }
+        val calculation = Regex(
+            """\b(?:my|mio|mia|check|calculate|compute|calcola(?:re)?|controlla(?:re)?|voglio|want|how\s+long|quanto\s+tempo)\b"""
+        ).containsMatchIn(low)
+        val parsed = parseDutyInput(low)
+        return if (calculation || parsed.regulation != null || parsed.startMinutes != null) "duty" else null
+    }
+
+    // ---- Intent helpers ----
+
+    private fun isDefinitionOnlyRegulationAsk(low: String): Boolean {
+        if (!Regex(
+                """\b(what\s+is|what\s+are|what\s+does|who\s+is|cos'?e|cosa\s+e|che\s+cos'?e|significa)\b"""
+            ).containsMatchIn(low)
+        ) {
+            return false
+        }
+        val without = Regex(
+            """\b(gaca|gace|far\s*117|far117|easa|eu\s*ftl|faa|om[\s-]*a|oma|flight\s+duty|duty|fdp)\b"""
+        ).replace(low, " ")
+        return !Regex(
+            """\b(legality|legal|sector|sectors|leg|legs|legalit[aà]|servizio|settori|tratte)\b"""
+        ).containsMatchIn(without)
+    }
+
+    private fun containsReligionCue(low: String): Boolean =
+        Regex(
+            """\b(islam|islamic|muslim|christian|christianity|jewish|judaism|hindu|buddhist|religion|religious|pray|prayer|quran|bible|torah)\b"""
+        ).containsMatchIn(low)
+
+    private fun isHoldoverAsk(low: String): Boolean =
+        Regex("""\bhold\s*-?\s*over\b|\bholdover\b|\bde[\s-]?icing\b|\banti[\s-]?ice\b""").containsMatchIn(low)
+
+    // ---- parseDutyInput ----
+
+    data class DutyParsedInput(
+        var regulation: String? = null,
+        var startMinutes: Int? = null,
+        var currentMinutes: Int? = null,
+        var sectors: Int? = null,
+        var issues: MutableSet<String> = mutableSetOf()
+    ) {
+        val start: Pair<Int, Int>?
+            get() = startMinutes?.let { it / 60 to it % 60 }
+    }
+
+    private val DUTY_START_LABEL =
+        """(?:duty(?:\s+(?:start|starts|started))?|report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|servizio)"""
+    private val DUTY_EXPLICIT_START_LABEL =
+        """(?:report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa])"""
+    private val DUTY_NOW_LABEL = """(?:now|current(?:\s*time)?|adesso|ora)"""
+    private val DUTY_SECTOR_LABEL =
+        """(?:sectors?|segments?|seg|legs?|flights?|tratt[ae]|tapp[ae]|settor[ei])"""
+    private val DUTY_SEPARATOR = """\s*(?:(?:time|at|alle|is|was|ore)\s+)?[:=]?\s*"""
+    private val DUTY_QUANTITY = Regex(
+        """(?<![\w./+%\-])(?<!\d:)[+\-]?\s*\d[\w.:/+%\-]*(?:,\d+)?(?:\s*(?:[/+:\-]|\bto(?=\s*\d)|\ba(?=\s*\d))\s*[+\-]?\d[\w.:/+%\-]*)*(?:\s+(?:[ap]\.?m\.?(?:/[ap]\.?m\.?)?|(?:utc|gmt)(?:[+\-]\d+(?::\d+)?)?|local[e]?|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|ore|minutes?|minuti|h)\b\.?|\s*\([^()]*\))*"""
+    )
+    private val DUTY_REGULATIONS = listOf(
+        "far117" to Regex("""\b(far\s*117|far117|faa)\b"""),
+        "easa" to Regex("""\b(easa|easa\s*ftl|eu\s*ftl|european)\b"""),
+        // Gace = light typo for GACA (required Android fix vs iOS base).
+        "gaca" to Regex("""\b(gaca|gace)\b""")
+    )
+    private val DUTY_FILLER = Regex(
+        """\b(?:$DUTY_START_LABEL|$DUTY_NOW_LABEL|$DUTY_SECTOR_LABEL|time|at|alle|is|was|are|ore|total|totali|totatl|and|e)\b"""
+    )
+    /**
+     * Strong FTL/legality intent only. Bare "duty" in "long duty" / crew-rest prose must not
+     * steal the turn from the model or manuals.
+     */
+    private val DUTY_INTENT = Regex(
+        """\b(legality|legalit[aà]|fdp|flight\s+duty|gaca|gace|far\s*117|far117|easa|om-a|oma|settori|tratte)\b""" +
+            """|\b(check|calculate|calcola|controlla|ck|want|voglio|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
+            """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|report|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
+            """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|report|duty|fdp)\b""" +
+            """|\b(gaca|gace|easa|far\s*117).{0,80}\b(sector|sectors|legs?|settori|report|start|duty)\b"""
+    )
+    private val PRIOR_DUTY = Regex(
+        """\b(legality|legal|duty|fdp|flight\s+duty|gaca|gace|far\s*117|easa|om[\s-]*a|oma|legalit[aà]|servizio|settori|tratte)\b"""
+    )
+    private val ANOTHER_SECTOR = Regex(
+        """\banother\s+sector|\bun\s+altro\s+settor|\bdo\s+another\s+sector|\bcan\s+i\s+do\s+another"""
+    )
+    private val SECTOR_ONLY_ASK = Regex(
+        """^\s*(?:total\s+)?(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\s*[?]?\s*$"""
+    )
+
+    private fun normalizedParameterText(text: String): String =
+        text.lowercase().replace('−', '-')
+
+    /** Accept H:MM, HHMM, Hmm (735), and optional am/pm. */
+    internal fun dutyClock(value: String): Int? {
+        val token = value.trim().replace(Regex("""\.+$"""), "")
+        val m = Regex(
+            """^(\d{1,4})(?:[:.](\d{2}))?(?:\s*([ap])\.?m\.?)?(?:\s*(local|locale|utc|gmt|z))?$""",
+            RegexOption.IGNORE_CASE
+        ).matchEntire(token) ?: return null
+        val g1 = m.groupValues[1]
+        val g2 = m.groupValues[2]
+        val g3 = m.groupValues[3].lowercase()
+        val g4 = m.groupValues[4].lowercase()
+        if (g4 in setOf("utc", "gmt", "z")) return null
+        val digits = g1.toIntOrNull() ?: return null
+        var hour: Int
+        val minute: Int
+        when {
+            g2.isNotEmpty() -> {
+                if (g1.length > 2) return null
+                hour = digits
+                minute = g2.toIntOrNull() ?: return null
+            }
+            g1.length == 4 -> {
+                hour = digits / 100
+                minute = digits % 100
+            }
+            g1.length == 3 -> {
+                // 735 → 7:35 (required fix vs iOS base that rejected count==3).
+                hour = digits / 100
+                minute = digits % 100
+            }
+            g1.length <= 2 -> {
+                hour = digits
+                minute = 0
+            }
+            else -> return null
+        }
+        if (g3.isNotEmpty()) {
+            if (hour !in 1..12) return null
+            hour = hour % 12 + if (g3 == "p") 12 else 0
+        }
+        return if (hour in 0..23 && minute in 0..59) hour * 60 + minute else null
+    }
+
+    private fun dutyQuantities(text: String): List<Pair<String, IntRange>> {
+        return DUTY_QUANTITY.findAll(text).map { it.value to it.range }.toList()
+    }
+
+    fun parseDutyInput(text: String): DutyParsedInput {
+        val low = normalizedParameterText(text)
+            .replace("\"", " ")
+            .replace(Regex("""(?<!\w)\d{4}-\d{2}-\d{2}(?:t[0-9:.+\-]+z?)?(?!\w)"""), " DATE ")
+        val result = DutyParsedInput()
+        val regulations = DUTY_REGULATIONS.filter { it.second.containsMatchIn(low) }.map { it.first }.toSet()
+        when {
+            regulations.size == 1 -> result.regulation = regulations.first()
+            regulations.isNotEmpty() -> result.issues += "regulation"
+        }
+        val starts = mutableSetOf<Int>()
+        val currents = mutableSetOf<Int>()
+        val sectors = mutableSetOf<Int>()
+        val bare = mutableListOf<Pair<String, IntRange>>()
+
+        for ((tokenRaw, range) in dutyQuantities(low)) {
+            val token = tokenRaw.trim().replace(Regex("""\.+$"""), "")
+            val before = low.substring(0, range.first)
+            val after = low.substring(range.last + 1)
+            when {
+                Regex("""\b$DUTY_SECTOR_LABEL\b\s*(?:(?:are|is|total|totali|totatl)\s+)?[:=]?\s*$""")
+                    .containsMatchIn(before) ||
+                    Regex("""^[ \t]*$DUTY_SECTOR_LABEL\b(?!\s*[:=]?\s*[+\-]?\d)""").containsMatchIn(after) -> {
+                    val number = token.toIntOrNull()
+                    sectors += if (token.matches(Regex("""^\d+$""")) && number != null && number in 1..12) {
+                        number
+                    } else {
+                        -1
+                    }
+                }
+                Regex("""\b$DUTY_NOW_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
+                    currents += dutyClock(token) ?: -1
+                }
+                Regex("""\b$DUTY_START_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
+                    starts += dutyClock(token) ?: -1
+                }
+                Regex("""^[ \t]*(?:local|locale)?[ \t]*$DUTY_START_LABEL\b""").containsMatchIn(after) -> {
+                    dutyClock(token)?.let { starts += it }
+                }
+                token.matches(Regex("""^(?:\d{1,2}[:.]\d{2}|\d{3,4})""")) -> {
+                    bare += token to range
+                }
+            }
+        }
+
+        if (starts.isNotEmpty()) {
+            starts.addAll(bare.mapNotNull { dutyClock(it.first) })
+        } else if (Regex("""\b$DUTY_EXPLICIT_START_LABEL\b""").containsMatchIn(low)) {
+            val bareClocks = bare.mapNotNull { dutyClock(it.first) }
+            if (bareClocks.size == 1) starts += bareClocks[0] else starts += -1
+        } else {
+            var compact = low
+            for ((_, pattern) in DUTY_REGULATIONS) {
+                compact = pattern.replace(compact, " ")
+            }
+            compact = Regex("""\b$DUTY_SECTOR_LABEL\b|\blegality(?:\s+check)?\b""").replace(compact, " ")
+            for ((token, _) in bare) {
+                compact = compact.replaceFirst(token, " ")
+            }
+            if (bare.isNotEmpty() && compact.matches(Regex("""^[\s,;:=0-9]*$"""))) {
+                starts.addAll(bare.mapNotNull { dutyClock(it.first) })
+            }
+        }
+
+        when {
+            starts.size == 1 && -1 !in starts -> result.startMinutes = starts.first()
+            starts.isNotEmpty() -> result.issues += "start"
+        }
+        when {
+            currents.size == 1 && -1 !in currents -> result.currentMinutes = currents.first()
+            currents.isNotEmpty() -> result.issues += "current"
+        }
+        when {
+            sectors.size == 1 && -1 !in sectors -> result.sectors = sectors.first()
+            sectors.isNotEmpty() -> result.issues += "num_sectors"
+        }
+        return result
+    }
+
+    // ---- FDP tables ----
+
+    internal fun maxFdpHours(
+        regulation: String,
+        startHour: Int,
+        startMinute: Int,
+        sectors: Int
+    ): Double? {
+        val minute = startHour * 60 + startMinute
+        if (regulation == "far117" || regulation == "gaca") {
+            val index = (sectors.coerceIn(1, 7)) - 1
+            val rows = listOf(
+                Triple(0, 239, listOf(9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0)),
+                Triple(240, 299, listOf(10.0, 10.0, 10.0, 10.0, 9.0, 9.0, 9.0)),
+                Triple(300, 359, listOf(12.0, 12.0, 12.0, 12.0, 11.5, 11.0, 10.5)),
+                Triple(360, 419, listOf(13.0, 13.0, 12.0, 12.0, 11.5, 11.0, 10.5)),
+                Triple(420, 719, listOf(14.0, 14.0, 13.0, 13.0, 12.5, 12.0, 11.5)),
+                Triple(720, 779, listOf(13.0, 13.0, 13.0, 13.0, 12.5, 12.0, 11.5)),
+                Triple(780, 1019, listOf(12.0, 12.0, 12.0, 12.0, 11.5, 11.0, 10.5)),
+                Triple(1020, 1319, listOf(12.0, 12.0, 11.0, 11.0, 10.0, 9.0, 9.0)),
+                Triple(1320, 1379, listOf(11.0, 11.0, 10.0, 10.0, 9.0, 9.0, 9.0)),
+                Triple(1380, 1439, listOf(10.0, 10.0, 10.0, 9.0, 9.0, 9.0, 9.0))
+            )
+            return rows.firstOrNull { minute in it.first..it.second }?.third?.get(index)
+        }
+        val index = (sectors.coerceIn(1, 10)) - 1
+        val rows = listOf(
+            Triple(0, 299, listOf(11.0, 11.0, 10.5, 10.0, 9.5, 9.0, 9.0, 9.0, 9.0, 9.0)),
+            Triple(300, 314, listOf(12.0, 12.0, 11.5, 11.0, 10.5, 10.0, 9.5, 9.0, 9.0, 9.0)),
+            Triple(315, 329, listOf(12.25, 12.25, 11.75, 11.25, 10.75, 10.25, 9.75, 9.25, 9.0, 9.0)),
+            Triple(330, 344, listOf(12.5, 12.5, 12.0, 11.5, 11.0, 10.5, 10.0, 9.5, 9.0, 9.0)),
+            Triple(345, 359, listOf(12.75, 12.75, 12.25, 11.75, 11.25, 10.75, 10.25, 9.75, 9.25, 9.0)),
+            Triple(360, 809, listOf(13.0, 13.0, 12.5, 12.0, 11.5, 11.0, 10.5, 10.0, 9.5, 9.0)),
+            Triple(810, 839, listOf(12.75, 12.75, 12.25, 11.75, 11.25, 10.75, 10.25, 9.75, 9.25, 9.0)),
+            Triple(840, 869, listOf(12.5, 12.5, 12.0, 11.5, 11.0, 10.5, 10.0, 9.5, 9.0, 9.0)),
+            Triple(870, 899, listOf(12.25, 12.25, 11.75, 11.25, 10.75, 10.25, 9.75, 9.25, 9.0, 9.0)),
+            Triple(900, 929, listOf(12.0, 12.0, 11.5, 11.0, 10.5, 10.0, 9.5, 9.0, 9.0, 9.0)),
+            Triple(930, 959, listOf(11.75, 11.75, 11.25, 10.75, 10.25, 9.75, 9.25, 9.0, 9.0, 9.0)),
+            Triple(960, 989, listOf(11.5, 11.5, 11.0, 10.5, 10.0, 9.5, 9.0, 9.0, 9.0, 9.0)),
+            Triple(990, 1019, listOf(11.25, 11.25, 10.75, 10.25, 9.75, 9.25, 9.0, 9.0, 9.0, 9.0)),
+            Triple(1020, 1439, listOf(11.0, 11.0, 10.5, 10.0, 9.5, 9.0, 9.0, 9.0, 9.0, 9.0))
+        )
+        return rows.firstOrNull { minute in it.first..it.second }?.third?.get(index)
+    }
+
+    private fun formatHours(value: Double): String {
+        val hours = value.toInt()
+        val minutes = kotlin.math.round((value - hours) * 60.0).toInt()
+        return if (minutes == 0) "${hours}h" else "%dh %02dm".format(hours, minutes)
+    }
+
+    private fun mostRecentUserPrompt(history: String): String {
+        val userLines = history.lineSequence().mapNotNull { line ->
+            val trimmed = line.trim()
+            if (!trimmed.lowercase().startsWith("user:")) return@mapNotNull null
+            trimmed.drop(5).trim()
+        }.toList()
+        return userLines.lastOrNull() ?: history
+    }
+
+    /**
+     * Prefer the language of the question. English cues on an Italian phone → English.
+     */
+    internal fun effectiveLang(prompt: String, locale: String): String {
+        val low = prompt.lowercase()
+        val hasIt = Regex(
+            """\b(voglio|controllare|legalit[aà]|settori|tratte|normativa|servizio|inizio|manca|calcola|ore)\b"""
+        ).containsMatchIn(low)
+        val hasEn = Regex(
+            """\b(what|my|legality|sectors?|legs?|report|regulation|check|calculate|duty|want|total|local)\b"""
+        ).containsMatchIn(low)
+        return when {
+            hasEn && !hasIt -> "en"
+            hasIt && !hasEn -> "it"
+            hasEn -> "en"
+            hasIt -> "it"
+            else -> if (locale.lowercase().startsWith("it")) "it" else "en"
+        }
+    }
+}

@@ -46,4 +46,13 @@ class AletheiaAnswerFormatterTest {
             )
         )
     }
+
+    @Test
+    fun sanitizeLocal_stripsAletheiaBetaHere() {
+        val out = AletheiaAnswerFormatter.sanitizeLocalModelOutput(
+            "Aletheia Beta here. For flight time limitations, please check the latest AFM."
+        )!!
+        assertFalse(out.lowercase().startsWith("aletheia beta"))
+        assertTrue(out.contains("flight time limitations", ignoreCase = true))
+    }
 }

@@ -152,10 +152,13 @@ class AletheiaRepository(
             result
         }
 
-    suspend fun sendOffline(prompt: String): AletheiaChatResult {
+    suspend fun sendOffline(
+        prompt: String,
+        previousUserMessages: List<String> = emptyList()
+    ): AletheiaChatResult {
         if (!prefs.consentAnswered) throw AletheiaError.ConsentRequired()
         val locale = locale()
-        val reply = offline.answer(prompt, locale)
+        val reply = offline.answer(prompt, locale, previousUserMessages)
         val messageId = newId()
         queueTurn(messageId, prompt, reply.text, reply.source.logMode, locale, reply.engine)
         if (hasNetwork()) {

@@ -193,6 +193,14 @@ class AletheiaChatActivity : AppCompatActivity() {
         }
 
         val history = AletheiaUiRules.historyFor(messages)
+        val priorUserPrompts = messages
+            .asReversed()
+            .asSequence()
+            .filter { it.role == AletheiaChatMessage.Role.USER }
+            .map { it.text }
+            .take(6)
+            .toList()
+            .asReversed()
         input.text = null
         val userMsg = AletheiaChatMessage(
             id = UUID.randomUUID().toString(),
@@ -212,12 +220,12 @@ class AletheiaChatActivity : AppCompatActivity() {
                             R.string.aletheia_offline_fallback,
                             Toast.LENGTH_SHORT
                         ).show()
-                        repo.sendOffline(text)
+                        repo.sendOffline(text, priorUserPrompts)
                     } else {
                         repo.sendOnline(text, history)
                     }
                 } else {
-                    repo.sendOffline(text)
+                    repo.sendOffline(text, priorUserPrompts)
                 }
                 messages.add(
                     AletheiaChatMessage(

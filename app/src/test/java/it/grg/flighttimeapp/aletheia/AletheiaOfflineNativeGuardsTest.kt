@@ -1,0 +1,130 @@
+package it.grg.flighttimeapp.aletheia
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AletheiaOfflineNativeGuardsTest {
+
+    @Test
+    fun gaca_1300_2sectors_ends0100_plus1day() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "Gaca, report time 13:00 local, total 2 sectors",
+            "en"
+        )!!
+        assertTrue(a.contains("Regulation: GACA"))
+        assertTrue(a.contains("13:00"))
+        assertTrue(a.contains("Reference maximum FDP: 12h"))
+        assertTrue(a.contains("01:00 +1 day"))
+    }
+
+    @Test
+    fun gaca_0125_1sector_fdp9h() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "Gaca, report time 01:25 local, total 1 sector",
+            "en"
+        )!!
+        assertTrue(a.contains("Reference maximum FDP: 9h"))
+        assertTrue(a.contains("10:25"))
+    }
+
+    @Test
+    fun gaca_545_wocl() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "Regulation GACA, local report time 5:45, total 2 sectors",
+            "en"
+        )!!
+        assertTrue(a.contains("WOCL"))
+        assertTrue(a.contains("17:45"))
+    }
+
+    @Test
+    fun gaca_1640_2legs() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "Gaca, local report time 1640, 2 legs what is my legality?",
+            "en"
+        )!!
+        assertTrue(a.contains("16:40"))
+        assertTrue(a.contains("04:40 +1 day"))
+    }
+
+    @Test
+    fun missingParams_inEnglish() {
+        val a = AletheiaOfflineNativeGuards.reply("What is my legality?", "en")!!
+        assertTrue(a.startsWith("To complete the calculation I still need:"))
+        assertTrue(a.contains("regulation"))
+        assertTrue(a.contains("duty/report start"))
+        assertTrue(a.contains("sectors"))
+    }
+
+    @Test
+    fun englishQuestion_onItalianLocale_answersEnglish() {
+        val a = AletheiaOfflineNativeGuards.reply("What is my legality", "it")!!
+        assertTrue(a, a.startsWith("To complete the calculation"))
+        assertFalse(a.contains("Per completare"))
+    }
+
+    @Test
+    fun threeDigitClock_735am() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "Gaca, local report time 735 am, total 2 sectors",
+            "en"
+        )!!
+        assertTrue(a.contains("07:35"))
+        assertTrue(a.contains("Reference maximum FDP: 14h"))
+        assertTrue(a.contains("21:35"))
+    }
+
+    @Test
+    fun gaceTypo_acceptedAsGaca() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "Regulation Gace, local report start time 09:50, 2 sectors",
+            "en"
+        )!!
+        assertTrue(a.contains("Regulation: GACA"))
+        assertTrue(a.contains("09:50"))
+    }
+
+    @Test
+    fun anotherSector_followup_afterCompleteCalc() {
+        val prior = listOf("I started duty at 1640,  Gaca regulation, 1 sector. What is my legality?")
+        val first = AletheiaOfflineNativeGuards.reply(prior[0], "en")!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
+        assertTrue(first.contains("Sectors/legs planned: 1"))
+
+        val second = AletheiaOfflineNativeGuards.reply(
+            "If they ask me to do another sector can I do it? Am I legal?",
+            "en",
+            prior
+        )!!
+        assertTrue(second, AletheiaOfflineNativeGuards.isCompleteDutyCalculation(second))
+        assertTrue(second.contains("Sectors/legs planned: 2"))
+        assertTrue(second.contains("16:40"))
+        assertTrue(second.contains("Regulation: GACA"))
+    }
+
+    @Test
+    fun holdoverAndReligion_returnNull() {
+        assertNull(AletheiaOfflineNativeGuards.reply("How do I calculate holdover time?", "en"))
+        assertNull(AletheiaOfflineNativeGuards.reply("How many surah are in the quran?", "en"))
+        assertNull(AletheiaOfflineNativeGuards.reply("What is GACA?", "en"))
+    }
+
+    @Test
+    fun dutyClock_unit() {
+        assertEquals(7 * 60 + 35, AletheiaOfflineNativeGuards.dutyClock("735 am"))
+        assertEquals(7 * 60 + 35, AletheiaOfflineNativeGuards.dutyClock("735"))
+        assertEquals(16 * 60 + 40, AletheiaOfflineNativeGuards.dutyClock("1640"))
+        assertEquals(5 * 60 + 45, AletheiaOfflineNativeGuards.dutyClock("5:45"))
+        assertNull(AletheiaOfflineNativeGuards.dutyClock("25:00"))
+    }
+
+    @Test
+    fun ckTypo_asksParams() {
+        val a = AletheiaOfflineNativeGuards.reply("I want to ck my legality", "en")!!
+        assertTrue(a.contains("To complete the calculation"))
+    }
+}

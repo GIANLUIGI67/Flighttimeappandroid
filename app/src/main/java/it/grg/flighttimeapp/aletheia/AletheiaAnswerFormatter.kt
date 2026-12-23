@@ -7,7 +7,7 @@ package it.grg.flighttimeapp.aletheia
 object AletheiaAnswerFormatter {
 
     private val brandPrefixRegex = Regex(
-        """(?im)^\s*(?:sono\s+|i\s+am\s+|i'?m\s+)?\*{0,2}aletheia\s+beta\*{0,2}(?:\s*\((?:offline|online)\))?\s*[.!]?\s*"""
+        """(?im)^\s*(?:sono\s+|i\s+am\s+|i'?m\s+|here'?s?\s+)?\*{0,2}aletheia\s+beta\*{0,2}(?:\s+here)?(?:\s*\((?:offline|online|faq)\))?\s*[.!,:—\-–]?\s*"""
     )
     private val markdownHeading = Regex("""(?m)^\s{0,3}#{1,6}\s+""")
     private val markdownBold = Regex("""\*\*(.+?)\*\*|__(.+?)__""")

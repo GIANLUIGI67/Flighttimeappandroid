@@ -31,13 +31,38 @@ class AletheiaOfflineEngine(
 
     fun installedModel(): AletheiaLocalModelStore.ModelRecord? = store.installedModel()
 
-    suspend fun answer(prompt: String, locale: String = "en"): AletheiaEngineReply = withContext(Dispatchers.Default) {
+    /**
+     * Offline answer path (order matters):
+     * 1. Safety / holdover fail-closed guards (no invented flying guidance).
+     * 2. Deterministic FTL calculator ([AletheiaOfflineNativeGuards]).
+     * 3. Verified manuals package ([AletheiaManuals]).
+     * 4. Hook for future on-device manual page search (another team) — currently unused.
+     * 5. Clearly off-domain → fixed refusal.
+     * 6. On-device GGUF, else fixed missing/unavailable text.
+     */
+    suspend fun answer(
+        prompt: String,
+        locale: String = "en",
+        previousUserMessages: List<String> = emptyList()
+    ): AletheiaEngineReply = withContext(Dispatchers.Default) {
         val started = System.currentTimeMillis()
         val trimmed = prompt.trim()
+
+        AletheiaOfflineSafetyGuards.reply(trimmed, locale)?.let { hit ->
+            return@withContext fixed(hit.text)
+        }
+
+        AletheiaOfflineNativeGuards.reply(trimmed, locale, previousUserMessages)?.let { text ->
+            return@withContext fixed(text)
+        }
 
         AletheiaManuals.lookup(trimmed)?.let { (text, source) ->
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
+
+        // Extension point: on-device manual page search (owned by another team).
+        // Keep this call site so retrieval can slot in before off-domain / GGUF.
+        manualPageSearch(trimmed)?.let { return@withContext it }
 
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
             return@withContext fixed(AletheiaOfflineTexts.offDomain(locale))
@@ -57,17 +82,18 @@ class AletheiaOfflineEngine(
         }
         if (!loaded) return@withContext fixed(AletheiaOfflineTexts.runtimeUnavailable(locale))
 
+        val promptLang = AletheiaOfflineSafetyGuards.questionLang(trimmed.lowercase(), locale)
         val raw = try {
             runtime.generate(
-                AletheiaOfflineTexts.chatMlPrompt(AletheiaOfflineTexts.systemPrompt(locale), trimmed),
+                AletheiaOfflineTexts.chatMlPrompt(AletheiaOfflineTexts.systemPrompt(promptLang), trimmed),
                 maxTok
             )
         } catch (t: Throwable) {
             Log.e(TAG, "on-device generation failed", t)
-            return@withContext fixed(AletheiaOfflineTexts.generationFailed(locale))
+            return@withContext fixed(AletheiaOfflineTexts.generationFailed(promptLang))
         }
         val cleaned = AletheiaAnswerFormatter.sanitizeLocalModelOutput(raw)
-            ?: return@withContext fixed(AletheiaOfflineTexts.unusableOutput(locale))
+            ?: return@withContext fixed(AletheiaOfflineTexts.unusableOutput(promptLang))
         Log.d(TAG, "on-device answer in ${System.currentTimeMillis() - started}ms verified=${record.verified}")
         AletheiaEngineReply(
             text = cleaned,
@@ -76,6 +102,13 @@ class AletheiaOfflineEngine(
             modelVerified = record.verified
         )
     }
+
+    /**
+     * Reserved for the upcoming on-device manual page search. Always null until that team lands.
+     * Do not invent procedures here.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun manualPageSearch(prompt: String): AletheiaEngineReply? = null
 
     private val installLock = Any()
 

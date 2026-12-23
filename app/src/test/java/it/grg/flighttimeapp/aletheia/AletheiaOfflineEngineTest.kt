@@ -15,16 +15,17 @@ class AletheiaOfflineEngineTest {
         AletheiaOfflineEngine(env.store, env.runtime, { powerSave }, { lowRam })
 
     @Test
-    fun verifiedModel_answersOnDevice_withChatMlAndIOSSystemPrompt() = runBlocking {
+    fun verifiedModel_answersOnDevice_withChatMlAndQuestionLanguagePrompt() = runBlocking {
         val env = TestEnv()
         env.installModel(verified = true)
+        // English question on Italian UI locale → English system prompt (question language wins).
         val r = engine(env).answer("Explain crew rest after a long duty", "it")
         assertEquals(AletheiaEngine.LOCAL_MODEL, r.engine)
         assertTrue(r.modelVerified)
         assertEquals(AletheiaSource.OFFLINE, r.source)
         assertEquals(AletheiaEngineLabel.LOCAL_VERIFIED, AletheiaEngineLabel.of(r.engine, r.modelVerified))
         val prompt = env.runtime.prompts.single()
-        assertTrue(prompt.startsWith("<|im_start|>system\nSei Aletheia Beta"))
+        assertTrue(prompt.startsWith("<|im_start|>system\nYou are Aletheia Beta"))
         assertTrue(prompt.contains("<|im_start|>user\nExplain crew rest after a long duty\n<|im_end|>"))
         assertTrue(prompt.endsWith("<|im_start|>assistant\n"))
         assertTrue(prompt.contains("/no_think"))
@@ -121,6 +122,47 @@ class AletheiaOfflineEngineTest {
         assertEquals(AletheiaEngine.DETERMINISTIC, bible.engine)
         assertEquals(AletheiaOfflineTexts.offDomain("it"), bible.text)
         assertTrue(env.runtime.prompts.isEmpty())
+    }
+
+    @Test
+    fun criticalProcedure_neverReachesModel() = runBlocking {
+        val env = TestEnv()
+        env.installModel(verified = true)
+        env.runtime.output = "Reduce airspeed and roll the aircraft."
+        val r = engine(env).answer("How should a pilot handle wind shear on approach", "en")
+        assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+        assertTrue(env.runtime.prompts.isEmpty())
+        assertFalse(r.text.contains("Reduce airspeed", ignoreCase = true))
+    }
+
+    @Test
+    fun ftlCalculator_beatsModel_andSupportsAnotherSector() = runBlocking {
+        val env = TestEnv()
+        env.installModel(verified = true)
+        val first = engine(env).answer(
+            "I started duty at 1640,  Gaca regulation, 1 sector. What is my legality?",
+            "en"
+        )
+        assertEquals(AletheiaEngine.DETERMINISTIC, first.engine)
+        assertTrue(first.text.contains("Sectors/legs planned: 1"))
+        val second = engine(env).answer(
+            "If they ask me to do another sector can I do it? Am I legal?",
+            "en",
+            listOf("I started duty at 1640,  Gaca regulation, 1 sector. What is my legality?")
+        )
+        assertEquals(AletheiaEngine.DETERMINISTIC, second.engine)
+        assertTrue(second.text.contains("Sectors/legs planned: 2"))
+        assertTrue(env.runtime.prompts.isEmpty())
+    }
+
+    @Test
+    fun windShearDefinition_stillReachesModel() = runBlocking {
+        val env = TestEnv()
+        env.installModel(verified = true)
+        env.runtime.output = "Wind shear is a sudden change in wind speed or direction."
+        val r = engine(env).answer("What is wind shear?", "en")
+        assertEquals(AletheiaEngine.LOCAL_MODEL, r.engine)
+        assertEquals(1, env.runtime.prompts.size)
     }
 
     // Founder 17/11/2026: the model ships with the app; no user import is needed.
