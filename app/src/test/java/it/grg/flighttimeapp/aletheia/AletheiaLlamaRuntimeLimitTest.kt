@@ -6,8 +6,8 @@ import org.junit.Test
 /** 19/12/2026: the stop position must be counted after the prompt, never inside it. */
 class AletheiaLlamaRuntimeLimitTest {
     @Test fun promptLongerThanMaxTokensStillGeneratesMaxTokens() {
-        // ChatML prompt with the English system prompt is ~420 tokens; the app asks for 220 new tokens.
-        assertEquals(420 + 220, AletheiaLlamaRuntime.generationLimit(420, 220, 2048))
+        // Prompt tokens + requested new tokens; stop position is after the prompt.
+        assertEquals(420 + 320, AletheiaLlamaRuntime.generationLimit(420, 320, 2048))
     }
     @Test fun limitNeverPassesTheContextWindow() {
         assertEquals(1024, AletheiaLlamaRuntime.generationLimit(900, 220, 1024))
@@ -20,6 +20,9 @@ class AletheiaLlamaRuntimeLimitTest {
         assertEquals(100 + 512, AletheiaLlamaRuntime.generationLimit(100, 4000, 2048))
     }
     @Test fun powerSaveBudget() {
-        assertEquals(505 + 128, AletheiaLlamaRuntime.generationLimit(505, AletheiaLlamaRuntime.POWER_SAVE_MAX_TOKENS, 1024))
+        assertEquals(
+            505 + AletheiaLlamaRuntime.POWER_SAVE_MAX_TOKENS,
+            AletheiaLlamaRuntime.generationLimit(505, AletheiaLlamaRuntime.POWER_SAVE_MAX_TOKENS, 1024)
+        )
     }
 }

@@ -167,22 +167,25 @@ Java_it_grg_flighttimeapp_aletheia_AletheiaLlamaNative_nativeCompletionInit(
     auto *batch = reinterpret_cast<llama_batch *>(batch_pointer);
 
     const bool parse_special = (format_chat == JNI_TRUE);
-    const auto tokens_list = common_tokenize(context, text, true, parse_special);
+    // ChatML already carries its own special tokens; do not prepend BOS (add_bos=false).
+    const auto tokens_list = common_tokenize(context, text, /* add_special */ false, parse_special);
 
     auto n_ctx = llama_n_ctx(context);
     auto n_kv_req = tokens_list.size() + (size_t)n_len;
-    if (n_kv_req > n_ctx) {
-        LOGe("n_kv_req (%zu) > n_ctx (%u)", n_kv_req, n_ctx);
-    }
-    // 19/12/2026: the batch holds n_ctx tokens. A prompt that leaves no room for at least 16 new tokens
-    // is refused here (-1) instead of overflowing the batch or failing llama_decode.
-    if (tokens_list.size() + 16 > (size_t)n_ctx) {
-        LOGe("prompt too long: %zu tokens, n_ctx %u", tokens_list.size(), n_ctx);
+    // Refuse when the prompt alone, or prompt + requested generation, would exceed context
+    // or the batch capacity (batch is sized to n_ctx). Never write past either limit.
+    if (tokens_list.size() + 16 > (size_t)n_ctx || n_kv_req > n_ctx) {
+        LOGe(
+            "prompt/context overflow: prompt=%zu n_len=%d n_kv_req=%zu n_ctx=%u",
+            tokens_list.size(),
+            (int)n_len,
+            n_kv_req,
+            n_ctx
+        );
         common_batch_clear(*batch);
         env->ReleaseStringUTFChars(jtext, text);
         return -1;
     }
-
     common_batch_clear(*batch);
     for (size_t i = 0; i < tokens_list.size(); i++) {
         common_batch_add(*batch, tokens_list[i], (llama_pos)i, {0}, false);
@@ -223,6 +226,12 @@ Java_it_grg_flighttimeapp_aletheia_AletheiaLlamaNative_nativeCompletionLoop(
     }
 
     auto new_token_chars = common_token_to_piece(context, new_token_id);
+    // Stop on ChatML / GPT end markers that some Qwen GGUFs emit outside EOG.
+    if (new_token_chars.find("<|im_end|>") != std::string::npos ||
+        new_token_chars.find("<|endoftext|>") != std::string::npos ||
+        new_token_chars.find("<|end|>") != std::string::npos) {
+        return nullptr;
+    }
     g_cached_token_chars += new_token_chars;
 
     jstring new_token;

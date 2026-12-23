@@ -31,7 +31,7 @@ class AletheiaOfflineEngineTest {
         assertTrue(prompt.contains("/no_think"))
         assertEquals(env.store.modelFile.absolutePath, env.runtime.loadedPaths.single().first)
         assertEquals(2048, env.runtime.loadedPaths.single().second)
-        assertEquals(220, env.runtime.maxTokens.single()) // iOS n_predict
+        assertEquals(AletheiaLlamaRuntime.DEFAULT_MAX_TOKENS, env.runtime.maxTokens.single())
     }
 
     @Test
@@ -51,7 +51,10 @@ class AletheiaOfflineEngineTest {
         engine(env, lowRam = true).answer("Explain crew rest", "en")
         engine(env, powerSave = true).answer("Explain crew rest", "en")
         assertEquals(listOf(1024, 1024), env.runtime.loadedPaths.map { it.second })
-        assertEquals(listOf(220, 128), env.runtime.maxTokens)
+        assertEquals(
+            listOf(AletheiaLlamaRuntime.DEFAULT_MAX_TOKENS, AletheiaLlamaRuntime.POWER_SAVE_MAX_TOKENS),
+            env.runtime.maxTokens
+        )
     }
 
     @Test
@@ -202,5 +205,15 @@ class AletheiaOfflineEngineTest {
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertFalse(env.store.isInstalled())
         assertTrue(env.runtime.loadedPaths.isEmpty())
+    }
+
+    @Test
+    fun systemPrompt_isShortAndDoesNotPullFtlLexicon() {
+        val en = AletheiaOfflineTexts.systemPrompt("en")
+        assertTrue(en.length < 500)
+        assertFalse(en.contains("FAR 117"))
+        assertFalse(en.contains("GACA"))
+        assertFalse(en.contains("Bible") || en.contains("Quran"))
+        assertTrue(en.contains("/no_think"))
     }
 }

@@ -20,7 +20,10 @@ object AletheiaAnswerFormatter {
     private val vendorNames = Regex(
         """(?i)\b(?:qwen[\w.-]*|groq|claude|anthropic|openai|chatgpt|gpt-?\d[\w.]*|gemini|llama\.cpp|llama[\w.-]*|gguf|hugging\s?face|aviationqa)\b"""
     )
-    private val CHAT_MARKERS = listOf("<|im_end|>", "<|im_start|>", "</think>", "<think>", "/no_think")
+    private val CHAT_MARKERS = listOf(
+        "<|im_end|>", "<|im_start|>", "<|endoftext|>", "<|end|>",
+        "</think>", "<think>", "/no_think"
+    )
     private val offlineStubWhileOnline = Regex(
         """(?is)(?:aviation/ftl\s+assistant\s+offline|switch\s+to\s+online|place\s+it\s+in\s+documents/models|temporary\s+faq)"""
     )
@@ -77,10 +80,26 @@ object AletheiaAnswerFormatter {
         text = text.trim().removePrefix("assistant").trim()
         if (text.isBlank()) return null
         // PR-4: never show aircraft registrations (HZ-/VP-) or MSN numbers to users.
-        val cleaned = sanitize(text, forOnline = false).let { FiltroMatricole.pulisci(it).first ?: it }
+        var cleaned = sanitize(text, forOnline = false).let { FiltroMatricole.pulisci(it).first ?: it }
+        cleaned = trimIncompleteTrailingSentence(cleaned)
         if (cleaned.isBlank() || cleaned == gracefulDegradedMessage(false)) return null
         if (looksLikeDecodeLoop(cleaned)) return null
         return cleaned
+    }
+
+    /**
+     * Drop a trailing fragment that was cut mid-sentence (no terminal punctuation and
+     * ends mid-word-ish). Prefer a slightly shorter complete answer over a stump.
+     */
+    internal fun trimIncompleteTrailingSentence(text: String): String {
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return trimmed
+        val last = trimmed.last()
+        if (last == '.' || last == '!' || last == '?' || last == ':' || last == '…') return trimmed
+        val parts = trimmed.split(Regex("(?<=[.!?])\\s+"))
+        if (parts.size < 2) return trimmed
+        val withoutLast = parts.dropLast(1).joinToString(" ").trim()
+        return withoutLast.ifBlank { trimmed }
     }
 
     /** True when one short line repeats so often the answer is a decode loop. */

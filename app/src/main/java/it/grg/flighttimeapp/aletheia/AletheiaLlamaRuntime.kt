@@ -156,9 +156,12 @@ class AletheiaLlamaRuntime private constructor() : AletheiaLocalRuntime {
         private const val TAG = "AletheiaLlama"
         const val DEFAULT_N_CTX = 2048
         const val LOW_RAM_N_CTX = 1024
-        /** iOS AIBox n_predict for the 1.5B. */
-        const val DEFAULT_MAX_TOKENS = 220
-        const val POWER_SAVE_MAX_TOKENS = 128
+        /**
+         * Max new tokens for the 1.5B. Raised from 220 so mid-sentence cuts are less common;
+         * unmeasured on-device quality — revert this commit alone if phone A/B regresses.
+         */
+        const val DEFAULT_MAX_TOKENS = 320
+        const val POWER_SAVE_MAX_TOKENS = 160
 
         /**
          * Absolute KV position at which generation stops: the prompt plus at most [maxTokens] new tokens
