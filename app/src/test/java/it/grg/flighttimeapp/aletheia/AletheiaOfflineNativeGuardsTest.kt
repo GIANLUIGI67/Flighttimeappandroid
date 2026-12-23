@@ -449,4 +449,41 @@ class AletheiaOfflineNativeGuardsTest {
         assertTrue(withNow.contains("Sectors/legs planned: 2"))
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(withNow))
     }
+
+    @Test
+    fun threeTurn_reportCorrectionThenCurrent_usesCorrectedStart() {
+        val root = "GACA, report time 08:00, now 10:00 or 11:00, 2 sectors"
+        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
+        val afterReport = AletheiaOfflineNativeGuards.reply(
+            "Report time 09:00",
+            "en",
+            listOf(root)
+        )!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(afterReport))
+        val done = AletheiaOfflineNativeGuards.reply(
+            "Now 11:00",
+            "en",
+            listOf(root, "Report time 09:00")
+        )!!
+        assertTrue(
+            "third turn must calculate from corrected 09:00, got:\n$done",
+            done.contains("09:00")
+        )
+        assertFalse(done.contains("Duty/report start: 08:00"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(done))
+    }
+
+    @Test
+    fun reportTimeWillBe_withCurrentTime_calculates() {
+        val a = AletheiaOfflineNativeGuards.reply(
+            "GACA, my report time will be 08:00, current time 11:00, 2 sectors",
+            "en"
+        )!!
+        assertTrue(
+            "report time will be 08:00 must be recognized, got:\n$a",
+            a.contains("08:00")
+        )
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+    }
 }

@@ -209,21 +209,122 @@ object AletheiaOfflineNativeGuards {
             .format(start.first, start.second)
     }
 
+    private val CURRENT_ALT_PHRASE = Regex(
+        """\b(?:now|current(?:\s*time)?|adesso|ora(?:\s+attuale)?|ora(?=\s*\d))\b[\s:=]*\d[\d:.apm\s]*(?:\s*(?:or|oppure|/)\s*\d[\d:.apm\s]*)?""",
+        RegexOption.IGNORE_CASE
+    )
+
     /**
-     * When the prior turn left start/current ambiguous ("09:00 or 07:00") and the user
-     * replies with a single clock, rebuild a clean duty prompt instead of merging or-alts.
+     * Rebuild a clean duty prompt from the initiating request plus later field corrections,
+     * so multi-turn clarifications do not reintroduce conflicting or-alts from history.
      */
     private fun resolveAmbiguousFieldClarification(
         current: String,
         previousUserQuestions: List<String>
     ): String? {
         if (!calculatorFieldFragment(current)) return null
-        val prior = previousUserQuestions.lastOrNull() ?: return null
-        val base = parseDutyInput(prior.lowercase())
-        val clar = parseDutyInput(current.lowercase())
-        val reg = base.regulation ?: return null
-        val sectors = base.sectors ?: return null
-        if ("num_sectors" in base.issues || "regulation" in base.issues) return null
+        val history = previousUserQuestions.takeLast(6)
+        if (history.isEmpty()) return null
+
+        val initIdx = history.indexOfLast {
+            val p = parseDutyInput(it.lowercase())
+            p.regulation != null && p.sectors != null &&
+                "regulation" !in p.issues && "num_sectors" !in p.issues
+        }
+        if (initIdx < 0) return null
+
+        var regulation: String? = null
+        var sectors: Int? = null
+        var startMinutes: Int? = null
+        var currentMinutes: Int? = null
+        var startIssue = false
+        var currentIssue = false
+        var currentAltText: String? = null
+
+        fun apply(msg: String, clarification: Boolean) {
+            val p = parseDutyInput(msg.lowercase())
+            val labeledStart = Regex("""\b(?:$REPORT_CLOCK_CUE|start|inizio)\b""")
+                .containsMatchIn(msg.lowercase())
+            val labeledCurrent = Regex(
+                """\b(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?=\s*[:=]?\s*\d))\b"""
+            ).containsMatchIn(msg.lowercase())
+
+            if (!clarification) {
+                regulation = p.regulation
+                sectors = p.sectors
+                when {
+                    p.startMinutes != null && "start" !in p.issues -> {
+                        startMinutes = p.startMinutes
+                        startIssue = false
+                    }
+                    "start" in p.issues -> {
+                        startMinutes = null
+                        startIssue = true
+                    }
+                }
+                when {
+                    p.currentMinutes != null && "current" !in p.issues -> {
+                        currentMinutes = p.currentMinutes
+                        currentIssue = false
+                        currentAltText = null
+                    }
+                    "current" in p.issues -> {
+                        currentMinutes = null
+                        currentIssue = true
+                        currentAltText = CURRENT_ALT_PHRASE.find(msg)?.value
+                    }
+                }
+                return
+            }
+
+            if (p.startMinutes != null && "start" !in p.issues && labeledStart) {
+                startMinutes = p.startMinutes
+                startIssue = false
+            } else if (
+                startIssue &&
+                !labeledCurrent &&
+                p.startMinutes != null &&
+                "start" !in p.issues &&
+                p.currentMinutes == null &&
+                p.sectors == null &&
+                p.regulation == null
+            ) {
+                // Bare "07:00" answering which report time applies.
+                startMinutes = p.startMinutes
+                startIssue = false
+            }
+            if (p.currentMinutes != null && "current" !in p.issues && labeledCurrent) {
+                currentMinutes = p.currentMinutes
+                currentIssue = false
+                currentAltText = null
+            } else if (
+                currentIssue &&
+                !startIssue &&
+                !labeledStart &&
+                !labeledCurrent &&
+                p.startMinutes != null &&
+                "start" !in p.issues &&
+                p.currentMinutes == null &&
+                p.sectors == null &&
+                p.regulation == null &&
+                startMinutes != null
+            ) {
+                // Bare clock answering a pending current-time clarification.
+                currentMinutes = p.startMinutes
+                currentIssue = false
+                currentAltText = null
+            }
+        }
+
+        apply(history[initIdx], clarification = false)
+        for (i in initIdx + 1 until history.size) apply(history[i], clarification = true)
+        val beforeStart = startMinutes
+        val beforeCurrent = currentMinutes
+        val beforeCurrentIssue = currentIssue
+        apply(current, clarification = true)
+
+        val reg = regulation ?: return null
+        val sectorCount = sectors ?: return null
         val label = when (reg) {
             "gaca" -> "GACA"
             "easa" -> "EASA FTL"
@@ -231,68 +332,26 @@ object AletheiaOfflineNativeGuards {
             else -> return null
         }
 
-        val labeledStartCue = Regex(
-            """\b(?:$REPORT_CLOCK_CUE|start|inizio)\b"""
-        ).containsMatchIn(current.lowercase())
+        val changed = startMinutes != beforeStart ||
+            currentMinutes != beforeCurrent ||
+            currentIssue != beforeCurrentIssue
+        if (!changed) return null
 
-        val labeledCurrentCue = Regex(
-            """\b(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?=\s*[:=]?\s*\d))\b"""
-        ).containsMatchIn(current.lowercase())
-
-        val clarifiesStart = clar.startMinutes != null &&
-            "start" !in clar.issues &&
-            clar.sectors == null &&
-            clar.regulation == null &&
-            (
-                base.startMinutes == null ||
-                    "start" in base.issues ||
-                    // Explicit report/start correction after a complete prior calc.
-                    labeledStartCue
-                )
-
-        val clarifiesCurrent = clar.currentMinutes != null &&
-            "current" !in clar.issues &&
-            clar.startMinutes == null &&
-            clar.sectors == null &&
-            clar.regulation == null &&
-            labeledCurrentCue &&
-            (base.currentMinutes == null || "current" in base.issues) &&
-            base.startMinutes != null &&
-            "start" !in base.issues
-
-        // Bare "07:00" → current only when the calculator asked to clarify current time.
-        val bareClockAsCurrent = !clarifiesStart &&
-            !labeledStartCue &&
-            !labeledCurrentCue &&
-            clar.startMinutes != null &&
-            "start" !in clar.issues &&
-            clar.currentMinutes == null &&
-            clar.sectors == null &&
-            clar.regulation == null &&
-            base.startMinutes != null &&
-            "start" !in base.issues &&
-            "current" in base.issues
-
-        return when {
-            clarifiesStart -> {
-                val start = clar.start!!
-                val basePrompt = "$label, report time %02d:%02d local, total $sectors sectors"
-                    .format(start.first, start.second)
-                if ("current" !in base.issues) return basePrompt
-                // Keep pending current-time alternatives from the prior turn.
-                val currentBit = Regex(
-                    """\b(?:now|current(?:\s*time)?|adesso|ora(?:\s+attuale)?|ora(?=\s*\d))\b[\s:=]*\d[\d:.apm\s]*(?:\s*(?:or|oppure|/)\s*\d[\d:.apm\s]*)?""",
-                    RegexOption.IGNORE_CASE
-                ).find(prior)?.value
-                if (currentBit != null) "$basePrompt, $currentBit" else "$basePrompt, current time 00:00 or 00:01"
-            }
-            clarifiesCurrent || bareClockAsCurrent -> {
-                val start = base.start!!
-                val now = if (clarifiesCurrent) clar.current!! else clar.start!!
-                "$label, report time %02d:%02d local, current time %02d:%02d, total $sectors sectors"
-                    .format(start.first, start.second, now.first, now.second)
-            }
-            else -> null
+        if (startIssue || startMinutes == null) return null
+        val startH = startMinutes!! / 60
+        val startM = startMinutes!! % 60
+        val basePrompt = "$label, report time %02d:%02d local, total $sectorCount sectors"
+            .format(startH, startM)
+        if (currentIssue) {
+            val bit = currentAltText ?: "current time 00:00 or 00:01"
+            return "$basePrompt, $bit"
+        }
+        return if (currentMinutes != null) {
+            val nowH = currentMinutes!! / 60
+            val nowM = currentMinutes!! % 60
+            "$basePrompt, current time %02d:%02d".format(nowH, nowM)
+        } else {
+            basePrompt
         }
     }
 
@@ -423,8 +482,8 @@ object AletheiaOfflineNativeGuards {
         """(?:(?:planned\s+)?(?:finish|end)|landing|arrival|arrivo|fine|termine)"""
     private val DUTY_SECTOR_LABEL =
         """(?:sectors?|segments?|seg|legs?|flights?|tratt[ae]|tapp[ae]|settor[ei])"""
-    // Allow compounds such as "time was" / "time at".
-    private val DUTY_SEPARATOR = """\s*(?:(?:time|at|alle|is|was|ore)\s+)*[:=]?\s*"""
+    // Allow compounds such as "time was" / "time will be" / "time at".
+    private val DUTY_SEPARATOR = """\s*(?:(?:time|at|alle|is|was|ore|will|be)\s+)*[:=]?\s*"""
     /** Report-clock cue for intent/routing: "report time" / "report at", not "report on …". */
     private val REPORT_CLOCK_CUE = """report(?:ing)?\s*(?:time|at)"""
     private val DUTY_QUANTITY = Regex(
