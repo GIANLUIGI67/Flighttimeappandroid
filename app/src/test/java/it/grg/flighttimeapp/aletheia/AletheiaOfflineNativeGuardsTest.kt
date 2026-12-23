@@ -631,4 +631,119 @@ class AletheiaOfflineNativeGuardsTest {
             AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bare)
         )
     }
+
+    @Test
+    fun clarifyingOnlyCurrent_doesNotConfirmUnpickedReportAlt() {
+        // Devin 5036969798: startAltText must not collapse "08:00 or report time 09:00" to 08:00.
+        val root =
+            "GACA, report time 08:00 or report time 09:00, now 10:00 or 11:00, 2 sectors"
+        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
+        val nowOnly = AletheiaOfflineNativeGuards.reply("Now 11:00", "en", listOf(root))!!
+        assertFalse(
+            "picking only current must still ask which report time, got:\n$nowOnly",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(nowOnly)
+        )
+        assertFalse(
+            "must not treat unconfirmed 08:00 as report start, got:\n$nowOnly",
+            nowOnly.contains("Duty/report start: 08:00")
+        )
+        assertTrue(
+            nowOnly.contains("report", ignoreCase = true) ||
+                nowOnly.contains("start", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun definitionAsk_doesNotStealRegulationFromDutyPlan() {
+        // Devin 5036969951: "What is EASA?" must not rewrite a GACA plan.
+        val root = "GACA, report time 08:00, 2 sectors"
+        val first = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
+        assertTrue(first.contains("Regulation: GACA"))
+        val def = AletheiaOfflineNativeGuards.reply(
+            "What is EASA?",
+            "en",
+            listOf(root)
+        )
+        assertTrue(
+            "definition ask must not become a duty calc, got:\n$def",
+            def == null || !def.contains("Regulation: EASA")
+        )
+        val corrected = AletheiaOfflineNativeGuards.reply(
+            "Report time 09:00",
+            "en",
+            listOf(root, "What is EASA?")
+        )!!
+        assertTrue(
+            "report correction after definition must stay on GACA, got:\n$corrected",
+            corrected.contains("Regulation: GACA")
+        )
+        assertFalse(corrected.contains("Regulation: EASA"))
+        assertTrue(corrected.contains("09:00"))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(corrected))
+    }
+
+    @Test
+    fun bareClockAmbiguity_isNotStickyAcrossLaterLabeledClocks() {
+        // Devin 5036970092: bareBothAmbiguous must not survive after labeled clocks arrive.
+        val root = "GACA, report time 08:00 or 09:00, current time 10:00 or 11:00, 2 sectors"
+        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
+        val bare = AletheiaOfflineNativeGuards.reply("11:00", "en", listOf(root))!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bare))
+        val labeled = AletheiaOfflineNativeGuards.reply(
+            "Report time 09:00, now 11:00",
+            "en",
+            listOf(root, "11:00")
+        )!!
+        assertTrue(
+            "labeled clocks after bare ambiguity must complete, got:\n$labeled",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(labeled)
+        )
+        assertTrue(labeled.contains("09:00"))
+        assertTrue(labeled.contains("Regulation: GACA"))
+    }
+
+    @Test
+    fun dutyStartOrAlternatives_isFieldFragment_notNewDutyRequest() {
+        // Devin 5036970295: "Duty start 09:00 or 10:00" must keep GACA + sectors.
+        val root = "GACA, report time 08:00, 2 sectors"
+        val first = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
+        val alts = AletheiaOfflineNativeGuards.reply(
+            "Duty start 09:00 or 10:00",
+            "en",
+            listOf(root)
+        )!!
+        assertFalse(
+            "or-alts for duty start must ask which time, got:\n$alts",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(alts)
+        )
+        assertFalse(
+            "must not drop regulation/sectors and re-ask them, got:\n$alts",
+            alts.contains("regulation", ignoreCase = true) &&
+                alts.contains("sector", ignoreCase = true) &&
+                !alts.contains("GACA")
+        )
+        // Prefer: still mentions GACA context or only asks for start (not regulation+sectors).
+        assertFalse(
+            "must not ask for regulation as if this were a new duty, got:\n$alts",
+            alts.lowercase().contains("to complete the calculation i still need") &&
+                alts.lowercase().contains("regulation")
+        )
+        val picked = AletheiaOfflineNativeGuards.reply(
+            "Duty start 10:00",
+            "en",
+            listOf(root, "Duty start 09:00 or 10:00")
+        )!!
+        assertTrue(
+            "picking duty start 10:00 must recalculate GACA 2-sector plan, got:\n$picked",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(picked)
+        )
+        assertTrue(picked.contains("Regulation: GACA"))
+        assertTrue(picked.contains("10:00"))
+        assertTrue(picked.contains("Sectors/legs planned: 2"))
+        assertFalse(picked.contains("Duty/report start: 08:00"))
+    }
 }
