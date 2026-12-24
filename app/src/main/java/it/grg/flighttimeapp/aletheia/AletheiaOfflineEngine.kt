@@ -152,7 +152,11 @@ class AletheiaOfflineEngine(
                 ?: trimmed.trim().take(120)
             val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
             session.rememberPendingBlocking(isolatedWords, recognizedFactor = recognized)
-            session.markPendingBlockingCited()
+            // R12 rule 4 / alone dh: recognized factors need rewrite-after-cite — do not mark
+            // cited on the isolated refuse. Unrecognized soft pending may be cited here.
+            if (!recognized) {
+                session.markPendingBlockingCited()
+            }
             val lang = promptLangEarly
             val cite = if (lang == "it") {
                 "Ho preso nota di \"$isolatedWords\", ma offline quel caso non è coperto e non lo uso nel calcolo. " +

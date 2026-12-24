@@ -119,6 +119,49 @@ class AletheiaDutySession {
         private set
 
     /**
+     * R12: outcome of each pilot message since the turn opened / last clear.
+     * Only [MessageUseOutcome.FULLY_USED] may be omitted from the summary; all others
+     * are cited whole (digits included).
+     */
+    enum class MessageUseOutcome {
+        FULLY_USED,
+        PARTIALLY_USED,
+        UNUSED,
+        REPLACED
+    }
+
+    data class TrackedPilotMessage(
+        val text: String,
+        val outcome: MessageUseOutcome
+    )
+
+    @Volatile
+    var trackedPilotMessages: List<TrackedPilotMessage> = emptyList()
+        private set
+
+    /**
+     * R12: visible field replacements («Hai corretto: settori 3 -> 2»).
+     * Cleared with the session.
+     */
+    data class FieldCorrection(
+        val field: String,
+        val from: Int,
+        val to: Int
+    )
+
+    @Volatile
+    var fieldCorrections: List<FieldCorrection> = emptyList()
+        private set
+
+    /**
+     * R12-S1: latest turn had a relative sector increment that was not a complete
+     * instruction (day word, question, leftover) — block confirm until an absolute total.
+     */
+    @Volatile
+    var incompleteRelativeSectorBlock: Boolean = false
+        private set
+
+    /**
      * R11 / D89: words-ack dismissed unrecognized pending for confirmability, but the
      * cited word memory in [pendingBlockingNote] must remain until clear / new duty.
      */
@@ -174,6 +217,9 @@ class AletheiaDutySession {
         pendingBlockingWordsAcked = false
         priorUnusedMessages = emptyList()
         priorUnusedCited = false
+        trackedPilotMessages = emptyList()
+        fieldCorrections = emptyList()
+        incompleteRelativeSectorBlock = false
         lastAskedField = AskedField.NONE
         lastEmittedDutyFingerprint = null
         lastClearReason = reason
@@ -227,8 +273,10 @@ class AletheiaDutySession {
         wordsAckSummary = null
         ignorePriorDutyHistory = true
         priorUnassignedNote = null
+        incompleteRelativeSectorBlock = false
+        fieldCorrections = emptyList()
         lastAskedField = AskedField.NONE
-        // unansweredAsideNote / pendingBlockingNote / priorUnusedMessages intentionally kept
+        // unansweredAsideNote / pendingBlockingNote / priorUnusedMessages / tracked intentionally kept
     }
 
     fun arm(summary: PendingSummary) {
@@ -317,10 +365,62 @@ class AletheiaDutySession {
         if (priorUnusedMessages.any { it.equals(trimmed, ignoreCase = true) }) return
         priorUnusedMessages = priorUnusedMessages + trimmed
         priorUnusedCited = false
+        recordPilotMessage(trimmed, MessageUseOutcome.UNUSED)
     }
 
     fun markPriorUnusedCited() {
         if (priorUnusedMessages.isNotEmpty()) priorUnusedCited = true
+    }
+
+    /** R12: register / update the outcome of a pilot message in this turn. */
+    fun recordPilotMessage(message: String?, outcome: MessageUseOutcome) {
+        val trimmed = message?.trim().orEmpty()
+        if (trimmed.isEmpty()) return
+        val existing = trackedPilotMessages.indexOfFirst { it.text.equals(trimmed, ignoreCase = true) }
+        if (existing >= 0) {
+            val prev = trackedPilotMessages[existing]
+            // Never downgrade REPLACED / PARTIALLY_USED to FULLY_USED.
+            val next = when {
+                prev.outcome == MessageUseOutcome.REPLACED -> MessageUseOutcome.REPLACED
+                outcome == MessageUseOutcome.REPLACED -> MessageUseOutcome.REPLACED
+                prev.outcome == MessageUseOutcome.PARTIALLY_USED &&
+                    outcome == MessageUseOutcome.FULLY_USED -> MessageUseOutcome.PARTIALLY_USED
+                outcome.ordinal > prev.outcome.ordinal &&
+                    prev.outcome != MessageUseOutcome.FULLY_USED -> outcome
+                prev.outcome == MessageUseOutcome.FULLY_USED -> outcome
+                else -> prev.outcome
+            }
+            if (next != prev.outcome) {
+                trackedPilotMessages = trackedPilotMessages.toMutableList().also {
+                    it[existing] = TrackedPilotMessage(prev.text, next)
+                }
+            }
+            return
+        }
+        trackedPilotMessages = trackedPilotMessages + TrackedPilotMessage(trimmed, outcome)
+    }
+
+    fun markPilotMessageReplaced(message: String?) {
+        recordPilotMessage(message, MessageUseOutcome.REPLACED)
+        rememberPriorUnusedMessage(message)
+    }
+
+    fun recordSectorCorrection(from: Int, to: Int) {
+        if (from == to) return
+        if (fieldCorrections.any { it.field == "sectors" && it.from == from && it.to == to }) return
+        fieldCorrections = fieldCorrections + FieldCorrection("sectors", from, to)
+    }
+
+    fun setIncompleteRelativeSectorBlock(blocked: Boolean) {
+        incompleteRelativeSectorBlock = blocked
+    }
+
+    /** Messages that must appear whole in the summary (R12 rule 1). */
+    fun messagesRequiredInSummary(): List<String> {
+        val fromTracked = trackedPilotMessages
+            .filter { it.outcome != MessageUseOutcome.FULLY_USED }
+            .map { it.text }
+        return (fromTracked + priorUnusedMessages).distinct()
     }
 
     fun markPendingBlockingCited() {
