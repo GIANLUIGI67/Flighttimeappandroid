@@ -90,20 +90,19 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun anotherSector_followup_afterCompleteCalc() {
+        // R13: question does not change sectors — not confirmable; sectors stay 1; cite whole.
         val prior = listOf("I started duty at 1640,  Gaca regulation, 1 sector. What is my legality?")
         val first = dutyReply(prior[0], "en")!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
         assertTrue(first.contains("Sectors/legs planned: 1"))
 
-        val second = dutyReply(
-            "If they ask me to do another sector can I do it? Am I legal?",
-            "en",
-            prior
-        )!!
-        assertTrue(second, AletheiaOfflineNativeGuards.isCompleteDutyCalculation(second))
-        assertTrue(second.contains("Sectors/legs planned: 2"))
-        assertTrue(second.contains("16:40"))
-        assertTrue(second.contains("Regulation: GACA"))
+        val q = "If they ask me to do another sector can I do it? Am I legal?"
+        val second = dutyReply(q, "en", prior)!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(second))
+        assertTrue(second.contains("16:40") || second.contains("Sectors/legs: 1"))
+        assertTrue(second.contains(q) || second.contains("another sector"))
+        assertFalse(second.contains("Sectors/legs planned: 2"))
+        assertFalse(second.contains("Sectors/legs: 2") && second.contains("confirm", ignoreCase = true))
     }
 
     @Test
@@ -196,19 +195,22 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun anotherSectorTwiceInARow_stacks() {
+        // R13: questions do not change sectors — stay 2; questions cited whole.
         val historyRoot = "Gaca, report time 16:40 local, total 2 sectors"
         val firstAsk = "What if I add another sector?"
         val first = dutyReply(firstAsk, "en", listOf(historyRoot))!!
-        assertTrue(first.contains("Sectors/legs planned: 3"))
+        assertTrue(first.contains("Sectors/legs: 2") || first.contains("2"))
+        assertTrue(first.contains(firstAsk) || first.contains("another sector"))
+        assertFalse(first.contains("Sectors/legs planned: 3"))
+        val secondAsk = "can I do another sector?"
         val second = dutyReply(
-            "can I do another sector?",
+            secondAsk,
             "en",
             listOf(historyRoot, firstAsk)
         )!!
-        assertTrue(
-            "two another-sector asks in a row must stack to 4, got:\n$second",
-            second.contains("Sectors/legs planned: 4")
-        )
+        assertTrue(second.contains(secondAsk) || second.contains("another sector"))
+        assertFalse(second.contains("Sectors/legs planned: 4"))
+        assertFalse(second.contains("Sectors/legs: 4"))
     }
 
     @Test
@@ -242,20 +244,18 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun anotherSector_afterTwoCompleteCalcs_usesLatest() {
+        // R13: question does not change sectors — not confirmable; stay 2; cite whole.
         val history = listOf(
             "Gaca, report time 08:00 local, total 2 sectors",
             "Gaca, report time 16:40 local, total 2 sectors"
         )
-        val a = dutyReply(
-            "If they ask me to do another sector can I do it?",
-            "en",
-            history
-        )!!
-        assertTrue(
-            "must use latest 16:40 plan, got:\n$a",
-            a.contains("16:40") && a.contains("Sectors/legs planned: 3")
-        )
-        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+        val q = "If they ask me to do another sector can I do it?"
+        val a = dutyReply(q, "en", history)!!
+        assertTrue(a.contains("16:40"))
+        assertTrue(a.contains("Sectors/legs: 2") || a.contains("2"))
+        assertTrue(a.contains(q) || a.contains("another sector"))
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+        assertFalse(a.contains("Sectors/legs planned: 3"))
     }
 
     @Test
@@ -335,19 +335,20 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun cumulativeAnotherSector_afterThat_stacks() {
+        // R13: questions do not change sectors — stay 2; questions cited whole.
         val root = "Gaca, report time 16:40 local, total 2 sectors"
         val firstAsk = "What if I add another sector?"
         val first = dutyReply(firstAsk, "en", listOf(root))!!
-        assertTrue(first.contains("Sectors/legs planned: 3"))
+        assertTrue(first.contains(firstAsk) || first.contains("another sector"))
+        assertFalse(first.contains("Sectors/legs planned: 3"))
+        val secondAsk = "And after that, can I do another sector?"
         val second = dutyReply(
-            "And after that, can I do another sector?",
+            secondAsk,
             "en",
             listOf(root, firstAsk)
         )!!
-        assertTrue(
-            "cumulative ask must stack to 4 sectors, got:\n$second",
-            second.contains("Sectors/legs planned: 4")
-        )
+        assertTrue(second.contains(secondAsk) || second.contains("another sector"))
+        assertFalse(second.contains("Sectors/legs planned: 4"))
     }
 
     @Test

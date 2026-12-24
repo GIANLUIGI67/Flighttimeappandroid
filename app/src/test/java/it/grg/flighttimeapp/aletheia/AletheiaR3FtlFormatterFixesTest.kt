@@ -18,18 +18,23 @@ class AletheiaR3FtlFormatterFixesTest {
 
     @Test
     fun sectorBump_afterTotalFive_usesSixNotThree() {
+        // R13: question cites, sectors stay 5; absolute «6 sectors» then yields 6.
         val history = listOf(
             "EASA FTL, report time 06:00, 2 sectors",
             "total 5 sectors"
         )
-        val a = dutyReply(
-            "can I do another sector?",
-            "en",
-            history
+        val q = "can I do another sector?"
+        val asked = dutyReply(q, "en", history)!!
+        assertTrue(asked.contains(q) || asked.contains("another sector"))
+        assertTrue(
+            asked.contains("Sectors/legs: 5") || asked.contains("5")
         )
+        assertFalse(asked.contains("Sectors/legs planned: 6"))
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(asked))
+        val a = dutyReply("6 sectors", "en", history + q)
         assertNotNull(a)
         assertTrue(
-            "must use 6 sectors / 11h / 17:00 after total 5, got:\n$a",
+            "absolute 6 sectors after cited question, got:\n$a",
             a!!.contains("Sectors/legs planned: 6") &&
                 a.contains("11h") &&
                 a.contains("17:00")
@@ -78,37 +83,38 @@ class AletheiaR3FtlFormatterFixesTest {
 
     @Test
     fun sectorBump_repeatedAnotherAfterTotal_stacksFromTotal() {
+        // R13: questions after total 5 — sectors stay 5; questions cited.
         val history = listOf(
             "EASA FTL, report time 06:00, 2 sectors",
             "total 5 sectors",
             "can I do another sector?"
         )
-        val a = dutyReply(
-            "can I do another sector?",
-            "en",
-            history
-        )!!
-        assertTrue(
-            "two anothers after total 5 → 7 sectors, got:\n$a",
-            a.contains("Sectors/legs planned: 7")
-        )
+        val q = "can I do another sector?"
+        val a = dutyReply(q, "en", history)!!
+        assertTrue(a.contains(q) || a.contains("another sector"))
+        assertTrue(a.contains("5"))
+        assertFalse(a.contains("Sectors/legs planned: 7"))
+        assertFalse(a.contains("Sectors/legs: 7"))
     }
 
     @Test
     fun sectorBump_newCompletePlanAfterTotalsAndAnothers_usesNewPlan() {
+        // R13: after 08:00/3 plan, question cites (sectors 3); lone «another sector» → 4.
         val history = listOf(
             "EASA FTL, report time 06:00, 2 sectors",
             "total 5 sectors",
             "can I do another sector?",
             "EASA FTL, report time 08:00, 3 sectors"
         )
-        val a = dutyReply(
-            "can I do another sector?",
-            "en",
-            history
-        )!!
+        val q = "can I do another sector?"
+        val asked = dutyReply(q, "en", history)!!
+        assertTrue(asked.contains("08:00"))
+        assertTrue(asked.contains(q) || asked.contains("another sector"))
+        assertTrue(asked.contains("Sectors/legs: 3") || asked.contains("3"))
+        assertFalse(asked.contains("Sectors/legs planned: 4"))
+        val a = dutyReply("another sector", "en", history + q)!!
         assertTrue(
-            "must use latest complete 08:00 / 3→4 plan, got:\n$a",
+            "lone another sector after cited question → 4, got:\n$a",
             a.contains("08:00") && a.contains("Sectors/legs planned: 4")
         )
         assertFalse(a.contains("06:00"))
@@ -116,17 +122,18 @@ class AletheiaR3FtlFormatterFixesTest {
 
     @Test
     fun sectorBump_italianTotalThenAltroSettore() {
+        // R13: question cites, sectors stay 5; absolute «6 settori» then yields 6.
         val history = listOf(
             "EASA FTL, ora di report 06:00, 2 settori",
             "totale 5 settori"
         )
-        val a = dutyReply(
-            "Posso fare un altro settore?",
-            "it",
-            history
-        )!!
+        val q = "Posso fare un altro settore?"
+        val asked = dutyReply(q, "it", history)!!
+        assertTrue(asked.contains(q) || asked.contains("altro settore"))
+        assertFalse(asked.contains("Settori/tratte pianificati: 6"))
+        val a = dutyReply("6 settori", "it", history + q)!!
         assertTrue(
-            "IT altro settore after totale 5 must be 6, got:\n$a",
+            "IT absolute 6 settori after cited question, got:\n$a",
             a.contains("Settori/tratte pianificati: 6")
         )
         assertTrue(a.contains("11h") && a.contains("17:00"))

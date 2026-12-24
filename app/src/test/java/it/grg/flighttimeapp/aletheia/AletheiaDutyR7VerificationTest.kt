@@ -25,6 +25,8 @@ class AletheiaDutyR7VerificationTest {
 
     @Test
     fun r7_1_factorBeforeData_blocksUntilRewriteAfterCite() = runBlocking {
+        // R13: cited=false after factor alone; true after first data; first data not
+        // confirmable; second rewrite confirmable.
         val id = "r7-1-before"
         val e = env()
         val factor = e.repo.sendOffline("equipaggio rinforzato", conversationId = id)
@@ -34,29 +36,35 @@ class AletheiaDutyR7VerificationTest {
         )
         val session = AletheiaDutySessions.forConversation(id)
         assertFalse(session.pendingBlockingNote.isNullOrBlank())
-        assertTrue(session.pendingBlockingCited)
+        assertFalse("factor alone must not mark cited yet", session.pendingBlockingCited)
 
         val data = e.repo.sendOffline(
             "EASA FTL inizio 06:20 3 settori",
             previousUserMessages = listOf("equipaggio rinforzato"),
             conversationId = id
         )
-        // Cited on the factor turn → complete rewrite after cite may arm, but memory remains.
         assertTrue(
             data.answer.contains("equipaggio") || data.answer.contains("rinforzato") ||
                 data.answer.lowercase().contains("non considerato") ||
                 data.answer.lowercase().contains("not considered") ||
                 data.answer.contains("in sospeso") || data.answer.contains("pending")
         )
+        assertTrue("first data must cite the factor", session.pendingBlockingCited)
+        assertFalse("first data must not be confirmable", data.awaitingDutyConfirm)
         assertFalse(session.pendingBlockingNote.isNullOrBlank())
-        if (data.awaitingDutyConfirm) {
-            val calc = e.repo.confirmDutyOffline(
-                data.dutySummaryFingerprint!!,
-                conversationId = id
-            )
-            assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.answer))
-            assertFalse(session.pendingBlockingNote.isNullOrBlank())
-        }
+
+        val rewrite = e.repo.sendOffline(
+            "EASA FTL inizio 06:20 3 settori",
+            previousUserMessages = listOf(
+                "equipaggio rinforzato",
+                "EASA FTL inizio 06:20 3 settori"
+            ),
+            conversationId = id
+        )
+        assertTrue("second rewrite after cite must be confirmable", rewrite.awaitingDutyConfirm)
+        assertTrue(
+            rewrite.answer.contains("equipaggio") || rewrite.answer.contains("rinforzato")
+        )
     }
 
     @Test

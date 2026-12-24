@@ -152,9 +152,17 @@ class AletheiaOfflineEngine(
                 ?: trimmed.trim().take(120)
             val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
             session.rememberPendingBlocking(isolatedWords, recognizedFactor = recognized)
-            // R12 rule 4 / alone dh: recognized factors need rewrite-after-cite — do not mark
-            // cited on the isolated refuse. Unrecognized soft pending may be cited here.
-            if (!recognized) {
+            // R13.6 / R12: factor-before-data stays uncited (first duty cites, second confirms).
+            // Factor-after-data: this reply already cites the factor words → mark cited so the
+            // first clean rewrite unlocks. Soft unrecognized always marked cited here.
+            val priorHadDuty = previousUserMessages.any { msg ->
+                val low = msg.lowercase()
+                Regex("""\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl)\b""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(low) ||
+                    Regex("""\b(?:sectors?|legs?|settori|tratte)\b""", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(low)
+            }
+            if (!recognized || priorHadDuty) {
                 session.markPendingBlockingCited()
             }
             val lang = promptLangEarly

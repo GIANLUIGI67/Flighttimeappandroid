@@ -150,13 +150,19 @@ class AletheiaOfflineEngineTest {
         )
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(confirm.text))
         assertTrue(confirm.text.contains("Sectors/legs planned: 1"))
+        // R13: question does not change sectors — not confirmable; sectors stay 1; cite whole.
+        val q = "If they ask me to do another sector can I do it? Am I legal?"
         val second = engine(env).answer(
-            "If they ask me to do another sector can I do it? Am I legal?",
+            q,
             "en",
             listOf("I started duty at 1640,  Gaca regulation, 1 sector. What is my legality?")
         )
         assertEquals(AletheiaEngine.DETERMINISTIC, second.engine)
-        assertTrue(second.awaitingDutyConfirm || second.text.contains("2"))
+        assertFalse(second.awaitingDutyConfirm)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(second.text))
+        assertTrue(second.text.contains("1") || second.text.contains("Sectors/legs: 1"))
+        assertTrue(second.text.contains(q) || second.text.contains("another sector"))
+        assertFalse(second.text.contains("Sectors/legs: 2") && second.awaitingDutyConfirm)
         assertTrue(env.runtime.prompts.isEmpty())
     }
 

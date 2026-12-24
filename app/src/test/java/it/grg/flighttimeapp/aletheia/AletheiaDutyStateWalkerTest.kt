@@ -84,12 +84,25 @@ class AletheiaDutyStateWalkerTest {
 
     @Test
     fun italianAnziReportThenAltroSettore() {
+        // R13: a question does not change sectors — cite whole; sectors stay 2.
         val history = listOf(
             "EASA FTL, report time 06:00, 2 settori",
             "anzi report alle 07:00"
         )
-        val a = dutyReply("posso fare un altro settore?", "it", history)
-        assertCalc(a, expectFromTable("easa", 7, 0, 3), lang = "it")
+        val q = "posso fare un altro settore?"
+        val a = dutyReply(q, "it", history)!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+        assertTrue(a.contains("07:00"))
+        assertTrue(
+            a.contains("Numero di settori/tratte: 2") || a.contains("2 settori") ||
+                a.contains("settori: 2") || a.contains("Settori/tratte pianificati: 2").not()
+        )
+        assertTrue(
+            "question must be cited whole:\n$a",
+            a.contains(q) || a.contains("posso fare un altro settore")
+        )
+        assertFalse(a.contains("Settori/tratte pianificati: 3"))
+        assertFalse(a.contains("Numero di settori/tratte: 3"))
     }
 
     @Test
@@ -104,12 +117,23 @@ class AletheiaDutyStateWalkerTest {
 
     @Test
     fun incrementThenReport_keepsIncrementedSectors() {
+        // R13: question does not bump sectors — stay 2; question cited whole (summary, not calc).
+        val q = "can I do another sector?"
+        AletheiaDutySessions.clearAll()
+        val session = AletheiaDutySessions.forConversation("walker-incr-report")
         val history = listOf(
             "EASA FTL, report time 06:00, 2 sectors",
-            "can I do another sector?"
+            q
         )
-        val a = dutyReply("report 18:00", "en", history)
-        assertCalc(a, expectFromTable("easa", 18, 0, 3))
+        val a = AletheiaOfflineNativeGuards.replyDetailed("report 18:00", "en", history, session)!!.text
+        assertTrue(a.contains("18:00"))
+        assertTrue(
+            a.contains("Sectors/legs: 2") || a.contains("Sectors/legs planned: 2")
+        )
+        assertTrue(a.contains(q) || a.contains("another sector"))
+        assertFalse(a.contains("Sectors/legs planned: 3"))
+        assertFalse(a.contains("Sectors/legs: 3"))
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
     }
 
     @Test
@@ -190,14 +214,17 @@ class AletheiaDutyStateWalkerTest {
             ),
             expectFromTable("far117", 8, 0, 2)
         )
-        assertCalc(
-            dutyReply(
-                "can I do another sector?",
-                "en",
-                listOf("GACA, report time 16:40 local, total 2 sectors", "report 15:00")
-            ),
-            expectFromTable("gaca", 15, 0, 3)
-        )
+        // R13: question does not bump sectors — stay 2; question cited whole.
+        val q = "can I do another sector?"
+        val a = dutyReply(
+            q,
+            "en",
+            listOf("GACA, report time 16:40 local, total 2 sectors", "report 15:00")
+        )!!
+        assertTrue(a.contains("15:00"))
+        assertTrue(a.contains("Sectors/legs: 2") || a.contains("Sectors/legs planned: 2"))
+        assertTrue(a.contains(q) || a.contains("another sector"))
+        assertFalse(a.contains("Sectors/legs planned: 3"))
     }
 
     @Test

@@ -140,17 +140,22 @@ class AletheiaDutySession {
         private set
 
     /**
-     * R12: visible field replacements («Hai corretto: settori 3 -> 2»).
-     * Cleared with the session.
+     * R12/R13: visible field replacements («Hai corretto: settori 3 -> 2»,
+     * «You changed: report 07:10 -> 08:00»). Cleared with the session.
      */
     data class FieldCorrection(
         val field: String,
-        val from: Int,
-        val to: Int
+        val fromDisplay: String,
+        val toDisplay: String
     )
 
     @Volatile
     var fieldCorrections: List<FieldCorrection> = emptyList()
+        private set
+
+    /** True after a summary cited [priorUnassignedNote]. */
+    @Volatile
+    var priorUnassignedCited: Boolean = false
         private set
 
     /**
@@ -211,6 +216,7 @@ class AletheiaDutySession {
         ignorePriorDutyHistory = false
         unansweredAsideNote = null
         priorUnassignedNote = null
+        priorUnassignedCited = false
         pendingBlockingNote = null
         pendingBlockingCited = false
         pendingBlockingIsRecognizedFactor = false
@@ -273,6 +279,7 @@ class AletheiaDutySession {
         wordsAckSummary = null
         ignorePriorDutyHistory = true
         priorUnassignedNote = null
+        priorUnassignedCited = false
         incompleteRelativeSectorBlock = false
         fieldCorrections = emptyList()
         lastAskedField = AskedField.NONE
@@ -322,11 +329,56 @@ class AletheiaDutySession {
     }
 
     fun rememberPriorUnassigned(note: String?) {
-        if (!note.isNullOrBlank()) priorUnassignedNote = note
+        if (note.isNullOrBlank()) return
+        val prev = priorUnassignedNote
+        priorUnassignedNote = note
+        // Re-folding the same conversation must not reset citation (R13-D5).
+        // Only new/expanded unassigned content requires citing again.
+        if (prev.isNullOrBlank() || !note.contains(prev) && prev != note) {
+            priorUnassignedCited = false
+        }
     }
 
     fun clearPriorUnassigned() {
         priorUnassignedNote = null
+        priorUnassignedCited = false
+    }
+
+    /**
+     * Drop tokens that were later applied as start/current/sectors. Does not reset
+     * [priorUnassignedCited] — absorption is not a new unassigned event.
+     */
+    fun stripPriorUnassignedTokens(tokensToDrop: Collection<String>) {
+        if (tokensToDrop.isEmpty()) return
+        val note = priorUnassignedNote ?: return
+        val drop = tokensToDrop.map { it.lowercase() }.toSet()
+        val kept = note.split(Regex("""\s+"""))
+            .filter { it.isNotEmpty() }
+            .filter { it.lowercase() !in drop }
+        if (kept.isEmpty()) {
+            priorUnassignedNote = null
+            // Absorbed fully — citation no longer needed as a gate.
+            priorUnassignedCited = false
+        } else {
+            priorUnassignedNote = kept.joinToString(" ")
+        }
+    }
+
+    fun markPriorUnassignedCited() {
+        if (!priorUnassignedNote.isNullOrBlank()) priorUnassignedCited = true
+    }
+
+    /**
+     * Bare clock/digit that was later applied as a field is no longer "unused" for
+     * confirm gates — mark [MessageUseOutcome.FULLY_USED] and drop from [priorUnusedMessages].
+     */
+    fun markPriorMessageFullyUsed(message: String?) {
+        val trimmed = message?.trim().orEmpty()
+        if (trimmed.isEmpty()) return
+        recordPilotMessage(trimmed, MessageUseOutcome.FULLY_USED)
+        priorUnusedMessages = priorUnusedMessages.filterNot {
+            it.equals(trimmed, ignoreCase = true)
+        }
     }
 
     /**
@@ -362,7 +414,11 @@ class AletheiaDutySession {
     fun rememberPriorUnusedMessage(message: String?) {
         val trimmed = message?.trim().orEmpty()
         if (trimmed.isEmpty()) return
-        if (priorUnusedMessages.any { it.equals(trimmed, ignoreCase = true) }) return
+        if (priorUnusedMessages.any { it.equals(trimmed, ignoreCase = true) }) {
+            // Already registered — keep citation state (re-fold must not disarm R13-D5).
+            recordPilotMessage(trimmed, MessageUseOutcome.UNUSED)
+            return
+        }
         priorUnusedMessages = priorUnusedMessages + trimmed
         priorUnusedCited = false
         recordPilotMessage(trimmed, MessageUseOutcome.UNUSED)
@@ -407,8 +463,42 @@ class AletheiaDutySession {
 
     fun recordSectorCorrection(from: Int, to: Int) {
         if (from == to) return
-        if (fieldCorrections.any { it.field == "sectors" && it.from == from && it.to == to }) return
-        fieldCorrections = fieldCorrections + FieldCorrection("sectors", from, to)
+        val fromD = from.toString()
+        val toD = to.toString()
+        if (fieldCorrections.any {
+                it.field == "sectors" && it.fromDisplay == fromD && it.toDisplay == toD
+            }
+        ) {
+            return
+        }
+        fieldCorrections = fieldCorrections + FieldCorrection("sectors", fromD, toD)
+    }
+
+    fun recordStartCorrection(fromMinutes: Int, toMinutes: Int) {
+        if (fromMinutes == toMinutes) return
+        fun fmt(m: Int) = "%02d:%02d".format(m / 60, m % 60)
+        val fromD = fmt(fromMinutes)
+        val toD = fmt(toMinutes)
+        if (fieldCorrections.any {
+                it.field == "start" && it.fromDisplay == fromD && it.toDisplay == toD
+            }
+        ) {
+            return
+        }
+        fieldCorrections = fieldCorrections + FieldCorrection("start", fromD, toD)
+    }
+
+    fun recordRegulationCorrection(from: String, to: String) {
+        if (from.equals(to, ignoreCase = true)) return
+        if (fieldCorrections.any {
+                it.field == "regulation" &&
+                    it.fromDisplay.equals(from, ignoreCase = true) &&
+                    it.toDisplay.equals(to, ignoreCase = true)
+            }
+        ) {
+            return
+        }
+        fieldCorrections = fieldCorrections + FieldCorrection("regulation", from, to)
     }
 
     fun setIncompleteRelativeSectorBlock(blocked: Boolean) {

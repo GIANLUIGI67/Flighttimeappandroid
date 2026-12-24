@@ -166,31 +166,47 @@ class AletheiaDutyWholeMessageTest {
 
     @Test
     fun anotherDutyWithFullFields_sameTurn_calculates() {
+        // R13: «tomorrow» stays unrecognized — summary right data, not confirmable before
+        // words-ack tap; confirmable after tap; calculate only after confirm.
+        AletheiaDutySessions.clearAll()
+        val session = AletheiaDutySessions.forConversation("wm-another-duty-full")
+        val prompt = "Another duty tomorrow: FAR 117, report 08:00, 4 sectors"
         val history = listOf("EASA FTL, report time 06:00, 2 sectors")
-        assertCalc(
-            dutyReply(
-                "Another duty tomorrow: FAR 117, report 08:00, 4 sectors",
-                "en",
-                history
-            ),
-            "far117",
-            8,
-            0,
-            4
+        val first = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", history, session)!!
+        assertTrue(first.text.contains("08:00"))
+        assertTrue(first.text.contains("4") && first.text.contains("FAR 117"))
+        assertTrue(
+            first.text.contains("tomorrow", ignoreCase = true) ||
+                first.awaitingWordsAck
         )
+        assertFalse(first.awaitingConfirm)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first.text))
+        assertTrue(first.awaitingWordsAck)
+        val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+            "en", first.fingerprint, session
+        )
+        assertTrue(ack.awaitingConfirm)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ack.text))
+        val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", history + prompt, session)!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
+        assertTrue(calc.text.contains("08:00"))
+        assertTrue(calc.text.contains("Sectors/legs planned: 4"))
     }
 
     @Test
     fun possoAggiungereUnAltraTratta_incrementsSector() {
+        // R13: question does not change sectors — stay 2; question cited whole.
+        val q = "posso aggiungere un altra tratta?"
         val history = listOf("EASA FTL, report time 06:00, 2 sectors")
-        assertCalc(
-            dutyReply("posso aggiungere un altra tratta?", "it", history),
-            "easa",
-            6,
-            0,
-            3,
-            lang = "it"
+        val a = dutyReply(q, "it", history)!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+        assertTrue(
+            a.contains("Numero di settori/tratte: 2") || a.contains("2 settori") ||
+                a.contains("Settori/tratte pianificati: 2").not()
         )
+        assertTrue(a.contains(q) || a.contains("posso aggiungere"))
+        assertFalse(a.contains("Numero di settori/tratte: 3"))
+        assertFalse(a.contains("Settori/tratte pianificati: 3"))
     }
 
     // ---- Generated: unknown words / extra times / extra numbers never yield a number ----
@@ -226,24 +242,32 @@ class AletheiaDutyWholeMessageTest {
 
     @Test
     fun invariant_anotherDutyFullPartialNone() {
+        // R13: «tomorrow» unrecognized — multi-turn full plan needs words-ack then confirm.
         val prior = listOf("EASA FTL, report time 06:00, 2 sectors")
+        AletheiaDutySessions.clearAll()
+        val session = AletheiaDutySessions.forConversation("wm-invariant-another")
+        val prompt = "Another duty tomorrow: GACA, report 10:00, 3 sectors"
+        val fullMulti = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", prior, session)!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(fullMulti.text))
+        assertTrue(fullMulti.text.contains("10:00"))
+        assertTrue(fullMulti.text.contains("3"))
+        assertTrue(fullMulti.awaitingWordsAck || fullMulti.text.contains("tomorrow", ignoreCase = true))
+        assertFalse(fullMulti.awaitingConfirm)
+        val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+            "en", fullMulti.fingerprint, session
+        )
+        assertTrue(ack.awaitingConfirm)
+        val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", prior + prompt, session)!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
+        assertTrue(calc.text.contains("Sectors/legs planned: 3"))
 
-        val fullMulti = dutyReply(
-            "Another duty tomorrow: GACA, report 10:00, 3 sectors",
-            "en",
-            prior
-        )!!
         val fullSingle = dutyReply(
             "GACA, report time 10:00, total 3 sectors",
             "en"
         )!!
-        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(fullMulti))
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(fullSingle))
-        assertTrue(fullMulti.contains("10:00") && fullSingle.contains("10:00"))
-        assertTrue(
-            fullMulti.contains("Sectors/legs planned: 3") &&
-                fullSingle.contains("Sectors/legs planned: 3")
-        )
+        assertTrue(fullSingle.contains("10:00"))
+        assertTrue(fullSingle.contains("Sectors/legs planned: 3"))
 
         val partial = dutyReply(
             "Another duty tomorrow: report 10:00",
