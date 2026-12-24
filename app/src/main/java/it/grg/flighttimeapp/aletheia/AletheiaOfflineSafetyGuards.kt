@@ -216,19 +216,23 @@ object AletheiaOfflineSafetyGuards {
                 """\b(?:maximum|max|massimo)\s+(?:fdp|duty|flight\s+duty|limit|limite)\b""" +
                     """|\bfdp\s+massimo\b""" +
                     """|\bservizio\s+massimo\b""" +
+                    """|\bperiodo\s+massimo\s+di\s+servizio(?:\s+di\s+volo)?\b""" +
+                    """|\bmaximum\s+flight\s+duty(?:\s+period)?\b""" +
                     """|\b(?:check|calculate|calcola|controlla|legality|legalit|limit|limite|limits|limiti)\b.{0,60}\b(?:fdp|duty|gaca|easa|far|ftl|servizio)\b"""
             ).containsMatchIn(low)
         ) {
             return true
         }
-        // R8.3: scheme + report/start time + sectors with "limit/limite/servizio massimo" → duty,
+        // R8.3 / R9.4: scheme + report/start time + sectors with "limit/limite/servizio massimo" → duty,
         // but only when the limit word is not about aircraft/runway topics (handled above).
         val hasScheme = Regex("""\b(?:gaca|gace|easa|far\s*117|far117|part\s*117)\b""").containsMatchIn(low)
         val hasTime = Regex("""\b(?:report|inizio|start|presentazione)\b|\b\d{1,2}[:.]\d{2}\b|\b\d{3,4}\b""")
             .containsMatchIn(low)
         val hasSectors = Regex("""\b(?:sectors?|legs?|settori|tratte)\b""").containsMatchIn(low)
-        val hasLimitWord = Regex("""\b(?:limit|limits|limite|limiti|servizio\s+massimo|maximum)\b""")
-            .containsMatchIn(low)
+        val hasLimitWord = Regex(
+            """\b(?:limit|limits|limite|limiti|servizio\s+massimo|maximum|massimo|""" +
+                """periodo\s+massimo\s+di\s+servizio(?:\s+di\s+volo)?)\b"""
+        ).containsMatchIn(low)
         return hasScheme && hasTime && hasSectors && hasLimitWord
     }
 
@@ -244,12 +248,15 @@ object AletheiaOfflineSafetyGuards {
         val low = normalize(prompt).trim()
         if (low.isBlank()) return false
         val tokens = low.split(Regex("""\s+""")).filter { it.isNotEmpty() }
-        if (tokens.size <= 3 && !low.contains('?')) return false
+        val askLead = Regex(
+            """\b(?:dimmi|tell\s+me|parlami|raccontami|spiegami|explain)\b"""
+        ).containsMatchIn(low)
+        // R9.7: short IT/EN ask-leads ("Spiegami la fotosintesi") stay off-topic questions.
+        if (tokens.size <= 3 && !low.contains('?') && !askLead) return false
         return low.contains('?') ||
             DEFINITION_CUE.containsMatchIn(low) ||
             PROCEDURAL_CUE.containsMatchIn(low) ||
-            Regex("""\b(?:dimmi|tell\s+me|parlami|raccontami|spiegami|explain)\b""")
-                .containsMatchIn(low)
+            askLead
     }
 
     /**
@@ -710,7 +717,14 @@ object AletheiaOfflineSafetyGuards {
         """\b(vmo|mmo|vlo|vle|vfe|vref|mel\s+dispatch|brake\s+temp|mtow)\b"""
     )
     private val LIMIT_TOPIC_CUE = Regex(
-        """\b(vmo|mmo|vlo|vle|vfe|vref|tail\s*wind|brake\s+temp(?:erature)?|mel|dispatch|cross\s*wind(?:\s+limit)?|vento\s+al\s+traverso|mtow|peso\s+massimo|freni)\b"""
+        """\b(vmo|mmo|vlo|vle|vfe|vref|tail\s*wind|brake\s+temp(?:erature)?|mel|dispatch|""" +
+            """cross\s*wind(?:\s+limit)?|vento\s+al\s+traverso|mtow|peso\s+massimo|freni|""" +
+            // R9.6: true aircraft / runway technical limits (not FTL "massimo")
+            """(?:service\s+)?ceiling|quota\s+(?:massima|operativa)|quota\s+di\s+volo|""" +
+            """flap\s+speeds?|velocit[aà]\s+(?:flap|ipervoliera)|""" +
+            """(?:max(?:imum)?\s+)?(?:take[\s-]*off|landing|ramp)\s+weight|pesi?\s+(?:massim[io]|operativ)|""" +
+            """engine\s+(?:limit|limits|limitation|thrust\s+limit)|limit[ei]\s+(?:motore|motori)|""" +
+            """contaminated\s+runway|pista\s+contaminat[aeo])\b"""
     )
     private val PROCEDURAL_CUE = Regex(
         """\b(how\s+should|how\s+do|how\s+to|procedure|procedura|checklist|check\s+list|handle|recover|technique|tecnica|manoeuvre|maneuver|manovra|memory\s+item|actions?\s+to\s+take|azioni|what\s+should|what\s+do\s+i\s+do|cosa\s+deve|cosa\s+faccio|come\s+si|come\s+faccio|in\s+case|se\s+succede|steps?\s+to|comandi|commands?)\b"""
@@ -774,16 +788,18 @@ object AletheiaOfflineSafetyGuards {
     private val APP_HELP_CUE = Regex(
         """\b(aletheia\s+settings|import\s+aletheia|who\s+are\s+you|what\s+can\s+you\s+do|""" +
             """how\s+do\s+i\s+use\s+(this\s+)?app|how\s+to\s+use\s+(this\s+)?app|""" +
+            """how\s+does\s+(?:this\s+)?app\s+work|how\s+this\s+app\s+works|""" +
             """how\s+does\s+offline\s+mode\s+work|how\s+offline\s+mode\s+works|""" +
             """offline\s+mode\s+(?:work|works|help)|what\s+can\s+i\s+do\s+offline|""" +
             """impostazioni\s+aletheia|chi\s+sei|cosa\s+sai\s+fare|""" +
             """come\s+(si\s+)?usa\s+(quest[oa]\s+|l['']?)?app|uso\s+dell'?app|""" +
             """mi\s+spieghi\s+come\s+usare\s+(l['']?)?app|come\s+usare\s+(l['']?)?app|""" +
             """spiegami\s+come\s+usare\s+(l['']?)?app|""" +
-            """come\s+funziona\s+(la\s+)?modalit[aà]\s+offline|come\s+funziona\s+offline)\b"""
+            """come\s+funziona\s+(questa\s+)?app|come\s+funziona\s+(la\s+)?modalit[aà]\s+offline|""" +
+            """come\s+funziona\s+offline)\b"""
     )
     private val EVERYDAY_GK_CUE = Regex(
-        """\b(hamlet|photosynthesis|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +
+        """\b(hamlet|photosynthesis|fotosintesi|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +
             """capital\s+of|european\s+rivers|human\s+sleep|fun\s+fact|shakespeare|""" +
             """eu\s+founded|founded\b.*\beu\b|\beu\b.*\bfounded|what\s+time\s+is\s+it|time\s+is\s+it\s+in\s+utc)\b"""
     )

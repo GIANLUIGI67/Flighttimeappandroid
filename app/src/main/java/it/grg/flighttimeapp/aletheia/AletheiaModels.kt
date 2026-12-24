@@ -58,6 +58,8 @@ data class AletheiaChatMessage(
     var feedbackSent: Boolean = false,
     /** Show Confirm when Offline armed a complete duty summary. */
     val awaitingDutyConfirm: Boolean = false,
+    /** Show words-ack when Offline offered «these words don't change the duty». */
+    val awaitingWordsAck: Boolean = false,
     /** Identity of the armed summary; button only confirms this fingerprint. */
     val dutySummaryFingerprint: String? = null
 ) {

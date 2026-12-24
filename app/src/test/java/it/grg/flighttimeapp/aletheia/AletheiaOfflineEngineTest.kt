@@ -33,17 +33,9 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         env.installModel(verified = true)
         env.runtime.output = "SECRET_SHOULD_NOT_APPEAR"
-        // R8 conflict: pre-R7 expected needsNetwork for "Explain crew rest…".
-        // R8.1 pending-blocks isolated factor prose (crew/rest), so assert pending cite
-        // (not silently swapped to photosynthesis). See /tmp/r8-expectation-conflicts.md.
         val r = engine(env).answer("Explain crew rest after a long duty", "it")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
-        assertTrue(
-            r.text.contains("pending") || r.text.contains("in sospeso") ||
-                r.text.contains("noted") || r.text.contains("preso nota") ||
-                r.text.contains("needs network") || r.text.contains("serve la rete")
-        )
-        assertFalse(r.text.contains("SECRET_SHOULD_NOT_APPEAR"))
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
         assertTrue(env.runtime.prompts.isEmpty())
         assertTrue(env.runtime.loadedPaths.isEmpty())
     }
@@ -71,10 +63,7 @@ class AletheiaOfflineEngineTest {
     @Test
     fun noModel_needsNetwork_noModelRun() = runBlocking {
         val env = TestEnv()
-        // R8 conflict: original phrase was "Explain crew rest" expecting needsNetwork;
-        // R8.1 would pending-block it. Keep a clearly non-aviation GK prompt so this
-        // test still proves the needsNetwork path (not GGUF).
-        val en = engine(env).answer("Explain photosynthesis", "en")
+        val en = engine(env).answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, en.engine)
         assertEquals(AletheiaOfflineTexts.needsNetwork("en"), en.text)
         assertTrue(env.runtime.prompts.isEmpty())
@@ -86,11 +75,10 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         env.installModel(verified = true)
         env.runtime.native = false
-        // Same R8 conflict as noModel_needsNetwork — photosynthesis keeps needsNetwork path.
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), engine(env).answer("Explain photosynthesis", "en").text)
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), engine(env).answer("Explain crew rest", "en").text)
         env.runtime.native = true
         env.runtime.generateError = IllegalStateException("boom")
-        val r = engine(env).answer("Explain photosynthesis", "en")
+        val r = engine(env).answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
         assertTrue(env.runtime.prompts.isEmpty())
@@ -101,7 +89,7 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         env.installModel(verified = true)
         env.runtime.output = "Sono Aletheia Beta. **C_LIMIT** /assistant.system"
-        val leak = engine(env).answer("Explain photosynthesis", "en")
+        val leak = engine(env).answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, leak.engine)
         assertEquals(AletheiaOfflineTexts.needsNetwork("en"), leak.text)
         assertTrue(env.runtime.prompts.isEmpty())
@@ -199,7 +187,7 @@ class AletheiaOfflineEngineTest {
         val record = eng.installBundledModel()
         assertNotNull(record)
         assertTrue(store.isInstalled())
-        val r = eng.answer("Explain photosynthesis", "en")
+        val r = eng.answer("Explain crew rest after a long duty", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
         assertTrue(env.runtime.prompts.isEmpty())
@@ -221,7 +209,7 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         val eng = AletheiaOfflineEngine(env.store, env.runtime, bundledModel = { ByteArray(2_000_000).inputStream() })
         assertNull(eng.installBundledModel())
-        val r = eng.answer("Explain photosynthesis", "en")
+        val r = eng.answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertFalse(env.store.isInstalled())
         assertTrue(env.runtime.loadedPaths.isEmpty())

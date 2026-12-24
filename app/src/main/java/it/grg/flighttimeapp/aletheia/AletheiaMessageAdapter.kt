@@ -14,7 +14,9 @@ import it.grg.flighttimeapp.R
 class AletheiaMessageAdapter(
     private val onFeedback: (AletheiaChatMessage, AletheiaFeedbackRating) -> Unit,
     private val onDutyConfirm: ((AletheiaChatMessage) -> Unit)? = null,
-    private val isDutyArmed: (String?) -> Boolean = { false }
+    private val onDutyWordsAck: ((AletheiaChatMessage) -> Unit)? = null,
+    private val isDutyArmed: (String?) -> Boolean = { false },
+    private val isWordsAckArmed: (String?) -> Boolean = { false }
 ) : RecyclerView.Adapter<AletheiaMessageAdapter.VH>() {
 
     private val items = mutableListOf<AletheiaChatMessage>()
@@ -82,6 +84,7 @@ class AletheiaMessageAdapter(
         private val badge: TextView = itemView.findViewById(R.id.aletheiaSourceBadge)
         private val text: TextView = itemView.findViewById(R.id.aletheiaMessageText)
         private val dutyConfirm: MaterialButton = itemView.findViewById(R.id.aletheiaDutyConfirm)
+        private val dutyWordsAck: MaterialButton = itemView.findViewById(R.id.aletheiaDutyWordsAck)
         private val feedbackRow: LinearLayout = itemView.findViewById(R.id.aletheiaFeedbackRow)
         private val continueHint: TextView = itemView.findViewById(R.id.aletheiaFeedbackContinueHint)
         private val good: ImageButton = itemView.findViewById(R.id.aletheiaFbGood)
@@ -115,6 +118,16 @@ class AletheiaMessageAdapter(
             dutyConfirm.visibility = if (showConfirm) View.VISIBLE else View.GONE
             dutyConfirm.setOnClickListener {
                 if (showConfirm) onDutyConfirm?.invoke(msg)
+            }
+
+            val showWordsAck = !isUser &&
+                msg.awaitingWordsAck &&
+                !msg.dutySummaryFingerprint.isNullOrBlank() &&
+                isWordsAckArmed(msg.dutySummaryFingerprint) &&
+                onDutyWordsAck != null
+            dutyWordsAck.visibility = if (showWordsAck) View.VISIBLE else View.GONE
+            dutyWordsAck.setOnClickListener {
+                if (showWordsAck) onDutyWordsAck?.invoke(msg)
             }
 
             val showFb = !isUser && !msg.pending && !msg.feedbackSent &&

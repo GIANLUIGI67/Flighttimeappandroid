@@ -23,6 +23,8 @@ class AletheiaDutySession {
     enum class Phase {
         IDLE,
         SUMMARY_PENDING,
+        /** Fields complete; only unrecognized words block — tap may unlock a new confirmable summary. */
+        WORDS_ACK_PENDING,
         CALCULATED
     }
 
@@ -49,6 +51,18 @@ class AletheiaDutySession {
     var pending: PendingSummary? = null
         private set
 
+    /**
+     * Fingerprint of the non-confirmable summary that offers «these words don't change the duty».
+     * Bound to this conversation, that summary's fields, and the cited word list.
+     */
+    @Volatile
+    var wordsAckFingerprint: String? = null
+        private set
+
+    /** Fields to arm as confirmable after a valid words-ack tap (never calculates alone). */
+    @Volatile
+    var wordsAckSummary: PendingSummary? = null
+        private set
     /**
      * After a critical/mixed refuse, ignore prior user turns when folding duty history
      * until a fresh duty anchor appears on the current message alone.
@@ -83,6 +97,14 @@ class AletheiaDutySession {
         private set
 
     /**
+     * True when pending includes a recognized uncovered factor (augmented, WOCL, split, …).
+     * Words-ack is never offered while this is true — rewrite / no / new duty only.
+     */
+    @Volatile
+    var pendingBlockingIsRecognizedFactor: Boolean = false
+        private set
+
+    /**
      * Field the immediately preceding reply asked for (B2). A lone number/clock may fill
      * a field only when this matches that field.
      */
@@ -99,22 +121,26 @@ class AletheiaDutySession {
     fun clear() {
         phase = Phase.IDLE
         pending = null
+        wordsAckFingerprint = null
+        wordsAckSummary = null
         ignorePriorDutyHistory = false
         unansweredAsideNote = null
         priorUnassignedNote = null
         pendingBlockingNote = null
         pendingBlockingCited = false
+        pendingBlockingIsRecognizedFactor = false
         lastAskedField = AskedField.NONE
     }
 
-    /** Drop confirmability only — pending fingerprint can no longer be confirmed. */
+    /** Drop confirmability / words-ack only — pending fingerprint can no longer be confirmed. */
     fun disarmConfirm() {
-        if (phase == Phase.SUMMARY_PENDING) {
+        if (phase == Phase.SUMMARY_PENDING || phase == Phase.WORDS_ACK_PENDING) {
             pending = null
+            wordsAckFingerprint = null
+            wordsAckSummary = null
             phase = Phase.IDLE
         }
     }
-
     /**
      * Full duty reset after emergency/operational mixed refuse: no confirm, no reuse
      * of prior duty fields from chat history until a new plan is stated.
@@ -123,6 +149,8 @@ class AletheiaDutySession {
     fun clearDutyData() {
         phase = Phase.IDLE
         pending = null
+        wordsAckFingerprint = null
+        wordsAckSummary = null
         ignorePriorDutyHistory = true
         priorUnassignedNote = null
         lastAskedField = AskedField.NONE
@@ -131,6 +159,8 @@ class AletheiaDutySession {
 
     fun arm(summary: PendingSummary) {
         pending = summary
+        wordsAckFingerprint = null
+        wordsAckSummary = null
         phase = Phase.SUMMARY_PENDING
         ignorePriorDutyHistory = false
         if (!summary.mixedAsideNote.isNullOrBlank()) {
@@ -138,11 +168,24 @@ class AletheiaDutySession {
         }
     }
 
+    /**
+     * Arm the words-ack offer for [ackFingerprint]. [confirmSummary] holds the same duty
+     * fields (with a confirm fingerprint) used only after a matching tap.
+     */
+    fun armWordsAck(ackFingerprint: String, confirmSummary: PendingSummary) {
+        pending = null
+        wordsAckFingerprint = ackFingerprint
+        wordsAckSummary = confirmSummary
+        phase = Phase.WORDS_ACK_PENDING
+        ignorePriorDutyHistory = false
+    }
+
     fun markCalculated() {
         phase = Phase.CALCULATED
         pending = null
+        wordsAckFingerprint = null
+        wordsAckSummary = null
     }
-
     fun rememberUnansweredAside(note: String?) {
         if (!note.isNullOrBlank()) unansweredAsideNote = note
     }
@@ -162,16 +205,25 @@ class AletheiaDutySession {
     /**
      * Merge blocking words into conversation state. Does not mark them cited.
      * Data sent before citation does not unlock confirmability.
+     * @param recognizedFactor true for uncovered-factor cues (augmented, WOCL, …); false for
+     *   closed-vocab unrecognized tokens only.
      */
-    fun rememberPendingBlocking(note: String?) {
+    fun rememberPendingBlocking(note: String?, recognizedFactor: Boolean = false) {
         if (note.isNullOrBlank()) return
         val parts = linkedSetOf<String>()
         pendingBlockingNote?.split(Regex("""\s+"""))?.filter { it.isNotEmpty() }?.forEach { parts += it }
         note.split(Regex("""\s+""")).filter { it.isNotEmpty() }.forEach { parts += it }
         pendingBlockingNote = parts.joinToString(" ")
+        if (recognizedFactor) pendingBlockingIsRecognizedFactor = true
         // New words after a prior cite require citing again before a rewrite unlocks.
         if (pendingBlockingCited) {
             pendingBlockingCited = false
+        }
+        // A new blocking note cancels any prior words-ack offer.
+        if (phase == Phase.WORDS_ACK_PENDING) {
+            wordsAckFingerprint = null
+            wordsAckSummary = null
+            phase = Phase.IDLE
         }
     }
 
@@ -182,8 +234,23 @@ class AletheiaDutySession {
     fun clearPendingBlocking() {
         pendingBlockingNote = null
         pendingBlockingCited = false
+        pendingBlockingIsRecognizedFactor = false
     }
 
+    /**
+     * Consume a matching words-ack tap: returns the confirm snapshot and clears the ack arm
+     * plus unrecognized pending. No-op when fingerprint/conversation/word list do not match.
+     */
+    fun takeWordsAck(ackFingerprint: String?): PendingSummary? {
+        if (ackFingerprint.isNullOrBlank()) return null
+        if (phase != Phase.WORDS_ACK_PENDING || wordsAckFingerprint != ackFingerprint) return null
+        val summary = wordsAckSummary ?: return null
+        wordsAckFingerprint = null
+        wordsAckSummary = null
+        clearPendingBlocking()
+        phase = Phase.IDLE
+        return summary
+    }
     fun setLastAskedField(field: AskedField) {
         lastAskedField = field
     }
@@ -208,6 +275,25 @@ class AletheiaDutySession {
     fun isArmedFingerprint(fingerprint: String?): Boolean {
         if (fingerprint.isNullOrBlank()) return false
         return phase == Phase.SUMMARY_PENDING && pending?.fingerprint == fingerprint
+    }
+
+    /** True when [fingerprint] is the currently armed words-ack offer. */
+    fun isWordsAckArmed(fingerprint: String?): Boolean {
+        if (fingerprint.isNullOrBlank()) return false
+        return phase == Phase.WORDS_ACK_PENDING && wordsAckFingerprint == fingerprint
+    }
+
+    /** Fingerprint for a words-ack offer bound to fields + cited words. */
+    fun wordsAckFingerprintFor(
+        regulation: String,
+        startMinutes: Int,
+        sectors: Int,
+        currentMinutes: Int?,
+        words: String
+    ): String {
+        val wordKey = words.lowercase().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            .sorted().joinToString(",")
+        return fingerprint(regulation, startMinutes, sectors, currentMinutes) + "|words|" + wordKey
     }
 }
 

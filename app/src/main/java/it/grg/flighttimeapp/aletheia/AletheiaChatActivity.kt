@@ -73,7 +73,9 @@ class AletheiaChatActivity : AppCompatActivity() {
         adapter = AletheiaMessageAdapter(
             onFeedback = { msg, rating -> promptFeedback(msg, rating) },
             onDutyConfirm = { msg -> sendDutyConfirm(msg) },
-            isDutyArmed = { dutySession().isArmedFingerprint(it) }
+            onDutyWordsAck = { msg -> sendDutyWordsAck(msg) },
+            isDutyArmed = { dutySession().isArmedFingerprint(it) },
+            isWordsAckArmed = { dutySession().isWordsAckArmed(it) }
         )
         adapter.feedbackRequired = repo.prefs.trainingConsentGranted
         recycler.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
@@ -174,6 +176,75 @@ class AletheiaChatActivity : AppCompatActivity() {
             }
             .setCancelable(true)
             .show()
+    }
+
+    /**
+     * Words-ack button: local only, bound to this fingerprint / conversation / word list.
+     * Never routes through Online; tap alone never shows limit numbers.
+     */
+    private fun sendDutyWordsAck(msg: AletheiaChatMessage) {
+        if (sendJob?.isActive == true) return
+        val fingerprint = msg.dutySummaryFingerprint ?: return
+        val lang = resources.configuration.locales[0]?.language ?: "en"
+        val label = getString(R.string.aletheia_duty_words_ack)
+        when (
+            AletheiaUiRules.sendBlock(
+                text = label,
+                sending = sendJob?.isActive == true,
+                consentAnswered = repo.prefs.consentAnswered,
+                trainingConsent = repo.prefs.trainingConsentGranted,
+                messages = messages
+            )
+        ) {
+            AletheiaUiRules.SendBlock.EMPTY, AletheiaUiRules.SendBlock.BUSY -> return
+            AletheiaUiRules.SendBlock.CONSENT_MISSING -> {
+                maybeAskConsent()
+                return
+            }
+            AletheiaUiRules.SendBlock.FEEDBACK_PENDING -> {
+                Toast.makeText(this, R.string.aletheia_feedback_required_before_next, Toast.LENGTH_LONG).show()
+                return
+            }
+            AletheiaUiRules.SendBlock.NONE -> Unit
+        }
+
+        val userMsg = AletheiaChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = AletheiaChatMessage.Role.USER,
+            text = label
+        )
+        messages.add(userMsg)
+        refreshList()
+        scheduleThinkingIndicator()
+        sendJob = lifecycleScope.launch {
+            try {
+                // UI-free logic lives in NativeGuards; Repository is intentionally not extended.
+                val hit = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+                    lang = lang,
+                    fingerprint = fingerprint,
+                    session = dutySession()
+                )
+                messages.add(
+                    AletheiaChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        role = AletheiaChatMessage.Role.ASSISTANT,
+                        text = hit.text,
+                        source = AletheiaSource.OFFLINE,
+                        engine = AletheiaEngine.DETERMINISTIC,
+                        prompt = label,
+                        awaitingDutyConfirm = hit.awaitingConfirm,
+                        awaitingWordsAck = hit.awaitingWordsAck,
+                        dutySummaryFingerprint = hit.fingerprint
+                    )
+                )
+                updateSubtitle()
+            } catch (e: Exception) {
+                Toast.makeText(this@AletheiaChatActivity, e.message ?: "Error", Toast.LENGTH_LONG).show()
+            } finally {
+                hideThinking()
+                refreshList()
+            }
+        }
     }
 
     /**
@@ -316,6 +387,7 @@ class AletheiaChatActivity : AppCompatActivity() {
                     }
                     else -> repo.sendOffline(text, priorUserPrompts, conversationId)
                 }
+                val fp = result.dutySummaryFingerprint
                 messages.add(
                     AletheiaChatMessage(
                         id = result.messageId,
@@ -326,7 +398,8 @@ class AletheiaChatActivity : AppCompatActivity() {
                         modelVerified = result.modelVerified,
                         prompt = text,
                         awaitingDutyConfirm = result.awaitingDutyConfirm,
-                        dutySummaryFingerprint = result.dutySummaryFingerprint
+                        awaitingWordsAck = dutySession().isWordsAckArmed(fp),
+                        dutySummaryFingerprint = fp
                     )
                 )
                 updateSubtitle()

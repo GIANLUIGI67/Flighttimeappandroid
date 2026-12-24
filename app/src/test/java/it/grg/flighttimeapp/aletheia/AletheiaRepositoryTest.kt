@@ -221,13 +221,10 @@ class AletheiaRepositoryTest {
     fun offline_noModel_answersFixed_andLogsDeterministicGuard() = runBlocking {
         val env = TestEnv()
         consented(env)
-        // R8 conflict: original phrase "Explain crew rest…" expected needsNetwork;
-        // R8.1 pending-blocks crew/rest. Keep photosynthesis for the pure needsNetwork path.
-        val r = env.repo.sendOffline("Explain photosynthesis")
+        val r = env.repo.sendOffline("Explain crew rest after a long duty")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertTrue(
-            r.answer.contains("needs network") || r.answer.contains("Aletheia 1.5B") ||
-                r.answer.contains("serve la rete")
+            r.answer.contains("needs network") || r.answer.contains("Aletheia 1.5B")
         )
         val turn = env.backend.turns.single()
         assertEquals("offline", turn.mode)

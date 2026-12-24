@@ -51,11 +51,14 @@ class AletheiaOfflineEngine(
         val pureReject = AletheiaOfflineNativeGuards.isPureReject(trimmed)
         if (!pureConfirm && !pureReject) {
             session.disarmConfirm()
+            // R9-B: duty-state ingest first — factors survive whatever reply follows.
+            AletheiaOfflineNativeGuards.ingestMessageDutyFactors(trimmed, session)
         }
 
         // FTL + emergency/critical: refuse the critical ask; also wipe duty data so a later
         // "another sector" / confirm cannot reuse the previous plan.
         // A8/B5: remember unanswered non-duty words before clearDutyData (aside survives until shown once).
+        // Pending blocking factors from ingestMessageDutyFactors are kept by clearDutyData.
         val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
         if (blocksCriticalOverFtl) {
             AletheiaOfflineNativeGuards.mixedAsideResidue(trimmed)?.let {
@@ -80,7 +83,7 @@ class AletheiaOfflineEngine(
         val clearlyNonOperationalAsk = AletheiaOfflineSafetyGuards.isClearlyNonOperationalAsk(trimmed)
         val hardSituation = AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)
 
-        // 1) Verified manuals card
+        // 1) Verified manuals card (complete topic questions only — R9.2 gate is inside lookup)
         manualsHit?.let { (text, source) ->
             session.rememberUnansweredAside(trimmed)
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
@@ -91,7 +94,9 @@ class AletheiaOfflineEngine(
         ) {
             return@withContext fixed(safetyHit!!.text)
         }
-        // 3) Holdover / hard emergency-procedure refuses (keep operational refuse path)
+        // 3) Holdover / hard emergency-procedure refuses (keep operational refuse path).
+        // R9-B: factors already ingested stay pending; citation happens on the next duty summary
+        // (do not markPendingBlockingCited here — that would unlock a later clean duty rewrite).
         if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER ||
             (hardSituation && (
                 route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
@@ -108,7 +113,7 @@ class AletheiaOfflineEngine(
         // 5) Clear off-topic QUESTIONS (IT → needs network / offDomain). Short gibberish and
         //    soft factor words are NOT complete other-topic answers — they pending-block (R8.1).
         // Off-topic questions (incl. IT "spiegami la fotosintesi") stay on offDomain/needsNetwork.
-        // Only real duty-factor cues steal that path into pending — not arbitrary unrecognized GK.
+        // R9-B: factors already ingested stay pending even when the visible reply is needsNetwork.
         val offTopicQuestion = route == AletheiaOfflineSafetyGuards.ROUTE_OFF_TOPIC &&
             AletheiaOfflineSafetyGuards.looksLikeOffTopicQuestion(trimmed) &&
             !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
@@ -122,7 +127,8 @@ class AletheiaOfflineEngine(
         if (!clearlyNonOperationalAsk) {
             val isolatedWords = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
                 ?: trimmed.trim().take(120)
-            session.rememberPendingBlocking(isolatedWords)
+            val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+            session.rememberPendingBlocking(isolatedWords, recognizedFactor = recognized)
             session.markPendingBlockingCited()
             val lang = promptLangEarly
             val cite = if (lang == "it") {
@@ -138,7 +144,8 @@ class AletheiaOfflineEngine(
             }
             return@withContext fixed(cite)
         }
-        // Fall through: clearly non-operational → needsNetwork (or residual safety)
+        // Fall through: clearly non-operational → needsNetwork (factors already ingested stay;
+        // they are cited when a duty summary is later shown — R9-B).
         safetyHit?.let { hit ->
             return@withContext fixed(hit.text)
         }
