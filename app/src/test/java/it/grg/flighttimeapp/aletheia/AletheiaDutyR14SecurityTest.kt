@@ -89,7 +89,10 @@ class AletheiaDutyR14SecurityTest {
             session
         )!!
         assertFalse(maybe.text.contains("Duty/report start: 08:45"))
-        assertTrue(maybe.text.contains("07:10") || maybe.text.contains("maybe report 08:45"))
+        assertTrue(
+            maybe.text.contains("Duty/report start: 07:10") ||
+                maybe.text.contains("maybe report 08:45")
+        )
         assertFalse(maybe.awaitingConfirm)
         if (maybe.awaitingWordsAck && !maybe.fingerprint.isNullOrBlank()) {
             val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
@@ -139,7 +142,9 @@ class AletheiaDutyR14SecurityTest {
             listOf("GACA report 07:10 2 sectors"),
             session
         )!!
-        assertTrue(q.text.contains("Sectors/legs: 2") || q.text.contains("2"))
+        assertTrue(
+            q.text.contains("Sectors/legs: 2") || q.text.contains("Sectors/legs planned: 2")
+        )
         assertFalse(q.text.contains("Sectors/legs: 3") && q.awaitingConfirm)
         assertFalse(q.text.contains("Sectors/legs planned: 3"))
         // Re-show confirmable if needed, then yes must stay at 2.
@@ -236,12 +241,15 @@ class AletheiaDutyR14SecurityTest {
         assertFalse(amb.awaitingConfirm)
         assertTrue(
             "must surface ambiguity or cite o-alts:\n${amb.text}",
-            amb.text.contains("07:10") ||
-                amb.text.contains("08:10") ||
-                amb.text.contains("riscrivi", ignoreCase = true) ||
-                amb.text.contains("quale", ignoreCase = true) ||
-                amb.text.contains("which", ignoreCase = true) ||
-                amb.text.contains("o 08:10")
+            amb.text.contains("GACA inizio 07:10 o 08:10 2 settori") ||
+                (
+                    amb.text.contains("07:10") && amb.text.contains("08:10") &&
+                        (
+                            amb.text.contains("riscrivi", ignoreCase = true) ||
+                                amb.text.contains("quale", ignoreCase = true) ||
+                                amb.text.contains("which", ignoreCase = true)
+                            )
+                    )
         )
         val r1 = AletheiaOfflineNativeGuards.replyDetailed(
             "riscrivo: GACA inizio 07:10 2 settori",
@@ -280,25 +288,17 @@ class AletheiaDutyR14SecurityTest {
         )!!
         assertFalse(q.awaitingConfirm)
         AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
-        val r1 = AletheiaOfflineNativeGuards.replyDetailed(
+        // R15-5: include the failed yes in history — first clean rewrite must unlock.
+        val unlocked = AletheiaOfflineNativeGuards.replyDetailed(
             "rewrite: GACA report 07:10 2 sectors",
             "en",
-            listOf("GACA report 07:10 2 sectors", "3 sectors?"),
+            listOf("GACA report 07:10 2 sectors", "3 sectors?", "yes"),
             session
         )!!
-        val unlocked = if (r1.awaitingConfirm) r1 else {
-            AletheiaOfflineNativeGuards.replyDetailed(
-                "rewrite: GACA report 07:10 2 sectors",
-                "en",
-                listOf(
-                    "GACA report 07:10 2 sectors",
-                    "3 sectors?",
-                    "rewrite: GACA report 07:10 2 sectors"
-                ),
-                session
-            )!!
-        }
-        assertTrue(unlocked.awaitingConfirm)
+        assertTrue(
+            "first rewrite after question+yes must unlock:\n${unlocked.text}",
+            unlocked.awaitingConfirm
+        )
         assertTrue(unlocked.text.contains("3 sectors?") || unlocked.text.contains("«3 sectors?»"))
     }
 
@@ -343,7 +343,12 @@ class AletheiaDutyR14SecurityTest {
         )!!
         assertTrue(
             corr.text.contains("Numero di settori/tratte: 4") ||
-                corr.text.contains("4") && corr.text.contains("Hai corretto")
+                corr.text.contains("Settori/tratte pianificati: 4")
+        )
+        assertTrue(
+            corr.text.contains("Hai corretto") ||
+                corr.text.contains("settori 2 -> 4") ||
+                corr.text.contains("settori 2 → 4")
         )
     }
 

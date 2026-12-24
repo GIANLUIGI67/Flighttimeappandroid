@@ -299,9 +299,16 @@ class AletheiaDutyR12SecurityTest {
             session.canCalculate(fp)
         )
         assertTrue(
-            bogus.text.contains("no valid summary", ignoreCase = true) ||
-                bogus.text.contains("rewrite", ignoreCase = true) ||
-                bogus.text.contains("new summary", ignoreCase = true)
+            "recovery must explain how to get a summary again:\n${bogus.text}",
+            bogus.text.contains("There is no valid summary to confirm", ignoreCase = true) ||
+                bogus.text.contains("Non c'è un riepilogo valido da confermare", ignoreCase = true)
+        )
+        assertTrue(
+            bogus.text.contains("rewrite regulation, start time and sectors", ignoreCase = true) ||
+                bogus.text.contains(
+                    "riscrivi normativa, ora di inizio e settori",
+                    ignoreCase = true
+                )
         )
         val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
         assertFalse(
