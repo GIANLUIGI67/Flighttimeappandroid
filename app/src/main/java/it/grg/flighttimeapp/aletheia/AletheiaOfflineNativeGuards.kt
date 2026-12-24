@@ -838,8 +838,10 @@ object AletheiaOfflineNativeGuards {
         val hasScheme = Regex("""\b(?:gaca|gace|easa|far\s*117|far117|part\s*117)\b""", RegexOption.IGNORE_CASE)
             .containsMatchIn(low)
         val hasTime = Regex("""\b\d{1,2}[:.]\d{2}\b|\b\d{3,4}\b""").containsMatchIn(low)
-        val hasSectors = Regex("""\b(?:sectors?|legs?|settori|tratte)\b""", RegexOption.IGNORE_CASE)
-            .containsMatchIn(low)
+        val hasSectors = Regex(
+            """\b(?:sectors?|legs?|settori|tratte|flights|voli)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
         return hasScheme || (hasTime && hasSectors) || DUTY_INTENT.containsMatchIn(low)
     }
 
@@ -1857,9 +1859,10 @@ object AletheiaOfflineNativeGuards {
         """(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?!\s+locale))"""
     private val DUTY_FINISH_LABEL =
         """(?:(?:planned\s+)?(?:finish|end)|landing|arrival|arrivo|fine|termine)"""
-    // "flight(s)" is an identifier lead word (B4), not a sector label — keep sectors/legs/tratte.
+    // sectors/legs/tratte plus R11 data-read: "N flights" / "N voli" count as sectors.
+    // Singular "flight"/"volo" stay identifier leads (B4: "flight 123").
     private val DUTY_SECTOR_LABEL =
-        """(?:sectors?|segments?|seg|legs?|tratt[ae]|tapp[ae]|settor[ei])"""
+        """(?:sectors?|segments?|seg|legs?|tratt[ae]|tapp[ae]|settor[ei]|flights|voli)"""
     // Allow compounds such as "time was" / "time will be" / "time at" / "changed to".
     private val DUTY_SEPARATOR =
         """\s*(?:(?:time|at|alle|is|was|ore|will|be|changed|to|now)\s+)*[:=]?\s*"""
@@ -2150,7 +2153,7 @@ object AletheiaOfflineNativeGuards {
             // Field labels
             """report|reporting|start|started|starts|starting|inizio|iniziat[oa]|""" +
             """presentation|presentazione|presentarmi|""" +
-            """sector|sectors|leg|legs|settore|settori|tratta|tratte|segment|segments|""" +
+            """sector|sectors|leg|legs|settore|settori|tratta|tratte|segment|segments|flights|voli|""" +
             """total|totale|totali|totatl|""" +
             // Time words / copulas (not operational factors)
             """now|current|adesso|ora|time|times|at|alle|is|was|are|ore|be|will|""" +
@@ -2196,11 +2199,11 @@ object AletheiaOfflineNativeGuards {
     )
     /** R7.6 / R8.2 / R8.5 / R9.5: open-summary sector / start corrections. */
     private val SECTOR_CORRECTION = Regex(
-        """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|fai|porta(?:lo)?\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\b""" +
-            """|\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\s+total(?:e|i)?\b""" +
-            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b\d+\s*(?:sectors?|legs?|settori|tratte)\b""" +
+        """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|fai|porta(?:lo)?\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
+            """|\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte|flights|voli)\s+total(?:e|i)?\b""" +
+            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
             """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b(?:report|inizio|start)\b.{0,12}\d""" +
-            """|\b(?:no|correggi(?:\s+a)?|correction|correzione|sono)\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte)\b""" +
+            """|\b(?:no|correggi(?:\s+a)?|correction|correzione|sono)\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
             """|\b(?:correggi(?:\s+a)?|correction|correzione)\s*[,:]?\s*(?:inizio|start|report)\b.{0,16}\d""",
         RegexOption.IGNORE_CASE
     )
