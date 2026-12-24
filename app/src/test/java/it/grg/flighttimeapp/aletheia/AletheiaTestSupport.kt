@@ -190,7 +190,39 @@ class FakeRuntime(
 }
 
 object TestFiles {
-    fun tempDir(prefix: String = "aletheia-test"): File = Files.createTempDirectory(prefix).toFile()
+    private val lock = Any()
+    private val live = linkedSetOf<File>()
+
+    /**
+     * R18: every temp directory is tracked and must be removed via [cleanupAll] /
+     * [release] (also at end of each test). Fake GGUF models are ~1.1 MB — do not leak.
+     */
+    fun tempDir(prefix: String = "aletheia-test"): File = synchronized(lock) {
+        val dir = Files.createTempDirectory(prefix).toFile()
+        live += dir
+        dir.deleteOnExit()
+        dir
+    }
+
+    fun release(dir: File) {
+        synchronized(lock) {
+            live.remove(dir)
+        }
+        dir.deleteRecursively()
+    }
+
+    fun cleanupAll() {
+        val snapshot = synchronized(lock) {
+            live.toList().also { live.clear() }
+        }
+        for (dir in snapshot) {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun liveTempDirCount(): Int = synchronized(lock) { live.size }
+
+    fun isTracked(dir: File): Boolean = synchronized(lock) { live.any { it.absolutePath == dir.absolutePath } }
 
     /** A small fake model file: GGUF magic + filler bytes. */
     fun fakeGguf(size: Int = 1_100_000): ByteArray {

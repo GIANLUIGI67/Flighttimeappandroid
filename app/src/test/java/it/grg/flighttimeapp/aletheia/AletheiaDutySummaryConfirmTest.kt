@@ -173,7 +173,7 @@ class AletheiaDutySummaryConfirmTest {
 
     @Test
     fun criticalMixedPrefersSafetyOverDutySummary() = runBlocking {
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-duty").toFile()
+        val dir = TestFiles.tempDir("aletheia-duty")
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),
             runtime = FakeRuntime()

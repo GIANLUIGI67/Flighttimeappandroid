@@ -23,7 +23,7 @@ class AletheiaDutyStateRulesTest {
 
     @Test
     fun mixedCriticalRefuse_thenConfirmDoesNotUseOldSummary() = runBlocking {
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-state").toFile()
+        val dir = TestFiles.tempDir("aletheia-state")
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),
             runtime = FakeRuntime()
@@ -51,7 +51,7 @@ class AletheiaDutyStateRulesTest {
 
     @Test
     fun afterMixedCritical_anotherSectorAsksMissing_notReuse() = runBlocking {
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-state2").toFile()
+        val dir = TestFiles.tempDir("aletheia-state2")
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),
             runtime = FakeRuntime()
@@ -304,7 +304,7 @@ class AletheiaDutyStateRulesTest {
 
     @Test
     fun appUseQuestion_getsFixedAppText() = runBlocking {
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-app").toFile()
+        val dir = TestFiles.tempDir("aletheia-app")
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),
             runtime = FakeRuntime()
@@ -315,7 +315,7 @@ class AletheiaDutyStateRulesTest {
 
     @Test
     fun jokeRequest_needsNetwork_notGreeting() = runBlocking {
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-joke").toFile()
+        val dir = TestFiles.tempDir("aletheia-joke")
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),
             runtime = FakeRuntime()
@@ -327,7 +327,7 @@ class AletheiaDutyStateRulesTest {
 
     @Test
     fun filmRequest_needsNetwork() = runBlocking {
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-film").toFile()
+        val dir = TestFiles.tempDir("aletheia-film")
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),
             runtime = FakeRuntime()
@@ -350,7 +350,7 @@ class AletheiaDutyStateRulesTest {
 
     @Test
     fun entryDisarm_nonConfirmRemovesConfirmabilityBeforeEarlyExit() = runBlocking {
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-entry").toFile()
+        val dir = TestFiles.tempDir("aletheia-entry")
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),
             runtime = FakeRuntime()

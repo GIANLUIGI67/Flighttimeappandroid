@@ -4,9 +4,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
-import java.nio.file.Files
 
 /** Spec B: no GGUF user text; fixed greetings/thanks/app/network; manuals only on clear match. */
 class AletheiaOfflineFixedPathTest {
@@ -19,9 +19,15 @@ class AletheiaOfflineFixedPathTest {
         AletheiaDutySessions.clearAll()
         runtime = FakeRuntime(output = "SECRET_GGUF_SHOULD_NOT_APPEAR")
         engine = AletheiaOfflineEngine(
-            store = AletheiaLocalModelStore(Files.createTempDirectory("aletheia-fixed").toFile()),
+            store = AletheiaLocalModelStore(TestFiles.tempDir("aletheia-fixed")),
             runtime = runtime
         )
+    }
+
+    @After
+    fun tearDownTemps() {
+        TestFiles.cleanupAll()
+        AletheiaDutySessions.clearAll()
     }
 
     @Test

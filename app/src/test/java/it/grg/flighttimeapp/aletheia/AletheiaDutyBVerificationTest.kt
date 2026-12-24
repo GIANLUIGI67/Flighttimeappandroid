@@ -207,7 +207,7 @@ class AletheiaDutyBVerificationTest {
     @Test
     fun b5_soloCriticalRefuse_recalledInNextSummary() = runBlocking {
         val id = "b5-aside"
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-b5").toFile()
+        val dir = TestFiles.tempDir("aletheia-b5")
         val session = AletheiaDutySessions.forConversation(id)
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),

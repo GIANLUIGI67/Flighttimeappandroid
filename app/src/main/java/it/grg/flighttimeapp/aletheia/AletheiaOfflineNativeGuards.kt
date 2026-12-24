@@ -295,6 +295,21 @@ object AletheiaOfflineNativeGuards {
         if (containsReligionCue(effectiveLow) || isHoldoverAsk(effectiveLow)) {
             return null
         }
+        // R18-7: bare limit / legality asks without duty data → ask for fields (not «not covered»).
+        // Must run before the non-duty numeric-limit refuse so «what is my limit?» stays FTL.
+        if (isBareDutyLimitOrLegalAsk(effectiveLow) &&
+            previousUserMessages.isEmpty() &&
+            dirtyRemainder == null &&
+            !hasFtlSchemeOrDutyFields(effectiveLow)
+        ) {
+            val ask = dutyLegalityResponse("check my legality", history = "", lang = lang)
+            if (ask != null) {
+                return DutyGuardReply(ask).also {
+                    session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                }
+            }
+        }
+
         // Aircraft / arithmetic asks that are not FTL-shaped must not enter the duty calculator
         // (otherwise incomplete-duty copy invites a words-ack button that is not offered).
         if (isNonDutyLimitOrArithmeticAsk(effectiveLow) && !hasFtlSchemeOrDutyFields(effectiveLow)) {
@@ -717,6 +732,7 @@ object AletheiaOfflineNativeGuards {
                     noteSectorSourceAfterApply(
                         session, sectorSources, raw, sectorsBefore, state.sectors, applied
                     )
+                    rememberWholeMessageWhenFactorPresent(session, raw, low)
                 }
                 persistDigitBearingTurn(session, raw, consume, state, isLast)
                 if (isLast) {
@@ -805,6 +821,7 @@ object AletheiaOfflineNativeGuards {
                     noteSectorSourceAfterApply(
                         session, sectorSources, raw, sectorsBefore, state.sectors, applied
                     )
+                    rememberWholeMessageWhenFactorPresent(session, raw, low)
                 }
                 persistDigitBearingTurn(session, raw, consume, state, isLast)
                 if (isLast) {
@@ -844,6 +861,7 @@ object AletheiaOfflineNativeGuards {
             noteSectorSourceAfterApply(
                 session, sectorSources, raw, sectorsBefore, state.sectors, applied
             )
+            rememberWholeMessageWhenFactorPresent(session, raw, low)
             persistDigitBearingTurn(session, raw, consume, state, isLast)
             if (isLast) {
                 lastEngaged = true
@@ -1028,19 +1046,21 @@ object AletheiaOfflineNativeGuards {
             val n = NUMBER_WORDS[m.groupValues[2].lowercase()] ?: return@replace m.value
             "${m.groupValues[1]}$n"
         }
-        // R17-E: keep the sector label when rewriting porta/switch/set — never leave a bare digit
-        // that would be asked as start-vs-sectors.
-        s = Regex(
-            """\bporta\s+(?:i\s+)?(?:settori|tratte)\s+(?:a\s+)?(\d+)\b""",
-            RegexOption.IGNORE_CASE
-        ).replace(s) { "${it.groupValues[1]} settori" }
-        s = Regex(
-            """\b(?:switch|set)\s+(?:(?:the\s+)?(?:sectors?|legs?)\s+)?(?:to\s+)?(\d+)\b""",
-            RegexOption.IGNORE_CASE
-        ).replace(s) { "${it.groupValues[1]} sectors" }
-        // R9.5: correction intros with a clear field are not pending words.
-        // Do not strip «porta i settori a» / «switch sectors to» here — rewritten above.
-        s = CORRECTION_FIELD_INTRO.replace(s, " ")
+        // R17-E / R18-3: keep the sector label when rewriting porta/switch/set — never leave a
+        // bare digit that would be asked as start-vs-sectors. Skip when uncertainty cues are
+        // present («somehow», «I guess», «in qualche modo») so residue stays and values do not apply.
+        if (!UNCERTAINTY_CUE.containsMatchIn(s)) {
+            s = Regex(
+                """\bporta\s+(?:i\s+)?(?:settori|tratte)\s+(?:a\s+)?(\d+)\b""",
+                RegexOption.IGNORE_CASE
+            ).replace(s) { "${it.groupValues[1]} settori" }
+            s = Regex(
+                """\b(?:switch|set|imposta)\s+(?:(?:the\s+|i\s+)?(?:sectors?|legs?|settori|tratte)\s+)?(?:to\s+|a\s+)?(\d+)\b""",
+                RegexOption.IGNORE_CASE
+            ).replace(s) { "${it.groupValues[1]} sectors" }
+            // R9.5: correction intros with a clear field are not pending words.
+            s = CORRECTION_FIELD_INTRO.replace(s, " ")
+        }
         return s
     }
     /**
@@ -1163,6 +1183,20 @@ object AletheiaOfflineNativeGuards {
     /** maybe / forse / perhaps — declared uncertainty never applies a value (R14-2). */
     private fun hasDeclaredUncertainty(low: String): Boolean =
         UNCERTAINTY_CUE.containsMatchIn(low)
+
+    /**
+     * R18-7: bare «what is my limit?» / «Am I legal?» / «qual è il mio limite?» with no
+     * duty fields — ask for regulation/start/sectors instead of «case not covered».
+     */
+    private fun isBareDutyLimitOrLegalAsk(low: String): Boolean =
+        Regex(
+            """\b(?:""" +
+                """what\s+is\s+my\s+limit|am\s+i\s+legal|""" +
+                """qual\s+(?:e'|è|e)\s+il\s+mio\s+limite|""" +
+                """sono\s+(?:in\s+regola|legale)""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
 
     /**
      * A «?» makes the message a question unless it is a complete plan with a trailing
@@ -2075,22 +2109,33 @@ object AletheiaOfflineNativeGuards {
             !session.incompleteRelativeSectorBlock &&
             factorGateOk &&
             strictPriorGateOk
-        // R17-D: words-ack only for unknown words with no duty-field link.
-        // A complete applied plan that merely has soft leftover words still offers the tap;
-        // unapplied field-linked assertions (ancora sola, maybe switch to GACA, …) never do.
-        fun isUnappliedDutyFieldLinkedAssertion(msg: String): Boolean {
-            val pl = normalizedParameterText(msg)
+        // R17-D / R18-2: words-ack only for unknown words with no duty linkage.
+        // If the message names a regulation, clock, number, increment, field or factor and
+        // was not applied in full, never offer the tap. Soft leftovers on a fully applied
+        // plan still may.
+        fun messageHasDutyLinkage(msg: String, pl: String): Boolean {
             if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(pl)) return true
             if (REGULATION_SWITCH_CUE.containsMatchIn(pl)) return true
+            if (hasBlockingDutyFactorCue(msg)) return true
+            if (hasFtlSchemeOrDutyFields(pl)) return true
+            if (hasDutyFieldLinkedQuantity(pl)) return true
+            if (CONVERSATIONAL_REPORT_CUE.containsMatchIn(pl)) return true
+            if (ANOTHER_SECTOR.containsMatchIn(pl)) return true
+            if (Regex("""\d""").containsMatchIn(pl)) return true
             if (hasDeclaredUncertainty(pl) &&
-                (hasFtlSchemeOrDutyFields(pl) || hasDutyFieldLinkedQuantity(pl))
+                (hasFtlSchemeOrDutyFields(pl) || hasDutyFieldLinkedQuantity(pl) ||
+                    Regex("""\d""").containsMatchIn(pl))
             ) {
                 return true
             }
+            return false
+        }
+        fun isUnappliedDutyFieldLinkedAssertion(msg: String): Boolean {
+            val pl = normalizedParameterText(msg)
             val consume = consumeDutyMessage(msg)
-            // Applied duty instructions keep soft leftovers eligible for words-ack.
+            // Fully applied duty instructions: soft leftovers stay words-ack eligible.
             if (isPrimarilyDutyInstruction(pl, consume)) return false
-            return hasDutyFieldLinkedQuantity(pl)
+            return messageHasDutyLinkage(msg, pl)
         }
         val hasUnappliedDutyFieldLinkedAssertion =
             priorUnused.any { isUnappliedDutyFieldLinkedAssertion(it) } ||
@@ -2775,11 +2820,16 @@ object AletheiaOfflineNativeGuards {
                 "(or tap «these words don't change the duty» again only when that button is offered)."
         }
 
+    /** R18-5: plain «no» does not cancel the turn — data/factors remain. */
     private fun rejectSummaryAsk(lang: String): String =
         if (lang == "it") {
-            "Ho annullato il riepilogo. Cosa vuoi correggere (normativa, ora di inizio, settori)?"
+            "Il riepilogo non è confermato. I dati restano. " +
+                "Per correggere, scrivi normativa, ora di inizio o settori " +
+                "(oppure annulla/cancella per chiudere il turno)."
         } else {
-            "I cancelled the summary. What should I correct (regulation, report time, sectors)?"
+            "The summary is not confirmed. The data remain. " +
+                "To correct, write regulation, report time or sectors " +
+                "(or cancel to close the duty turn)."
         }
 
     /** R17-B: cancel closes the turn and states that prior messages will not carry over. */
@@ -3154,9 +3204,10 @@ object AletheiaOfflineNativeGuards {
     private val CONVERSATIONAL_DUTY_CORRECTION = Regex(
         """\b(?:actually|scusa|anzi|in\s+realt[aà]|in\s+totale|totale|changed\s+to)\b"""
     )
-    /** R14-2: declared uncertainty — cite only, never apply. */
+    /** R14-2 / R18-3: declared uncertainty — cite only, never apply. */
     private val UNCERTAINTY_CUE = Regex(
-        """\b(?:maybe|perhaps|possibly|forse|magari|probabilmente|eventualmente)\b""",
+        """\b(?:maybe|perhaps|possibly|forse|magari|probabilmente|eventualmente|""" +
+            """somehow|i\s+guess|guess|should\s+be|dovrebbe|in\s+qualche\s+modo)\b""",
         RegexOption.IGNORE_CASE
     )
     /** R14: «wait, 3 sectors» / «aspetta, 3 settori» remain valid corrections. */
@@ -3165,11 +3216,14 @@ object AletheiaOfflineNativeGuards {
         RegexOption.IGNORE_CASE
     )
     /**
-     * R15-8: whole-message regulation switch using existing correction verbs
-     * («switch to FAR 117», «cambia a GACA», «change to EASA»).
+     * R15-8 / R18-1: whole-message regulation switch verbs
+     * («passa a EASA FTL», «cambia a GACA», «switch to FAR 117», «metti», «usa», «anzi», …).
      */
     private val REGULATION_SWITCH_CUE = Regex(
-        """\b(?:switch\s+to|change\s+(?:it\s+)?to|cambia\s+a)\b.{0,24}\b(?:""" +
+        """\b(?:""" +
+            """switch\s+to|change\s+(?:it\s+)?to|make\s+it|use|""" +
+            """passa\s+(?:a|alla|al)|cambia\s+(?:a|in)|metti|usa|anzi""" +
+            """)\b.{0,32}\b(?:""" +
             """gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -3265,29 +3319,31 @@ object AletheiaOfflineNativeGuards {
         return false
     }
 
+    /**
+     * R18-9: collapse same-field corrections into one chain («2 -> 5 -> 3») so a later
+     * restatement does not also print a shortcut pairwise line («2 -> 3»).
+     */
     private fun formatFieldCorrections(
         corrections: List<AletheiaDutySession.FieldCorrection>,
         lang: String
-    ): List<String> =
-        corrections.map { c ->
-            if (lang == "it") {
-                when (c.field) {
-                    "sectors" -> "Hai corretto: settori ${c.fromDisplay} -> ${c.toDisplay}"
-                    "start" -> "Hai corretto: inizio ${c.fromDisplay} -> ${c.toDisplay}"
-                    "regulation" ->
-                        "Hai corretto: normativa ${c.fromDisplay} -> ${c.toDisplay}"
-                    else -> "Hai corretto: ${c.field} ${c.fromDisplay} -> ${c.toDisplay}"
-                }
-            } else {
-                when (c.field) {
-                    "sectors" -> "You changed: sectors ${c.fromDisplay} -> ${c.toDisplay}"
-                    "start" -> "You changed: report ${c.fromDisplay} -> ${c.toDisplay}"
-                    "regulation" ->
-                        "You changed: regulation ${c.fromDisplay} -> ${c.toDisplay}"
-                    else -> "You changed: ${c.field} ${c.fromDisplay} -> ${c.toDisplay}"
-                }
-            }
+    ): List<String> {
+        fun label(field: String): String = when (field) {
+            "sectors" -> if (lang == "it") "settori" else "sectors"
+            "start" -> if (lang == "it") "inizio" else "report"
+            "regulation" -> if (lang == "it") "normativa" else "regulation"
+            else -> field
         }
+        fun prefix(): String = if (lang == "it") "Hai corretto: " else "You changed: "
+        val byField = corrections.groupBy { it.field }
+        return byField.flatMap { (field, list) ->
+            if (list.isEmpty()) return@flatMap emptyList()
+            val parts = mutableListOf(list.first().fromDisplay)
+            for (c in list) {
+                if (parts.last() != c.toDisplay) parts += c.toDisplay
+            }
+            listOf("${prefix()}${label(field)} ${parts.joinToString(" -> ")}")
+        }
+    }
 
     /**
      * R12/R13 rule 3: every digit and clock of not-fully-used messages must appear in the
@@ -3346,6 +3402,20 @@ object AletheiaOfflineNativeGuards {
         summaryText: String,
         messages: List<String>
     ): Boolean = summaryCoversNotFullyUsedMessages(summaryText, messages)
+
+    /**
+     * R18-6: a plan that also names an uncovered factor must keep the **whole** pilot
+     * message in the citation register — not only the short factor token.
+     */
+    private fun rememberWholeMessageWhenFactorPresent(
+        session: AletheiaDutySession,
+        raw: String,
+        low: String
+    ) {
+        if (detectUncoveredFactor(low) != null || hasBlockingDutyFactorCue(raw)) {
+            session.rememberPriorUnusedMessage(raw)
+        }
+    }
 
     private fun noteSectorSourceAfterApply(
         session: AletheiaDutySession,
@@ -3469,6 +3539,15 @@ object AletheiaOfflineNativeGuards {
         Regex("""\briposo\s+precedente\b"""),
         Regex("""\bhow\s+long\b"""),
         Regex("""\bquanto\s+tempo\b"""),
+        // R18-8: courtesy length / max-FDP asks on a complete plan.
+        Regex("""\bquanto\s+pu[oò](?:'|\u2019)?\s+durare(?:\s+il\s+servizio)?\b"""),
+        Regex("""\bdurare(?:\s+il\s+servizio)?\b"""),
+        // R18-1: regulation-switch verbs consumed so they are not leftover residue.
+        Regex("""\bpassa\s+(?:a|alla|al)\b"""),
+        Regex("""\bcambia\s+(?:a|in)\b"""),
+        Regex("""\bswitch\s+to\b"""),
+        Regex("""\bchange\s+(?:it\s+)?to\b"""),
+        Regex("""\bmake\s+it\b"""),
         Regex("""\bcan\s+i\b"""),
         Regex("""\bwhat\s+if\b"""),
         Regex("""\bwhat\s+is\b"""),
@@ -3541,6 +3620,8 @@ object AletheiaOfflineNativeGuards {
             """my|mio|mia|check|checking|calculate|calculating|calcola|calcolare|calcolami|calcola?te|""" +
             """controlla|controllare|controllami|controlli|controllo|""" +
             """ck|want|voglio|compute|run|make|set|change|cambia|switch|imposta|metti|porta|portalo|""" +
+            // R18-1: passa / usa / use / anzi after a regulation switch are not residue.
+            """passa|usa|use|anzi|""" +
             """end|ends|ending|termina|maximum|max|massimo|massima|periodo|""" +
             """another|new|different|nuovo|nuova|altro|altra|un|una|one|single|singolo|singola|""" +
             // note: bare Italian «o» is NOT a vocab word (too common); or-alts use regexes.
@@ -3550,6 +3631,8 @@ object AletheiaOfflineNativeGuards {
             """what|qual|quale|il|la|lo|le|lfdp|""" +
             """how|long|quanto|tempo|still|need|needed|manca|please|pls|kindly|per|a|an|the|of|""" +
             """è|e'|se|mi|me|also|anche|solo|sola|only|base|reference|riferimento|""" +
+            // R18-8: serale / può / durare / ho on complete Q-form plans.
+            """serale|pu[oò]|puo|durare|ho|hai|ha|""" +
             """they|them|their|we|us|you|he|she|it|ask|asked|asking|""" +
             """if|when|whether|legal|legally|many|much|quanti|quante|quanto|more|precisely|""" +
             """then|after|before|that|this|those|these|under|sotto|from|for|by|on|""" +
@@ -3685,6 +3768,9 @@ object AletheiaOfflineNativeGuards {
                 minute = digits % 100
             }
             g1.length <= 2 -> {
+                // R18-4: a bare hour digit is not a clock unless am/pm is present.
+                // Minutes, HHMM, or surrounding ore/o'clock are required elsewhere.
+                if (g3.isEmpty()) return null
                 hour = digits
                 minute = 0
             }
@@ -3823,12 +3909,37 @@ object AletheiaOfflineNativeGuards {
                     val followedByClock = Regex(
                         """^\s+\d{1,2}[:.]\d{2}\b|^\s+\d{3,4}\b"""
                     ).containsMatchIn(after)
+                    // R18-4: «set report to 6» / bare hour after report — not a clock unless
+                    // minutes, am/pm, or ore/o'clock are present.
+                    val hasOreOrOclock = Regex(
+                        """^\s*(?:ore|o'?clock|ora)\b""",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(after)
                     if (token.matches(Regex("""^\d{1,2}$""")) && followedByClock) {
                         bare += token to range
                         stealNextClockAsStart = true
+                    } else if (token.matches(Regex("""^\d{1,2}$""")) && hasOreOrOclock) {
+                        val hour = token.toIntOrNull()
+                        if (hour != null && hour in 0..23) {
+                            starts += hour * 60
+                            assignedRanges += range.first
+                        } else {
+                            bare += token to range
+                            if (token !in result.unassignedQuantities) {
+                                result.unassignedQuantities += token
+                            }
+                        }
                     } else {
-                        starts += dutyClock(token) ?: -1
-                        assignedRanges += range.first
+                        val clock = dutyClock(token)
+                        if (clock == null && token.matches(Regex("""^\d{1,2}$"""))) {
+                            bare += token to range
+                            if (token !in result.unassignedQuantities) {
+                                result.unassignedQuantities += token
+                            }
+                        } else {
+                            starts += clock ?: -1
+                            assignedRanges += range.first
+                        }
                     }
                 }
                 Regex("""\b$DUTY_NOW_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
@@ -3888,7 +3999,11 @@ object AletheiaOfflineNativeGuards {
                 dutyClock(token)
             }
             if (leftover.size == 1) starts += leftover[0] else if (leftover.isNotEmpty()) starts += -1
-        } else if (starts.isEmpty() && currents.isEmpty()) {
+        }
+        // R18-8: when presentazione/report is present but the clock is separated by words
+        // («Presentazione serale GACA 21:45»), adjacent recovery may find nothing — still
+        // allow the single bare-clock + regulation + sectors assignment below.
+        if (starts.isEmpty() && currents.isEmpty()) {
             var compact = low
             for ((_, pattern) in DUTY_REGULATIONS) {
                 compact = pattern.replace(compact, " ")

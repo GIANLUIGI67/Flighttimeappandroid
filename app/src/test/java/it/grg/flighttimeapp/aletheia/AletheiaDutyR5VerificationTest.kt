@@ -361,7 +361,7 @@ class AletheiaDutyR5VerificationTest {
 
     @Test
     fun a8_unansweredAsideSurvivesClearDutyData_shownOnce() = runBlocking {
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-a8").toFile()
+        val dir = TestFiles.tempDir("aletheia-a8")
         val session = AletheiaDutySessions.forConversation("a8")
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),
@@ -459,7 +459,7 @@ class AletheiaDutyR5VerificationTest {
 
     @Test
     fun texts_yesPlease_notAircraftOperationsRefuse() = runBlocking {
-        val dir = java.nio.file.Files.createTempDirectory("aletheia-yes").toFile()
+        val dir = TestFiles.tempDir("aletheia-yes")
         val eng = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(dir),
             runtime = FakeRuntime()
