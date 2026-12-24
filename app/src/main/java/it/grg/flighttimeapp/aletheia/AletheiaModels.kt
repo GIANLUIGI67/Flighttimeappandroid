@@ -55,7 +55,9 @@ data class AletheiaChatMessage(
     /** User prompt that produced this assistant reply (feedback payload, like iOS). */
     val prompt: String? = null,
     val pending: Boolean = false,
-    var feedbackSent: Boolean = false
+    var feedbackSent: Boolean = false,
+    /** Show Confirm when Offline armed a complete duty summary. */
+    val awaitingDutyConfirm: Boolean = false
 ) {
     enum class Role { USER, ASSISTANT, SYSTEM }
 
@@ -76,7 +78,8 @@ data class AletheiaChatResult(
     val dailyLimit: Int,
     val trainingConsent: Boolean,
     val engine: AletheiaEngine = AletheiaEngine.ONLINE,
-    val modelVerified: Boolean = false
+    val modelVerified: Boolean = false,
+    val awaitingDutyConfirm: Boolean = false
 )
 
 /**

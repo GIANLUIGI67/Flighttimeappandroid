@@ -92,6 +92,8 @@ class AletheiaNew45RouteTableTest {
                     }
                 reply.engine == AletheiaEngine.DETERMINISTIC && (
                     AletheiaOfflineNativeGuards.isCompleteDutyCalculation(reply.text) ||
+                        AletheiaOfflineNativeGuards.isDutySummary(reply.text) ||
+                        reply.awaitingDutyConfirm ||
                         reply.text.contains("still need", ignoreCase = true) ||
                         reply.text.contains("Per completare", ignoreCase = true) ||
                         reply.text.contains("To complete the calculation", ignoreCase = true) ||

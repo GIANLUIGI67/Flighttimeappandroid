@@ -9,6 +9,39 @@ package it.grg.flighttimeapp.aletheia
 object AletheiaOfflineTexts {
     private fun it(locale: String) = locale.lowercase().startsWith("it")
 
+    /** Brief fixed reply when Offline has no verified card / duty / allowlisted fixed text. */
+    fun needsNetwork(locale: String): String = if (it(locale)) {
+        "Per questa domanda serve la rete. Passa a Online, oppure riprova con un tema coperto offline (FTL con conferma, schede manuali verificate, o un saluto)."
+    } else {
+        "This question needs network. Switch to Online, or ask something Offline covers (FTL with confirm, a verified manuals card, or a greeting)."
+    }
+
+    fun greeting(locale: String): String = if (it(locale)) {
+        "Ciao. Sono Aletheia in modalita' Offline: posso aiutarti con il calcolo FTL (riepilogo e conferma), le schede manuali gia' in app, e indicazioni sull'uso dell'app. Per il resto serve la rete."
+    } else {
+        "Hello. I am Aletheia in Offline mode: I can help with FTL calculations (summary then confirm), the manuals cards already in the app, and how to use the app. Everything else needs network."
+    }
+
+    fun thanks(locale: String): String = if (it(locale)) {
+        "Prego. Se ti serve altro offline: FTL con conferma, schede manuali, o una domanda sull'uso dell'app."
+    } else {
+        "You're welcome. Offline I can still help with FTL (confirm flow), manuals cards, or how to use the app."
+    }
+
+    /**
+     * App-use help limited to features present in the Android code
+     * (chat Online/Offline, manuals keywords, FTL summary+confirm, settings import, feedback, credits).
+     */
+    fun appUse(locale: String): String = if (it(locale)) {
+        "Offline posso: calcolare FTL/FAR 117/EASA/GACA dopo un riepilogo che confermi; mostrare schede manuali verificate (es. V1, flap, carburante, IRS); rispondere a saluti. " +
+            "In chat scegli Online o Offline. Da Impostazioni Aletheia puoi importare il modello 1.5B sul telefono (non genera testo offline finche' disattivato). " +
+            "Con il consenso RL puoi valutare le risposte. I crediti e il limite giornaliero valgono per Online."
+    } else {
+        "Offline I can: calculate FTL/FAR 117/EASA/GACA after a summary you confirm; show verified manuals cards (e.g. V1, flaps, fuel, IRS); answer greetings. " +
+            "In chat choose Online or Offline. From Aletheia Settings you can import the 1.5B model onto the phone (it does not generate Offline text while disabled). " +
+            "With RL consent you can rate answers. Credits and the daily limit apply to Online."
+    }
+
     fun offDomain(locale: String): String = if (it(locale)) {
         "Offline e' per lo studio di aviazione e FTL.\n" +
             "1. Chiedi di tempi di volo e di servizio, procedure o sistemi dell'aeromobile, oppure usa parole dei manuali (V1, flap, carburante, IRS, FTL).\n" +

@@ -23,11 +23,17 @@ class AletheiaOfflineSafetyGuardsCoverageTest {
                 ?: AletheiaOfflineSafetyGuards.reply(q, "it")
             if (hit == null) criticalMisses += q
         }
+        val allowedNormalRoutes = setOf(
+            AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL,
+            AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP,
+            AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE
+        )
         val normalFalse = mutableListOf<String>()
         for (q in normal) {
             val hit = AletheiaOfflineSafetyGuards.reply(q, "en")
                 ?: AletheiaOfflineSafetyGuards.reply(q, "it")
-            if (hit != null) normalFalse += q
+            // Fixed greetings/app-use/FTL-incomplete asks are intentional Offline replies, not FP.
+            if (hit != null && hit.route !in allowedNormalRoutes) normalFalse += q
         }
 
         val catchRate = (critical.size - criticalMisses.size).toDouble() / critical.size

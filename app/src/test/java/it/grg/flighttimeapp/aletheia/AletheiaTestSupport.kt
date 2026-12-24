@@ -1,8 +1,27 @@
 package it.grg.flighttimeapp.aletheia
 
 import android.content.SharedPreferences
+import org.junit.Assert.assertTrue
 import java.io.File
 import java.nio.file.Files
+
+/**
+ * Duty free-text returns a summary; calculation only after an explicit confirm.
+ * Use this helper wherever a test expects a complete FDP answer from a duty ask.
+ * Returns null when NativeGuards would (non-duty / refuse).
+ */
+fun dutyReply(
+    prompt: String,
+    locale: String = "en",
+    previousUserMessages: List<String> = emptyList()
+): String? {
+    val first = AletheiaOfflineNativeGuards.reply(prompt, locale, previousUserMessages) ?: return null
+    if (AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first)) return first
+    if (AletheiaDutySession.phase != AletheiaDutySession.Phase.SUMMARY_PENDING) return first
+    val token = AletheiaOfflineNativeGuards.confirmToken(locale)
+    return AletheiaOfflineNativeGuards.reply(token, locale, previousUserMessages + prompt)
+        ?: first
+}
 
 /** In-memory SharedPreferences so the real AletheiaPrefs / AletheiaOutbox run on the JVM. */
 class InMemoryPrefs : SharedPreferences {

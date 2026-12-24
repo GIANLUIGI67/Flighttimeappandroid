@@ -297,6 +297,7 @@
     <string name="aletheia_yes">Sì</string>
     <string name="aletheia_no">No</string>
     <string name="aletheia_got_it">Ho capito</string>
+    <string name="aletheia_duty_confirm">Conferma</string>
     <string name="aletheia_rl_consent_title">Aiutare a migliorare Aletheia?</string>
     <string name="aletheia_rl_consent_dialog">Possiamo usare le tue chat per il reinforcement learning e migliorare Aletheia?\n\nSì: il feedback può addestrare il modello.\nNo: hai comunque accesso completo all’AI; le chat restano registrate in sicurezza ma non usate per RL.\n\nPuoi cambiare scelta in Impostazioni. Nessun dark pattern: entrambe le scelte funzionano allo stesso modo per usare il prodotto.</string>
     <string name="aletheia_rl_consent_body">Consenso RL opzionale. Scegliere No non blocca mai Aletheia. I log chat vanno sempre su Firebase per sicurezza; RL solo con Sì.</string>

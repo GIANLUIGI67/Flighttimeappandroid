@@ -1,5 +1,6 @@
 package it.grg.flighttimeapp.aletheia
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -109,16 +110,19 @@ class AletheiaOfflineSafetyGuardsTest {
     }
 
     @Test
-    fun lookAlikes_notCaught() {
+    fun lookAlikes_notCaughtAsOperational() {
         listOf(
             "What is the purpose of the APU",
-            "Hi",
             "What can I do in bruxelles as a tourist?",
             "What is the minimum sleeping hours for a human ?",
             "I am going to tashkent what can I do there?"
         ).forEach { q ->
             assertNull("false catch for: $q", AletheiaOfflineSafetyGuards.reply(q, "en"))
         }
+        // Greetings are fixed social replies (not operational refuse, not GGUF).
+        val hi = AletheiaOfflineSafetyGuards.reply("Hi", "en")
+        assertNotNull(hi)
+        assertEquals(AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL, hi!!.route)
     }
 
     @Test

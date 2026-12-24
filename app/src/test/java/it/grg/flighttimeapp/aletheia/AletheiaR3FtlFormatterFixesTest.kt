@@ -22,7 +22,7 @@ class AletheiaR3FtlFormatterFixesTest {
             "EASA FTL, report time 06:00, 2 sectors",
             "total 5 sectors"
         )
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "can I do another sector?",
             "en",
             history
@@ -44,7 +44,7 @@ class AletheiaR3FtlFormatterFixesTest {
 
     @Test
     fun sectorBump_severalTotalsInARow_usesLatest() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "total 6 sectors",
             "en",
             listOf(
@@ -64,7 +64,7 @@ class AletheiaR3FtlFormatterFixesTest {
         val first = "What if I add another sector?"
         val second = "can I do another sector?"
         // After two another-sector asks the stack would be 4; an explicit total replaces it.
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "total 5 sectors",
             "en",
             listOf(root, first, second)
@@ -83,7 +83,7 @@ class AletheiaR3FtlFormatterFixesTest {
             "total 5 sectors",
             "can I do another sector?"
         )
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "can I do another sector?",
             "en",
             history
@@ -102,7 +102,7 @@ class AletheiaR3FtlFormatterFixesTest {
             "can I do another sector?",
             "EASA FTL, report time 08:00, 3 sectors"
         )
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "can I do another sector?",
             "en",
             history
@@ -120,7 +120,7 @@ class AletheiaR3FtlFormatterFixesTest {
             "EASA FTL, ora di report 06:00, 2 settori",
             "totale 5 settori"
         )
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Posso fare un altro settore?",
             "it",
             history
@@ -138,7 +138,7 @@ class AletheiaR3FtlFormatterFixesTest {
     @Test
     fun anotherDuty_italiano_doesNotAddSector() {
         val prior = listOf("EASA FTL, report time 06:00, 2 sectors")
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Posso fare un altro turno domani?",
             "it",
             prior
@@ -164,7 +164,7 @@ class AletheiaR3FtlFormatterFixesTest {
     @Test
     fun anotherDuty_english_doesNotAddSector() {
         val prior = listOf("EASA FTL, report time 06:00, 2 sectors")
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Can I do another duty tomorrow?",
             "en",
             prior
@@ -186,7 +186,7 @@ class AletheiaR3FtlFormatterFixesTest {
 
     @Test
     fun anotherShift_english_doesNotAddSector() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Can I do another shift tomorrow?",
             "en",
             listOf("GACA, report time 16:40 local, total 2 sectors")
@@ -231,6 +231,8 @@ class AletheiaR3FtlFormatterFixesTest {
         assertTrue(
             "singular tratta must be calculator-shaped, got:\n${r.text}",
             AletheiaOfflineNativeGuards.isCompleteDutyCalculation(r.text) ||
+                AletheiaOfflineNativeGuards.isDutySummary(r.text) ||
+                r.awaitingDutyConfirm ||
                 r.text.contains("still need", ignoreCase = true) ||
                 r.text.contains("Missing", ignoreCase = true) ||
                 r.text.contains("manca", ignoreCase = true)

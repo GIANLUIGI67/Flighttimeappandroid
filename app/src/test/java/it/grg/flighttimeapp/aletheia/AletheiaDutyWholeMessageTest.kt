@@ -70,7 +70,7 @@ class AletheiaDutyWholeMessageTest {
             "EASA FTL, report time 06:30, 2 sectors",
             "total 4 sectors"
         )
-        val a = AletheiaOfflineNativeGuards.reply("report time is now 15:00", "en", history)
+        val a = dutyReply("report time is now 15:00", "en", history)
         assertCalc(a, "easa", 15, 0, 4)
         assertFalse(
             "must not keep 06:30 after report correction, got:\n$a",
@@ -81,7 +81,7 @@ class AletheiaDutyWholeMessageTest {
     @Test
     fun altroTurnoWithStart_resetsAndAsksMissing() {
         val history = listOf("EASA FTL, inizio 06:00, 2 settori")
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Altro turno domani con inizio alle 10:00",
             "it",
             history
@@ -124,7 +124,7 @@ class AletheiaDutyWholeMessageTest {
     @Test
     fun pureDutyWithLegalityEndTime_calculates() {
         assertCalc(
-            AletheiaOfflineNativeGuards.reply(
+            dutyReply(
                 "EASA FTL report 06:00 3 sectors, and what is my legality end time?",
                 "en"
             ),
@@ -138,7 +138,7 @@ class AletheiaDutyWholeMessageTest {
     @Test
     fun pureDutyWithFdpMassimo_it_calculates() {
         assertCalc(
-            AletheiaOfflineNativeGuards.reply(
+            dutyReply(
                 "EASA FTL inizio 06:00 3 settori, e qual è il mio FDP massimo?",
                 "it"
             ),
@@ -153,7 +153,7 @@ class AletheiaDutyWholeMessageTest {
     @Test
     fun pureDutyMaximumFdp_far117_calculates() {
         assertCalc(
-            AletheiaOfflineNativeGuards.reply(
+            dutyReply(
                 "FAR 117 report 07:00 2 sectors, maximum FDP?",
                 "en"
             ),
@@ -168,7 +168,7 @@ class AletheiaDutyWholeMessageTest {
     fun anotherDutyWithFullFields_sameTurn_calculates() {
         val history = listOf("EASA FTL, report time 06:00, 2 sectors")
         assertCalc(
-            AletheiaOfflineNativeGuards.reply(
+            dutyReply(
                 "Another duty tomorrow: FAR 117, report 08:00, 4 sectors",
                 "en",
                 history
@@ -184,7 +184,7 @@ class AletheiaDutyWholeMessageTest {
     fun possoAggiungereUnAltraTratta_incrementsSector() {
         val history = listOf("EASA FTL, report time 06:00, 2 sectors")
         assertCalc(
-            AletheiaOfflineNativeGuards.reply("posso aggiungere un altra tratta?", "it", history),
+            dutyReply("posso aggiungere un altra tratta?", "it", history),
             "easa",
             6,
             0,
@@ -228,12 +228,12 @@ class AletheiaDutyWholeMessageTest {
     fun invariant_anotherDutyFullPartialNone() {
         val prior = listOf("EASA FTL, report time 06:00, 2 sectors")
 
-        val fullMulti = AletheiaOfflineNativeGuards.reply(
+        val fullMulti = dutyReply(
             "Another duty tomorrow: GACA, report 10:00, 3 sectors",
             "en",
             prior
         )!!
-        val fullSingle = AletheiaOfflineNativeGuards.reply(
+        val fullSingle = dutyReply(
             "GACA, report time 10:00, total 3 sectors",
             "en"
         )!!
@@ -245,7 +245,7 @@ class AletheiaDutyWholeMessageTest {
                 fullSingle.contains("Sectors/legs planned: 3")
         )
 
-        val partial = AletheiaOfflineNativeGuards.reply(
+        val partial = dutyReply(
             "Another duty tomorrow: report 10:00",
             "en",
             prior
@@ -253,7 +253,7 @@ class AletheiaDutyWholeMessageTest {
         assertNotNull(partial)
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(partial!!))
 
-        val none = AletheiaOfflineNativeGuards.reply(
+        val none = dutyReply(
             "Can I do another duty tomorrow?",
             "en",
             prior
@@ -265,12 +265,12 @@ class AletheiaDutyWholeMessageTest {
 
     @Test
     fun invariant_reportThenTotal_equalsSingle() {
-        val multi = AletheiaOfflineNativeGuards.reply(
+        val multi = dutyReply(
             "total 4 sectors",
             "en",
             listOf("EASA FTL, report time 06:30, 2 sectors", "report time is now 15:00")
         )!!
-        val single = AletheiaOfflineNativeGuards.reply(
+        val single = dutyReply(
             "EASA FTL, report time 15:00, total 4 sectors",
             "en"
         )!!
@@ -325,7 +325,7 @@ class AletheiaDutyPureQuestionsMustCalculateTest(
 
     @Test
     fun pureDutyQuestion_calculatesOrAsksNeverSilentNull() {
-        val a = AletheiaOfflineNativeGuards.reply(prompt, locale)
+        val a = dutyReply(prompt, locale)
         assertNotNull("pure duty must engage calculator, prompt=$prompt", a)
         if (AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a!!)) {
             val hours = AletheiaOfflineNativeGuards.maxFdpHours(regulation, startH, startM, sectors)!!

@@ -77,7 +77,7 @@ class AletheiaDutyStateWalkerTest {
     @Test
     fun reportThenTotal_usesLatestReportNotOriginal() {
         val history = listOf("EASA FTL, report time 06:00, 2 sectors", "report 18:00")
-        val a = AletheiaOfflineNativeGuards.reply("total 4 sectors", "en", history)
+        val a = dutyReply("total 4 sectors", "en", history)
         assertCalc(a, expectFromTable("easa", 18, 0, 4))
         assertFalse(a!!.contains("06:00") && a.contains("Sectors/legs planned: 4"))
     }
@@ -88,7 +88,7 @@ class AletheiaDutyStateWalkerTest {
             "EASA FTL, report time 06:00, 2 settori",
             "anzi report alle 07:00"
         )
-        val a = AletheiaOfflineNativeGuards.reply("posso fare un altro settore?", "it", history)
+        val a = dutyReply("posso fare un altro settore?", "it", history)
         assertCalc(a, expectFromTable("easa", 7, 0, 3), lang = "it")
     }
 
@@ -98,7 +98,7 @@ class AletheiaDutyStateWalkerTest {
             "EASA FTL, report time 06:00, 2 sectors",
             "total 4 sectors"
         )
-        val a = AletheiaOfflineNativeGuards.reply("report 18:00", "en", history)
+        val a = dutyReply("report 18:00", "en", history)
         assertCalc(a, expectFromTable("easa", 18, 0, 4))
     }
 
@@ -108,7 +108,7 @@ class AletheiaDutyStateWalkerTest {
             "EASA FTL, report time 06:00, 2 sectors",
             "can I do another sector?"
         )
-        val a = AletheiaOfflineNativeGuards.reply("report 18:00", "en", history)
+        val a = dutyReply("report 18:00", "en", history)
         assertCalc(a, expectFromTable("easa", 18, 0, 3))
     }
 
@@ -119,7 +119,7 @@ class AletheiaDutyStateWalkerTest {
             "report time 08:00",
             "report time 14:30"
         )
-        val a = AletheiaOfflineNativeGuards.reply("total 3 sectors", "en", history)
+        val a = dutyReply("total 3 sectors", "en", history)
         assertCalc(a, expectFromTable("gaca", 14, 30, 3))
     }
 
@@ -130,7 +130,7 @@ class AletheiaDutyStateWalkerTest {
             "total 4 sectors",
             "report 18:00"
         )
-        val a = AletheiaOfflineNativeGuards.reply("Can I do another duty tomorrow?", "en", history)
+        val a = dutyReply("Can I do another duty tomorrow?", "en", history)
         assertNotNull(a)
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a!!))
         assertFalse(a.contains("Sectors/legs planned: 5"))
@@ -141,12 +141,12 @@ class AletheiaDutyStateWalkerTest {
     fun prefixedTotals_areRecognised() {
         val root = "EASA FTL, report time 06:00, 2 sectors"
         assertCalc(
-            AletheiaOfflineNativeGuards.reply("in totale 4 settori", "it", listOf(root)),
+            dutyReply("in totale 4 settori", "it", listOf(root)),
             expectFromTable("easa", 6, 0, 4),
             lang = "it"
         )
         assertCalc(
-            AletheiaOfflineNativeGuards.reply(
+            dutyReply(
                 "in realtà in totale 6 settori",
                 "it",
                 listOf(root, "in totale 4 settori")
@@ -155,7 +155,7 @@ class AletheiaDutyStateWalkerTest {
             lang = "it"
         )
         assertCalc(
-            AletheiaOfflineNativeGuards.reply("actually total 5 sectors", "en", listOf(root)),
+            dutyReply("actually total 5 sectors", "en", listOf(root)),
             expectFromTable("easa", 6, 0, 5)
         )
     }
@@ -164,16 +164,16 @@ class AletheiaDutyStateWalkerTest {
     fun conversationalReportCorrections_areRecognised() {
         val root = "EASA FTL, report time 06:00, 2 sectors"
         assertCalc(
-            AletheiaOfflineNativeGuards.reply("actually report time is 05:00", "en", listOf(root)),
+            dutyReply("actually report time is 05:00", "en", listOf(root)),
             expectFromTable("easa", 5, 0, 2)
         )
         assertCalc(
-            AletheiaOfflineNativeGuards.reply("scusa, inizio alle 14:30", "it", listOf(root)),
+            dutyReply("scusa, inizio alle 14:30", "it", listOf(root)),
             expectFromTable("easa", 14, 30, 2),
             lang = "it"
         )
         assertCalc(
-            AletheiaOfflineNativeGuards.reply("report time changed to 06:00", "en", listOf(
+            dutyReply("report time changed to 06:00", "en", listOf(
                 "EASA FTL, report time 08:00, 2 sectors"
             )),
             expectFromTable("easa", 6, 0, 2)
@@ -183,7 +183,7 @@ class AletheiaDutyStateWalkerTest {
     @Test
     fun far117AndGaca_multiTurnAlsoUseLatestState() {
         assertCalc(
-            AletheiaOfflineNativeGuards.reply(
+            dutyReply(
                 "total 2 sectors",
                 "en",
                 listOf("FAR 117 report time 06:00, 3 sectors", "report time 08:00")
@@ -191,7 +191,7 @@ class AletheiaDutyStateWalkerTest {
             expectFromTable("far117", 8, 0, 2)
         )
         assertCalc(
-            AletheiaOfflineNativeGuards.reply(
+            dutyReply(
                 "can I do another sector?",
                 "en",
                 listOf("GACA, report time 16:40 local, total 2 sectors", "report 15:00")
@@ -202,12 +202,12 @@ class AletheiaDutyStateWalkerTest {
 
     @Test
     fun invariant_multiTurnEqualsSingleMessageWithFinalValues() {
-        val multi = AletheiaOfflineNativeGuards.reply(
+        val multi = dutyReply(
             "total 4 sectors",
             "en",
             listOf("EASA FTL, report time 06:00, 2 sectors", "report 18:00")
         )!!
-        val single = AletheiaOfflineNativeGuards.reply(
+        val single = dutyReply(
             "EASA FTL, report time 18:00, total 4 sectors",
             "en"
         )!!

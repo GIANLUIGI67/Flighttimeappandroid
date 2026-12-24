@@ -69,7 +69,10 @@ class AletheiaChatActivity : AppCompatActivity() {
         input = findViewById(R.id.aletheiaInput)
         recycler = findViewById(R.id.aletheiaRecycler)
 
-        adapter = AletheiaMessageAdapter { msg, rating -> promptFeedback(msg, rating) }
+        adapter = AletheiaMessageAdapter(
+            onFeedback = { msg, rating -> promptFeedback(msg, rating) },
+            onDutyConfirm = { sendDutyConfirm() }
+        )
         adapter.feedbackRequired = repo.prefs.trainingConsentGranted
         recycler.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         recycler.adapter = adapter
@@ -168,6 +171,14 @@ class AletheiaChatActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun sendDutyConfirm() {
+        if (sendJob?.isActive == true) return
+        val lang = resources.configuration.locales[0]?.language ?: "en"
+        val token = AletheiaOfflineNativeGuards.confirmToken(lang)
+        input.setText(token)
+        send()
+    }
+
     private fun send() {
         val text = input.text?.toString()?.trim().orEmpty()
         when (
@@ -235,7 +246,8 @@ class AletheiaChatActivity : AppCompatActivity() {
                         source = result.source,
                         engine = result.engine,
                         modelVerified = result.modelVerified,
-                        prompt = text
+                        prompt = text,
+                        awaitingDutyConfirm = result.awaitingDutyConfirm
                     )
                 )
                 updateSubtitle()
@@ -406,6 +418,7 @@ class AletheiaChatActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         hideThinking()
+        AletheiaDutySession.clear()
         networkCallback?.let { callback ->
             val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             runCatching { cm.unregisterNetworkCallback(callback) }

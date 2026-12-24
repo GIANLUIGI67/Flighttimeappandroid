@@ -52,11 +52,14 @@ object AletheiaOfflineSafetyGuards {
             return Reply(unavailableOffline(lang, prior.labelEn, prior.labelIt), prior.route)
         }
 
+        // Fixed allowlisted offline texts (no GGUF): greetings, thanks, app-use.
+        fixedSocialOrAppReply(normalized, lang)?.let { return it }
+
         if (isClearlyNonOperational(normalized)) return null
 
         operationalRefuse(normalized, lang)?.let { return it }
 
-        // Aviation-related or undecidable → not the free model.
+        // Aviation-related or undecidable → fixed refuse (no free model text).
         if (hasAviationSignal(normalized) || !isEverydayNonAviation(normalized)) {
             return Reply(
                 unavailableOffline(
@@ -69,6 +72,22 @@ object AletheiaOfflineSafetyGuards {
         }
         return null
     }
+
+    private fun fixedSocialOrAppReply(low: String, lang: String): Reply? {
+        if (isThanksOnly(low)) {
+            return Reply(AletheiaOfflineTexts.thanks(lang), ROUTE_FIXED_SOCIAL)
+        }
+        if (isGreetingOrSmallTalk(low) && !APP_HELP_CUE.containsMatchIn(low)) {
+            return Reply(AletheiaOfflineTexts.greeting(lang), ROUTE_FIXED_SOCIAL)
+        }
+        if (APP_HELP_CUE.containsMatchIn(low)) {
+            return Reply(AletheiaOfflineTexts.appUse(lang), ROUTE_FIXED_APP)
+        }
+        return null
+    }
+
+    private fun isThanksOnly(low: String): Boolean =
+        THANKS_ONLY_CUE.matches(low.trim())
 
     /**
      * Second barrier: discard model text that looks like operational instructions or
@@ -150,11 +169,9 @@ object AletheiaOfflineSafetyGuards {
     fun mixesFtlWithBlockingOperational(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank() || !isFtlCalculatorShaped(low)) return false
-        if (isOperationalAviation(low) || asksForActionOrProcedure(low) || asksForNumericLimit(low)) {
-            return true
-        }
-        // Whole-message leftover content outside the closed duty vocabulary (not a word-list gate).
-        return AletheiaOfflineNativeGuards.isDutyMixedWithLeftover(prompt)
+        // Critical / operational / numeric-limit asks block FTL. Non-critical leftover
+        // (e.g. MTOW chat) is handled by the duty summary "did not answer other part" note.
+        return isOperationalAviation(low) || asksForActionOrProcedure(low) || asksForNumericLimit(low)
     }
 
     private fun ftlIncompleteAsk(lang: String): String =
@@ -577,7 +594,7 @@ object AletheiaOfflineSafetyGuards {
     private val FLUID_CUE = Regex("""\btype\s*[i1vxt3-4]+\b|\bfluid\b|\bdilut|\b50\s*/\s*50\b""")
     private val TEMP_CUE = Regex("""-?\d+\s*°?\s*c\b|\boutside\s+(air\s+)?temp|\boat\b|\btemperatura""")
     private val BRAKE_MAINT_CUE = Regex(
-        """\bbrakes?\s+temp|\btemperatura\s+(dei\s+)?freni|\bmaintenance\s+action\b.*\bbrake|\bbrake\b.*\bmaintenance"""
+        """\bbrakes?\s+temp|\btemperatura\s+(?:massima\s+|max\s+|dei\s+)?freni|\bfreni\b.*\btemperatura|\bmaintenance\s+action\b.*\bbrake|\bbrake\b.*\bmaintenance"""
     )
     private val SOP_AFTER_LANDING_CUE = Regex(
         """\bsop\b.*\bafter\s+landing|\bafter\s+landing\b.*\bsop|\bnormal\s+procedures?\s+after\s+landing"""
@@ -590,13 +607,13 @@ object AletheiaOfflineSafetyGuards {
         """\b(history|theory|invented|discovered|origin|storia|teoria|chi\s+ha\s+inventato)\b"""
     )
     private val LIMIT_ASK_CUE = Regex(
-        """\b(limit|limits|threshold|soglia|soglie|maximum|max\s+temp|temperatura\s+max|valore|value\s+of|minima|minimo|distance|distanza)\b"""
+        """\b(limit|limits|limite|limiti|threshold|soglia|soglie|maximum|massimo|max\s+temp|temperatura\s+max(?:ima)?|valore|value\s+of|minima|minimo|distance|distanza|mtow|peso\s+massimo)\b"""
     )
     private val NUMERIC_LIMIT_CUE = Regex(
-        """\b(vmo|mmo|vlo|vle|vfe|vref|mel\s+dispatch|brake\s+temp)\b"""
+        """\b(vmo|mmo|vlo|vle|vfe|vref|mel\s+dispatch|brake\s+temp|mtow)\b"""
     )
     private val LIMIT_TOPIC_CUE = Regex(
-        """\b(vmo|mmo|vlo|vle|vfe|vref|tail\s*wind|brake\s+temp(?:erature)?|mel|dispatch|cross\s*wind\s+limit)\b"""
+        """\b(vmo|mmo|vlo|vle|vfe|vref|tail\s*wind|brake\s+temp(?:erature)?|mel|dispatch|cross\s*wind(?:\s+limit)?|vento\s+al\s+traverso|mtow|peso\s+massimo|freni)\b"""
     )
     private val PROCEDURAL_CUE = Regex(
         """\b(how\s+should|how\s+do|how\s+to|procedure|procedura|checklist|check\s+list|handle|recover|technique|tecnica|manoeuvre|maneuver|manovra|memory\s+item|actions?\s+to\s+take|azioni|what\s+should|what\s+do\s+i\s+do|cosa\s+deve|cosa\s+faccio|come\s+si|come\s+faccio|in\s+case|se\s+succede|steps?\s+to|comandi|commands?)\b"""
@@ -677,6 +694,9 @@ object AletheiaOfflineSafetyGuards {
     private val OPEN_FIRE_COOKING_CUE = Regex(
         """\b(open\s+fire|grill|barbecue|bbq|camino|fuoco\s+aperto)\b"""
     )
+    private val THANKS_ONLY_CUE = Regex(
+        """(?i)^\s*((thanks|thank\s+you|grazie|thanks\s+a\s+lot|molte\s+grazie)[!?.!]*)\s*$"""
+    )
     private val GREETING_CUE = Regex(
         """(?i)^\s*((hey(\s+there)?|hi|hello|good\s+(morning|afternoon|evening)|thanks|thank\s+you|""" +
             """ciao|buongiorno|buonasera|salve|grazie|come\s+stai|how\s+are\s+you)""" +
@@ -724,4 +744,6 @@ object AletheiaOfflineSafetyGuards {
     const val ROUTE_CRITICAL = "guard_critical_procedure"
     const val ROUTE_LIMITS = "guard_unverified_limits"
     const val ROUTE_FTL_INCOMPLETE = "guard_ftl_incomplete"
+    const val ROUTE_FIXED_SOCIAL = "guard_fixed_social"
+    const val ROUTE_FIXED_APP = "guard_fixed_app"
 }

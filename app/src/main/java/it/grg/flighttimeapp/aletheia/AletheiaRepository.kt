@@ -198,7 +198,8 @@ class AletheiaRepository(
             dailyLimit = prefs.cachedDailyLimit,
             trainingConsent = prefs.trainingConsentGranted,
             engine = reply.engine,
-            modelVerified = reply.modelVerified
+            modelVerified = reply.modelVerified,
+            awaitingDutyConfirm = reply.awaitingDutyConfirm
         )
     }
 

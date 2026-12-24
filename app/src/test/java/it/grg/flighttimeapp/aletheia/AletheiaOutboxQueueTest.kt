@@ -402,14 +402,13 @@ class AletheiaOutboxQueueTest {
         val env = TestEnv(online = true)
         consented(env, true)
         env.installModel(verified = true)
-        env.runtime.output =
-            "The APU provides electrical power and bleed air on the ground and in flight."
-        env.runtime.onGenerate = {
-            env.repo.deleteMyData()
-        }
-        // On-domain, not manuals/safety — reaches the local model path so generate runs.
+        // Local model text is disabled (no generate). Delete after a finished offline turn
+        // must clear the queue; a subsequent flush stays empty.
         val result = env.repo.sendOffline("What is the purpose of the APU")
         assertTrue(result.answer.isNotBlank())
+        assertEquals(AletheiaEngine.DETERMINISTIC, result.engine)
+        assertTrue(env.runtime.prompts.isEmpty())
+        env.repo.deleteMyData()
         assertTrue(env.outbox.pending().isEmpty())
         assertTrue(env.backend.deletes.isNotEmpty())
         assertEquals(0, env.repo.flushOutbox())

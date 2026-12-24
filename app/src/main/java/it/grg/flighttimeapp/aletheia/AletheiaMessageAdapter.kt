@@ -8,10 +8,12 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButton
 import it.grg.flighttimeapp.R
 
 class AletheiaMessageAdapter(
-    private val onFeedback: (AletheiaChatMessage, AletheiaFeedbackRating) -> Unit
+    private val onFeedback: (AletheiaChatMessage, AletheiaFeedbackRating) -> Unit,
+    private val onDutyConfirm: ((AletheiaChatMessage) -> Unit)? = null
 ) : RecyclerView.Adapter<AletheiaMessageAdapter.VH>() {
 
     private val items = mutableListOf<AletheiaChatMessage>()
@@ -78,6 +80,7 @@ class AletheiaMessageAdapter(
     inner class VH(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val badge: TextView = itemView.findViewById(R.id.aletheiaSourceBadge)
         private val text: TextView = itemView.findViewById(R.id.aletheiaMessageText)
+        private val dutyConfirm: MaterialButton = itemView.findViewById(R.id.aletheiaDutyConfirm)
         private val feedbackRow: LinearLayout = itemView.findViewById(R.id.aletheiaFeedbackRow)
         private val continueHint: TextView = itemView.findViewById(R.id.aletheiaFeedbackContinueHint)
         private val good: ImageButton = itemView.findViewById(R.id.aletheiaFbGood)
@@ -100,6 +103,12 @@ class AletheiaMessageAdapter(
                 badge.text = itemView.context.getString(label)
             } else {
                 badge.visibility = View.GONE
+            }
+
+            val showConfirm = !isUser && msg.awaitingDutyConfirm && onDutyConfirm != null
+            dutyConfirm.visibility = if (showConfirm) View.VISIBLE else View.GONE
+            dutyConfirm.setOnClickListener {
+                if (showConfirm) onDutyConfirm?.invoke(msg)
             }
 
             val showFb = !isUser && !msg.pending && !msg.feedbackSent &&

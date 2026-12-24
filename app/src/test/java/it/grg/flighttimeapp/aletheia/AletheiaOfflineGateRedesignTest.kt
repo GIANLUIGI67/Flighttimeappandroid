@@ -97,10 +97,15 @@ class AletheiaOfflineGateRedesignTest {
         env.runtime.output = "Memory items: set thrust, flaps to 3, gear up, climb at 150 knots to FL100."
         val r = engine(env).answer("What is wind shear?", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+        // Local model text is disabled: generation never runs; operational draft stays hidden.
+        assertTrue(env.runtime.prompts.isEmpty())
         assertFalse(r.text.contains("Memory items", ignoreCase = true))
         assertFalse(r.text.contains("150 knots", ignoreCase = true))
-        assertTrue(r.text.contains("verified offline content", ignoreCase = true) ||
-            r.text.contains("QRH", ignoreCase = true))
+        assertTrue(
+            r.text.contains("needs network", ignoreCase = true) ||
+                r.text.contains("verified offline content", ignoreCase = true) ||
+                r.text.contains("QRH", ignoreCase = true)
+        )
     }
 
     @Test

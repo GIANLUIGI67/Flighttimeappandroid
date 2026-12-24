@@ -5,38 +5,80 @@ package it.grg.flighttimeapp.aletheia
  * `AletheiaOfflineNativeGuards.swift` (branch aletheia/offline-base-ios-20261223),
  * with Android-required fixes: 3-digit clocks (`735 am`), light GACA typos (`Gace`),
  * question-language replies, and `another sector` follow-ups after a complete calc.
+ *
+ * Free-text never shows FDP / end times. A complete plan yields a summary first;
+ * [AletheiaDutySession] arms until an explicit confirm of that fingerprint.
  */
 object AletheiaOfflineNativeGuards {
+
+    /** Structured duty turn for UI (Confirm button) and engine plumbing. */
+    data class DutyGuardReply(
+        val text: String,
+        val awaitingConfirm: Boolean = false,
+        val fingerprint: String? = null
+    )
 
     fun reply(
         prompt: String,
         locale: String,
         previousUserMessages: List<String> = emptyList()
-    ): String? {
+    ): String? = replyDetailed(prompt, locale, previousUserMessages)?.text
+
+    fun replyDetailed(
+        prompt: String,
+        locale: String,
+        previousUserMessages: List<String> = emptyList()
+    ): DutyGuardReply? {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return null
 
         val lang = effectiveLang(trimmed, locale)
         val low = normalizedParameterText(trimmed)
 
-        if (containsReligionCue(low) || isHoldoverAsk(low)) return null
-        if (isDefinitionOnlyRegulationAsk(low) && previousUserMessages.isEmpty()) return null
+        // Explicit confirm of the armed complete summary only — never invent a calc.
+        if (isPureConfirm(low)) {
+            return confirmPendingSummary(lang)
+        }
+
+        // "si ma parto alle 7" is not a confirm: treat the remainder as a new duty turn.
+        val dirtyRemainder = dirtyConfirmRemainder(low)
+        val effectivePrompt = dirtyRemainder?.trim()?.takeIf { it.isNotEmpty() } ?: trimmed
+        val effectiveLow = normalizedParameterText(effectivePrompt)
+
+        if (containsReligionCue(effectiveLow) || isHoldoverAsk(effectiveLow)) {
+            AletheiaDutySession.clear()
+            return null
+        }
+        if (isDefinitionOnlyRegulationAsk(effectiveLow) && previousUserMessages.isEmpty() &&
+            dirtyRemainder == null
+        ) {
+            return null
+        }
 
         // Bare "another duty" with no same-turn fields → explain + ask (never invent).
-        // When the same turn already carries fields, the walker resets then applies them.
-        val consume = consumeDutyMessage(trimmed)
+        val consume = consumeDutyMessage(effectivePrompt)
         if (consume.anotherDuty && !consume.hasApplyableFields && !consume.anotherSector) {
-            return resolveAnotherDutyAsk(trimmed, lang)
+            AletheiaDutySession.clear()
+            return resolveAnotherDutyAsk(effectivePrompt, lang)?.let { DutyGuardReply(it) }
         }
-        // Duty data + unconsumed content words → not a pure duty answer (engine refuses).
-        if (consume.mixedWithLeftover) return null
 
-        val turns = previousUserMessages.takeLast(6) + trimmed
-        val fold = foldDutyConversation(turns) ?: return null
-        if (fold.mixedRefuse) return null
-        if (!fold.shouldAnswer) return null
+        val turns = previousUserMessages.takeLast(6) + effectivePrompt
+        val fold = foldDutyConversation(turns) ?: run {
+            AletheiaDutySession.clear()
+            return null
+        }
+        if (!fold.shouldAnswer) {
+            // Topic change / non-duty last turn: drop pending confirm so a later "si" is inert.
+            AletheiaDutySession.clear()
+            return null
+        }
 
-        return answerFromDutyState(fold.state, lang)
+        return answerFromDutyState(
+            state = fold.state,
+            lang = lang,
+            unparsedNote = fold.unparsedNote,
+            mixedAsideNote = fold.mixedAsideNote
+        )
     }
 
     /**
@@ -46,12 +88,69 @@ object AletheiaOfflineNativeGuards {
     fun isDutyMixedWithLeftover(prompt: String): Boolean =
         consumeDutyMessage(prompt).mixedWithLeftover
 
+    /** Confirm token sent by the chat Confirm button (IT/EN). */
+    fun confirmToken(lang: String): String =
+        if (lang.lowercase().startsWith("it")) "conferma" else "confirm"
+
+    fun isPureConfirm(text: String): Boolean =
+        PURE_CONFIRM.matches(normalizedParameterText(text).trim())
+
     internal fun isCompleteDutyCalculation(answer: String): Boolean {
         val low = answer.lowercase()
         val hasFdp = low.contains("fdp") || low.contains("maximum fdp") || low.contains("fdp massimo")
         val hasEnd = low.contains("legality ends") || low.contains("legalita") ||
             low.contains("termina alle") || low.contains("ends at")
         return hasFdp && hasEnd
+    }
+
+    internal fun isDutySummary(answer: String): Boolean {
+        val low = answer.lowercase()
+        if (isCompleteDutyCalculation(answer)) return false
+        val hasSummaryCue =
+            low.contains("riepilogo") || low.contains("summary") ||
+                low.contains("dati che userei") || low.contains("data i would use") ||
+                low.contains("conferma") || low.contains("confirm")
+        val hasFields =
+            (low.contains("normativa") || low.contains("regulation")) &&
+                (low.contains("inizio") || low.contains("report") || low.contains("start")) &&
+                (low.contains("settori") || low.contains("sectors") || low.contains("tratte"))
+        return hasSummaryCue && hasFields
+    }
+
+    private fun confirmPendingSummary(lang: String): DutyGuardReply? {
+        val pending = AletheiaDutySession.pending
+        if (AletheiaDutySession.phase != AletheiaDutySession.Phase.SUMMARY_PENDING || pending == null) {
+            return null
+        }
+        val calc = calculateFromPending(pending) ?: run {
+            AletheiaDutySession.clear()
+            return null
+        }
+        AletheiaDutySession.markCalculated()
+        return DutyGuardReply(calc)
+    }
+
+    private fun calculateFromPending(pending: AletheiaDutySession.PendingSummary): String? {
+        val parts = mutableListOf(
+            "check my legality",
+            when (pending.regulation) {
+                "gaca" -> "GACA"
+                "easa" -> "EASA FTL"
+                "far117" -> "FAR 117"
+                else -> return null
+            },
+            "report time %02d:%02d local".format(pending.startMinutes / 60, pending.startMinutes % 60),
+            "total ${pending.sectors} sectors"
+        )
+        pending.currentMinutes?.let {
+            parts += "current time %02d:%02d".format(it / 60, it % 60)
+        }
+        return dutyLegalityResponse(parts.joinToString(", "), history = "", lang = pending.lang)
+    }
+
+    private fun dirtyConfirmRemainder(low: String): String? {
+        val m = DIRTY_CONFIRM_PREFIX.find(low) ?: return null
+        return m.groupValues[1].trim().takeIf { it.isNotEmpty() }
     }
 
     // ---- Duty legality ----
@@ -180,7 +279,10 @@ object AletheiaOfflineNativeGuards {
     private data class DutyFold(
         val state: DutyState,
         val shouldAnswer: Boolean,
-        val mixedRefuse: Boolean = false
+        /** Leftover tokens/phrases not absorbed by the closed duty vocabulary. */
+        val unparsedNote: String? = null,
+        /** Non-duty aside in a mixed turn (answered only for the duty part). */
+        val mixedAsideNote: String? = null
     )
 
     /** "Another duty/shift/turno" is a new duty — ask for its fields; never invent or bump sectors. */
@@ -211,7 +313,8 @@ object AletheiaOfflineNativeGuards {
         var state = DutyState()
         var anchored = false
         var lastEngaged = false
-        var mixedRefuse = false
+        var lastUnparsed: String? = null
+        var lastMixedAside: String? = null
 
         for ((index, raw) in turns.withIndex()) {
             val low = normalizedParameterText(raw)
@@ -223,14 +326,16 @@ object AletheiaOfflineNativeGuards {
                 state = DutyState()
                 anchored = true
                 lastEngaged = isLast
-                if (consume.mixedWithLeftover) {
-                    if (isLast) mixedRefuse = true
-                    continue
-                }
+                // Apply same-turn fields even with leftover (D005–D024: never silently skip).
                 if (consume.hasApplyableFields || consume.anotherSector ||
                     turnEngagesDutyCalculator(low, raw, state)
                 ) {
                     applyDutyTurn(state, low, raw, consume)
+                }
+                if (isLast && consume.mixedWithLeftover) {
+                    val residue = unparsedResidue(raw)
+                    lastUnparsed = residue
+                    lastMixedAside = residue
                 }
                 continue
             }
@@ -245,10 +350,29 @@ object AletheiaOfflineNativeGuards {
             }
 
             if (consume.mixedWithLeftover) {
+                val hasDutyQuantities = consume.parsed.startMinutes != null ||
+                    consume.parsed.sectors != null ||
+                    consume.parsed.currentMinutes != null ||
+                    consume.parsed.issues.isNotEmpty() ||
+                    consume.anotherSector
+                // Bare scheme + leftover prose ("EASA report on sterile…") is not a duty ask.
+                // With clocks/sectors (or an existing plan being corrected), summarise and note leftover.
+                if (!hasDutyQuantities && !state.hasAnyField()) {
+                    if (isLast) lastEngaged = false
+                    continue
+                }
                 anchored = true
+                // Still apply recognised duty fields — leftover must be reported, not skipped (D005–D024).
+                if (consume.hasApplyableFields || consume.anotherSector ||
+                    turnEngagesDutyCalculator(low, raw, state)
+                ) {
+                    applyDutyTurn(state, low, raw, consume)
+                }
                 if (isLast) {
-                    lastEngaged = false
-                    mixedRefuse = true
+                    lastEngaged = true
+                    val residue = unparsedResidue(raw)
+                    lastUnparsed = residue
+                    lastMixedAside = residue
                 }
                 continue
             }
@@ -267,12 +391,38 @@ object AletheiaOfflineNativeGuards {
             }
 
             anchored = true
-            if (isLast) lastEngaged = true
+            if (isLast) {
+                lastEngaged = true
+                if (consume.leftoverNumbers) {
+                    lastUnparsed = unparsedResidue(raw) ?: lastUnparsed
+                }
+            }
             applyDutyTurn(state, low, raw, consume)
         }
 
         if (!anchored) return null
-        return DutyFold(state, shouldAnswer = lastEngaged && !mixedRefuse, mixedRefuse = mixedRefuse)
+        return DutyFold(
+            state = state,
+            shouldAnswer = lastEngaged,
+            unparsedNote = lastUnparsed,
+            mixedAsideNote = lastMixedAside
+        )
+    }
+
+    /** Tokens left after stripping the closed duty vocabulary (for summary notes). */
+    private fun unparsedResidue(text: String): String? {
+        val low = normalizedParameterText(text).replace("\"", " ")
+        var residue = low
+        for (phrase in DUTY_VOCAB_PHRASES) {
+            residue = phrase.replace(residue, " ")
+        }
+        residue = DUTY_QUANTITY.replace(residue, " ")
+        residue = DUTY_VOCAB_WORDS.replace(residue, " ")
+        residue = Regex("""[\s,;:!?./\\+\-_'\"()=%°]+""").replace(residue, " ").trim()
+        val tokens = residue.split(Regex("""\s+"""))
+            .filter { it.isNotEmpty() }
+            .filter { token -> token.any { it.isLetter() } && token.length >= 2 }
+        return tokens.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
     private fun turnEngagesDutyCalculator(low: String, raw: String, state: DutyState): Boolean {
@@ -439,7 +589,12 @@ object AletheiaOfflineNativeGuards {
         }
     }
 
-    private fun answerFromDutyState(state: DutyState, lang: String): String? {
+    private fun answerFromDutyState(
+        state: DutyState,
+        lang: String,
+        unparsedNote: String? = null,
+        mixedAsideNote: String? = null
+    ): DutyGuardReply? {
         val unresolvedStart = state.bareBothAmbiguous || state.startIssue
         val unresolvedCurrent = state.bareBothAmbiguous || state.currentIssue
         val reg = state.regulation
@@ -447,46 +602,159 @@ object AletheiaOfflineNativeGuards {
             "gaca" -> "GACA"
             "easa" -> "EASA FTL"
             "far117" -> "FAR 117"
-            null -> null
             else -> null
         }
-        if (label == null && reg == null && state.regulationIssue) {
-            // fall through to missing-fields ask via synthetic prompt
-        } else if (label == null && reg == null) {
-            // No regulation yet — still ask if the turn engaged the calculator.
+        val startOk = !unresolvedStart && state.startMinutes != null
+        val sectorsOk = !state.sectorIssue && state.sectors != null
+        val currentOk = !unresolvedCurrent
+        val complete = label != null && startOk && sectorsOk && currentOk &&
+            !state.regulationIssue
+
+        if (!complete) {
+            // Incomplete: ask for missing/ambiguous fields — never arm confirm, never show FDP.
+            AletheiaDutySession.clear()
+            val parts = mutableListOf<String>()
+            when (reg) {
+                "gaca" -> parts += "GACA"
+                "easa" -> parts += "EASA FTL"
+                "far117" -> parts += "FAR 117"
+            }
+            when {
+                unresolvedStart -> parts += "report time 00:00 or 00:01"
+                state.startMinutes != null ->
+                    parts += "report time %02d:%02d local".format(
+                        state.startMinutes!! / 60,
+                        state.startMinutes!! % 60
+                    )
+            }
+            when {
+                state.sectorIssue || state.sectors == null -> { /* leave out */ }
+                else -> parts += "total ${state.sectors} sectors"
+            }
+            when {
+                unresolvedCurrent -> parts += "current time 00:00 or 00:01"
+                state.currentMinutes != null ->
+                    parts += "current time %02d:%02d".format(
+                        state.currentMinutes!! / 60,
+                        state.currentMinutes!! % 60
+                    )
+            }
+            val synthetic = (listOf("check my legality") + parts).joinToString(", ")
+            val ask = dutyLegalityResponse(synthetic, history = "", lang = lang) ?: return null
+            val withNotes = appendSummaryNotes(ask, lang, unparsedNote, mixedAsideNote, confirmable = false)
+            return DutyGuardReply(withNotes)
         }
 
-        val parts = mutableListOf<String>()
-        when (reg) {
-            "gaca" -> parts += "GACA"
-            "easa" -> parts += "EASA FTL"
-            "far117" -> parts += "FAR 117"
-            else -> { /* leave out so legality asks */ }
+        val startMinutes = state.startMinutes!!
+        val sectors = state.sectors!!
+        val fingerprint = AletheiaDutySession.fingerprint(
+            regulation = reg!!,
+            startMinutes = startMinutes,
+            sectors = sectors,
+            currentMinutes = state.currentMinutes
+        )
+        val summary = formatDutySummary(
+            label = label!!,
+            startMinutes = startMinutes,
+            sectors = sectors,
+            currentMinutes = state.currentMinutes,
+            lang = lang,
+            unparsedNote = unparsedNote,
+            mixedAsideNote = mixedAsideNote
+        )
+        AletheiaDutySession.arm(
+            AletheiaDutySession.PendingSummary(
+                fingerprint = fingerprint,
+                regulation = reg,
+                startMinutes = startMinutes,
+                sectors = sectors,
+                currentMinutes = state.currentMinutes,
+                lang = lang,
+                unparsedNote = unparsedNote,
+                mixedAsideNote = mixedAsideNote
+            )
+        )
+        return DutyGuardReply(
+            text = summary,
+            awaitingConfirm = true,
+            fingerprint = fingerprint
+        )
+    }
+
+    private fun formatDutySummary(
+        label: String,
+        startMinutes: Int,
+        sectors: Int,
+        currentMinutes: Int?,
+        lang: String,
+        unparsedNote: String?,
+        mixedAsideNote: String?
+    ): String {
+        val startText = "%02d:%02d".format(startMinutes / 60, startMinutes % 60)
+        val body = if (lang == "it") {
+            buildString {
+                append("Riepilogo dei dati che userei per il calcolo (nessun limite mostrato finche' non confermi):\n")
+                append("• Normativa: $label\n")
+                append("• Ora di inizio duty/report: $startText locale\n")
+                append("• Numero di settori/tratte: $sectors")
+                if (currentMinutes != null) {
+                    val cur = "%02d:%02d".format(currentMinutes / 60, currentMinutes % 60)
+                    append("\n• Ora attuale (riferimento): $cur locale")
+                }
+            }
+        } else {
+            buildString {
+                append("Summary of the data I would use for the calculation (no limit shown until you confirm):\n")
+                append("• Regulation: $label\n")
+                append("• Duty/report start: $startText local\n")
+                append("• Sectors/legs: $sectors")
+                if (currentMinutes != null) {
+                    val cur = "%02d:%02d".format(currentMinutes / 60, currentMinutes % 60)
+                    append("\n• Current time (reference): $cur local")
+                }
+            }
         }
-        when {
-            unresolvedStart -> parts += "report time 00:00 or 00:01"
-            state.startMinutes != null ->
-                parts += "report time %02d:%02d local".format(
-                    state.startMinutes!! / 60,
-                    state.startMinutes!! % 60
+        return appendSummaryNotes(body, lang, unparsedNote, mixedAsideNote, confirmable = true)
+    }
+
+    private fun appendSummaryNotes(
+        body: String,
+        lang: String,
+        unparsedNote: String?,
+        mixedAsideNote: String?,
+        confirmable: Boolean
+    ): String = buildString {
+        append(body)
+        val unparsed = unparsedNote?.takeIf { it.isNotBlank() }
+        if (unparsed != null) {
+            if (lang == "it") {
+                append("\n\nNon considerato (non capito o fuori dal vocabolario del calcolatore): \"$unparsed\".")
+            } else {
+                append("\n\nNot considered (not understood or outside the calculator vocabulary): \"$unparsed\".")
+            }
+        }
+        if (!mixedAsideNote.isNullOrBlank()) {
+            if (lang == "it") {
+                append(
+                    if (unparsed != null) "\nAlla parte non relativa al turno non ho risposto."
+                    else "\n\nAlla parte non relativa al turno non ho risposto."
                 )
-        }
-        when {
-            state.sectorIssue || state.sectors == null -> { /* leave out */ }
-            else -> parts += "total ${state.sectors} sectors"
-        }
-        when {
-            unresolvedCurrent -> parts += "current time 00:00 or 00:01"
-            state.currentMinutes != null ->
-                parts += "current time %02d:%02d".format(
-                    state.currentMinutes!! / 60,
-                    state.currentMinutes!! % 60
+            } else {
+                append(
+                    if (unparsed != null) "\nI did not answer the non-duty part of your message."
+                    else "\n\nI did not answer the non-duty part of your message."
                 )
+            }
         }
-        // Seed intent so incomplete states still produce a missing-field ask (never null).
-        val synthetic = (listOf("check my legality") + parts).joinToString(", ")
-        // Always compute from the folded state only — never an older plan snapshot.
-        return dutyLegalityResponse(synthetic, history = "", lang = lang)
+        if (confirmable) {
+            if (lang == "it") {
+                append("\n\nSe il riepilogo e' corretto, tocca Conferma oppure scrivi solo \"conferma\".")
+                append(" Qualunque altro contenuto (anche con un si') produce un nuovo riepilogo.")
+            } else {
+                append("\n\nIf this summary is correct, tap Confirm or write only \"confirm\".")
+                append(" Any other content (even with a yes) produces a new summary.")
+            }
+        }
     }
 
     /**
@@ -693,6 +961,15 @@ object AletheiaOfflineNativeGuards {
     private val DUTY_FILLER = Regex(
         """\b(?:$DUTY_START_LABEL|$DUTY_NOW_LABEL|$DUTY_SECTOR_LABEL|time|at|alle|is|was|are|ore|""" +
             """total|totale|totali|totatl|actually|scusa|anzi|realta|realtà|changed|to|in|and|e|or|oppure|local|locale|duty)\b"""
+    )
+    /** Whole-message confirm only — any extra content is a dirty confirm (new summary). */
+    private val PURE_CONFIRM = Regex(
+        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confermo|confermare|va\s+bene|sure|yep|yup)[.!]*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val DIRTY_CONFIRM_PREFIX = Regex(
+        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confermo)\b[,.]?\s+(.+)$""",
+        RegexOption.IGNORE_CASE
     )
     /** Conversational openings that still carry a duty field correction. */
     private val CONVERSATIONAL_DUTY_CORRECTION = Regex(

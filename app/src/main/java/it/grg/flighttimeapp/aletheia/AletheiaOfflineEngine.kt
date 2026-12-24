@@ -10,14 +10,12 @@ import kotlinx.coroutines.withContext
 /**
  * On-device answers (parity with iOS AletheiaOfflineEngine + AletheiaLocalGGUFRuntime).
  *
- * Path, in order - the reply records which engine REALLY answered:
- * 1. Manuals package ([AletheiaManuals]) -> Manuali, deterministic.
- * 2. Clearly off-domain -> fixed refusal, deterministic.
- * 3. Aletheia 1.5B (shipped with the app in the install-time asset pack and copied into the model slot
- *    on first use, or imported by the user) -> native on-device generation, LOCAL_MODEL
- *    (labelled verified only when the file matched the recorded SHA-256).
- * 4. Otherwise (no model, engine unavailable, failed or unusable output) -> fixed text,
- *    deterministic. Nothing is ever downloaded and no other model is ever loaded.
+ * Offline path (no free local-model text while [ALETHEIA_LOCAL_MODEL_TEXT_ENABLED] is false):
+ * 1. Deterministic FTL summary → confirm → calculate ([AletheiaOfflineNativeGuards]).
+ * 2. Verified manuals package ([AletheiaManuals]).
+ * 3. Safety / holdover / fixed greeting / thanks / app-use.
+ * 4. Otherwise fixed [AletheiaOfflineTexts.needsNetwork] — GGUF code kept but not shown.
+ * Online behaviour is unchanged (this class is Offline only).
  */
 class AletheiaOfflineEngine(
     private val store: AletheiaLocalModelStore,
@@ -31,16 +29,6 @@ class AletheiaOfflineEngine(
 
     fun installedModel(): AletheiaLocalModelStore.ModelRecord? = store.installedModel()
 
-    /**
-     * Offline answer path (order matters — same contract as iOS should follow):
-     * 1. Deterministic FTL calculator ([AletheiaOfflineNativeGuards]).
-     * 2. Verified manuals package ([AletheiaManuals]).
-     * 3. Safety / holdover / operational gate (free model only for positively non-operational).
-     * 4. Hook for future on-device manual page search — currently unused.
-     * 5. Clearly off-domain → fixed refusal.
-     * 6. On-device GGUF, else fixed missing/unavailable text.
-     * 7. Post-generation barrier: discard operational instructions / aviation limit numbers.
-     */
     suspend fun answer(
         prompt: String,
         locale: String = "en",
@@ -57,17 +45,15 @@ class AletheiaOfflineEngine(
         // FTL + emergency/critical: refuse the critical ask; do not return legality alone.
         val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
 
-        AletheiaOfflineNativeGuards.reply(trimmed, locale, previousUserMessages)?.let { text ->
-            if (blocksCriticalOverFtl) {
-                return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
-            }
-            return@withContext fixed(text)
+        if (blocksCriticalOverFtl) {
+            return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
+        }
+
+        AletheiaOfflineNativeGuards.replyDetailed(trimmed, locale, previousUserMessages)?.let { hit ->
+            return@withContext fixed(hit.text, awaitingDutyConfirm = hit.awaitingConfirm)
         }
 
         AletheiaManuals.lookup(trimmed)?.let { (text, source) ->
-            if (blocksCriticalOverFtl) {
-                return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
-            }
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
 
@@ -76,7 +62,6 @@ class AletheiaOfflineEngine(
         }
 
         // Extension point: on-device manual page search (owned by another team).
-        // Keep this call site so retrieval can slot in before off-domain / GGUF.
         manualPageSearch(trimmed)?.let { return@withContext it }
 
         val promptLang = AletheiaOfflineSafetyGuards.questionLang(
@@ -85,10 +70,13 @@ class AletheiaOfflineEngine(
             previousUserMessages
         )
 
-        // Religion / coding only — general knowledge and travel reach the on-device model
-        // only when the safety gate positively allowed the turn.
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
             return@withContext fixed(AletheiaOfflineTexts.offDomain(promptLang))
+        }
+
+        // Single switch: keep download/import/files, never show GGUF text while off.
+        if (!ALETHEIA_LOCAL_MODEL_TEXT_ENABLED) {
+            return@withContext fixed(AletheiaOfflineTexts.needsNetwork(promptLang))
         }
 
         val record = store.installedModel()
@@ -113,7 +101,6 @@ class AletheiaOfflineEngine(
             Log.e(TAG, "on-device generation failed", t)
             return@withContext fixed(AletheiaOfflineTexts.generationFailed(promptLang))
         }
-        // Never show raw operational model text (generation is buffered; discard before UI).
         if (AletheiaOfflineSafetyGuards.looksLikeOperationalModelOutput(raw)) {
             return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLang))
         }
@@ -160,11 +147,24 @@ class AletheiaOfflineEngine(
         }
     }
 
-    private fun fixed(text: String) =
-        AletheiaEngineReply(text, AletheiaSource.OFFLINE, AletheiaEngine.DETERMINISTIC)
+    private fun fixed(text: String, awaitingDutyConfirm: Boolean = false) =
+        AletheiaEngineReply(
+            text = text,
+            source = AletheiaSource.OFFLINE,
+            engine = AletheiaEngine.DETERMINISTIC,
+            awaitingDutyConfirm = awaitingDutyConfirm
+        )
 
     companion object {
         private const val TAG = "AletheiaOffline"
+
+        /**
+         * Single switch: when false, Offline never shows GGUF-generated text.
+         * Model download / import / on-device files stay available; only user-visible generation is gated.
+         * Mirrored on iOS under the same name.
+         */
+        const val ALETHEIA_LOCAL_MODEL_TEXT_ENABLED: Boolean = false
+
         /** Path of the model inside the install-time asset pack :aletheia_model. */
         const val BUNDLED_MODEL_ASSET = "aletheia/" + AletheiaLocalModelStore.ALETHEIA_15B_FILE_NAME
 

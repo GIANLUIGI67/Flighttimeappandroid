@@ -11,7 +11,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun gaca_1300_2sectors_ends0100_plus1day() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Gaca, report time 13:00 local, total 2 sectors",
             "en"
         )!!
@@ -23,7 +23,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun gaca_0125_1sector_fdp9h() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Gaca, report time 01:25 local, total 1 sector",
             "en"
         )!!
@@ -33,7 +33,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun gaca_545_wocl() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Regulation GACA, local report time 5:45, total 2 sectors",
             "en"
         )!!
@@ -43,7 +43,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun gaca_1640_2legs() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Gaca, local report time 1640, 2 legs what is my legality?",
             "en"
         )!!
@@ -62,14 +62,14 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun englishQuestion_onItalianLocale_answersEnglish() {
-        val a = AletheiaOfflineNativeGuards.reply("What is my legality", "it")!!
+        val a = dutyReply("What is my legality", "it")!!
         assertTrue(a, a.startsWith("To complete the calculation"))
         assertFalse(a.contains("Per completare"))
     }
 
     @Test
     fun threeDigitClock_735am() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Gaca, local report time 735 am, total 2 sectors",
             "en"
         )!!
@@ -80,7 +80,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun gaceTypo_acceptedAsGaca() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Regulation Gace, local report start time 09:50, 2 sectors",
             "en"
         )!!
@@ -91,11 +91,11 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun anotherSector_followup_afterCompleteCalc() {
         val prior = listOf("I started duty at 1640,  Gaca regulation, 1 sector. What is my legality?")
-        val first = AletheiaOfflineNativeGuards.reply(prior[0], "en")!!
+        val first = dutyReply(prior[0], "en")!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
         assertTrue(first.contains("Sectors/legs planned: 1"))
 
-        val second = AletheiaOfflineNativeGuards.reply(
+        val second = dutyReply(
             "If they ask me to do another sector can I do it? Am I legal?",
             "en",
             prior
@@ -124,13 +124,13 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun ckTypo_asksParams() {
-        val a = AletheiaOfflineNativeGuards.reply("I want to ck my legality", "en")!!
+        val a = dutyReply("I want to ck my legality", "en")!!
         assertTrue(a.contains("To complete the calculation"))
     }
 
     @Test
     fun far117_spaced_doesNotBecomeReportTime_0117() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "FAR 117, report time 08:00 local, total 2 sectors",
             "en"
         )!!
@@ -142,7 +142,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun bareFaa_doesNotAssumePart117() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "FAA, report time 08:00 local, total 2 sectors",
             "en"
         )!!
@@ -163,7 +163,7 @@ class AletheiaOfflineNativeGuardsTest {
             "Gaca, report time 13:00 local, total 2 sectors",
             "Gaca, report time 13:00 local, total 4 sectors"
         )
-        val bump = AletheiaOfflineNativeGuards.reply(
+        val bump = dutyReply(
             "If they ask me to do another sector can I do it?",
             "en",
             prior
@@ -183,7 +183,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun clarificationKeepsPriorRegulationAndSectors() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "report time 07:00",
             "en",
             listOf("Check my GACA legality, 2 sectors")
@@ -198,9 +198,9 @@ class AletheiaOfflineNativeGuardsTest {
     fun anotherSectorTwiceInARow_stacks() {
         val historyRoot = "Gaca, report time 16:40 local, total 2 sectors"
         val firstAsk = "What if I add another sector?"
-        val first = AletheiaOfflineNativeGuards.reply(firstAsk, "en", listOf(historyRoot))!!
+        val first = dutyReply(firstAsk, "en", listOf(historyRoot))!!
         assertTrue(first.contains("Sectors/legs planned: 3"))
-        val second = AletheiaOfflineNativeGuards.reply(
+        val second = dutyReply(
             "can I do another sector?",
             "en",
             listOf(historyRoot, firstAsk)
@@ -213,7 +213,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun gaca735amWithoutReportWord_calculates() {
-        val a = AletheiaOfflineNativeGuards.reply("GACA 735 am 3 sectors", "en")!!
+        val a = dutyReply("GACA 735 am 3 sectors", "en")!!
         assertTrue("expected complete calc, got:\n$a", AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
         assertTrue(a.contains("07:35"))
         assertTrue(a.contains("Sectors/legs planned: 3"))
@@ -221,7 +221,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun gaceWithoutReportWord_calculates() {
-        val a = AletheiaOfflineNativeGuards.reply("Gace 07:35 am 2 sectors", "en")!!
+        val a = dutyReply("Gace 07:35 am 2 sectors", "en")!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
         assertTrue(a.contains("Regulation: GACA"))
         assertTrue(a.contains("07:35"))
@@ -230,7 +230,7 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun italianAltroSettore_answersInItalian() {
         val root = "Gaca, report time 16:40 local, total 2 sectors"
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Posso fare un altro settore?",
             "it",
             listOf(root)
@@ -246,7 +246,7 @@ class AletheiaOfflineNativeGuardsTest {
             "Gaca, report time 08:00 local, total 2 sectors",
             "Gaca, report time 16:40 local, total 2 sectors"
         )
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "If they ask me to do another sector can I do it?",
             "en",
             history
@@ -260,7 +260,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun far117_part117_nospace_andPlusOneDay() {
-        val spaced = AletheiaOfflineNativeGuards.reply(
+        val spaced = dutyReply(
             "FAR 117 report 23:30 2 sectors",
             "en"
         )!!
@@ -276,7 +276,7 @@ class AletheiaOfflineNativeGuardsTest {
         assertTrue(part.contains("Regulation: FAR 117"))
         assertFalse(part.contains("01:17"))
 
-        val nospace = AletheiaOfflineNativeGuards.reply(
+        val nospace = dutyReply(
             "FAR117 report time 08:00 local total 2 sectors",
             "en"
         )!!
@@ -286,7 +286,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun alternateReportTimes_asksWhichApplies() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "Check my GACA duty: report time 09:00 or 07:00, 2 sectors",
             "en"
         )!!
@@ -297,7 +297,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun easaWithReportAndSectors_calculates() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "EASA, report time 08:00 local, total 2 sectors",
             "en"
         )!!
@@ -307,7 +307,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun faaThenEasaClarification_keepsReportAndSectors() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "EASA",
             "en",
             listOf("FAA, report time 08:00 local, total 2 sectors")
@@ -320,7 +320,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun explicitTotalSectors_overridesConflictingHistory() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "total 4 sectors",
             "en",
             listOf(
@@ -337,9 +337,9 @@ class AletheiaOfflineNativeGuardsTest {
     fun cumulativeAnotherSector_afterThat_stacks() {
         val root = "Gaca, report time 16:40 local, total 2 sectors"
         val firstAsk = "What if I add another sector?"
-        val first = AletheiaOfflineNativeGuards.reply(firstAsk, "en", listOf(root))!!
+        val first = dutyReply(firstAsk, "en", listOf(root))!!
         assertTrue(first.contains("Sectors/legs planned: 3"))
-        val second = AletheiaOfflineNativeGuards.reply(
+        val second = dutyReply(
             "And after that, can I do another sector?",
             "en",
             listOf(root, firstAsk)
@@ -353,9 +353,9 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun reportTimeClarification_keepsRegulationAndSectors() {
         val ambiguous = "Check my GACA duty: report time 09:00 or 07:00, 2 sectors"
-        val ask = AletheiaOfflineNativeGuards.reply(ambiguous, "en")!!
+        val ask = dutyReply(ambiguous, "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
-        val clarified = AletheiaOfflineNativeGuards.reply("07:00", "en", listOf(ambiguous))!!
+        val clarified = dutyReply("07:00", "en", listOf(ambiguous))!!
         assertTrue(
             "clarification must keep GACA + 2 sectors, got:\n$clarified",
             clarified.contains("Regulation: GACA")
@@ -397,7 +397,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun italianOraLocaleAlternatives_askWhichReportTime() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "GACA, inizio servizio alle 09:00 ora locale oppure 07:00, 2 settori",
             "it"
         )!!
@@ -411,9 +411,9 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun labeledReportTimeCorrection_updatesStartNotCurrent() {
         val prior = "GACA, report time 16:40 local, total 2 sectors"
-        val first = AletheiaOfflineNativeGuards.reply(prior, "en")!!
+        val first = dutyReply(prior, "en")!!
         assertTrue(first.contains("16:40"))
-        val corrected = AletheiaOfflineNativeGuards.reply(
+        val corrected = dutyReply(
             "Report time 17:00",
             "en",
             listOf(prior)
@@ -428,7 +428,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun reportTimeWas_withCurrentTime_keepsStart() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "GACA, report time was 08:00, current time 11:00, 2 sectors",
             "en"
         )!!
@@ -441,13 +441,13 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun easaReportAt_opensCalculatorAndSectorsFollowupCompletes() {
-        val ask = AletheiaOfflineNativeGuards.reply(
+        val ask = dutyReply(
             "Under EASA I report at 07:00",
             "en"
         )!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
         assertTrue(ask.contains("sector", ignoreCase = true) || ask.contains("settori", ignoreCase = true))
-        val done = AletheiaOfflineNativeGuards.reply(
+        val done = dutyReply(
             "2 sectors",
             "en",
             listOf("Under EASA I report at 07:00")
@@ -460,7 +460,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun plannedFinish_isNotUsedAsReportStart() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "GACA, report time TBD, current time 11:00, planned finish 20:00, 2 sectors",
             "en"
         )!!
@@ -474,7 +474,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun italianOraCurrentAlternatives_doNotInvalidateReportTime() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "GACA, inizio servizio alle 09:00, ora 11:00 oppure 12:00, 2 settori",
             "it"
         )!!
@@ -489,9 +489,9 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun reportCorrection_keepsPendingCurrentAmbiguity() {
         val prior = "GACA, report time 08:00, now 10:00 or 11:00, 2 sectors"
-        val ask = AletheiaOfflineNativeGuards.reply(prior, "en")!!
+        val ask = dutyReply(prior, "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
-        val corrected = AletheiaOfflineNativeGuards.reply(
+        val corrected = dutyReply(
             "Report time 09:00",
             "en",
             listOf(prior)
@@ -506,9 +506,9 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun labeledNowFollowup_afterCompleteCalc_keepsKnownInputs() {
         val prior = "GACA, report time 08:00 local, total 2 sectors"
-        val first = AletheiaOfflineNativeGuards.reply(prior, "en")!!
+        val first = dutyReply(prior, "en")!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
-        val withNow = AletheiaOfflineNativeGuards.reply(
+        val withNow = dutyReply(
             "Now 11:00",
             "en",
             listOf(prior)
@@ -525,15 +525,15 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun threeTurn_reportCorrectionThenCurrent_usesCorrectedStart() {
         val root = "GACA, report time 08:00, now 10:00 or 11:00, 2 sectors"
-        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        val ask = dutyReply(root, "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
-        val afterReport = AletheiaOfflineNativeGuards.reply(
+        val afterReport = dutyReply(
             "Report time 09:00",
             "en",
             listOf(root)
         )!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(afterReport))
-        val done = AletheiaOfflineNativeGuards.reply(
+        val done = dutyReply(
             "Now 11:00",
             "en",
             listOf(root, "Report time 09:00")
@@ -548,7 +548,7 @@ class AletheiaOfflineNativeGuardsTest {
 
     @Test
     fun reportTimeWillBe_withCurrentTime_calculates() {
-        val a = AletheiaOfflineNativeGuards.reply(
+        val a = dutyReply(
             "GACA, my report time will be 08:00, current time 11:00, 2 sectors",
             "en"
         )!!
@@ -563,9 +563,9 @@ class AletheiaOfflineNativeGuardsTest {
     fun newDutyRequest_doesNotReuseOldPlanSectors() {
         val old = "GACA, report time 08:00 local, total 2 sectors"
         val newAsk = "Calculate my EASA duty"
-        val first = AletheiaOfflineNativeGuards.reply(newAsk, "en", listOf(old))!!
+        val first = dutyReply(newAsk, "en", listOf(old))!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
-        val clarified = AletheiaOfflineNativeGuards.reply(
+        val clarified = dutyReply(
             "Report time 09:00",
             "en",
             listOf(old, newAsk)
@@ -584,9 +584,9 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun sectorCorrection_withClocks_usesNewSectorCount() {
         val root = "GACA, report time 08:00, now 10:00 or 11:00, 2 sectors"
-        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        val ask = dutyReply(root, "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
-        val done = AletheiaOfflineNativeGuards.reply(
+        val done = dutyReply(
             "Report time 09:00, 3 sectors, now 11:00",
             "en",
             listOf(root)
@@ -602,9 +602,9 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun invalidLabeledReportCorrection_asksAgain() {
         val prior = "GACA, report time 08:00, current time 10:00, 2 sectors"
-        val first = AletheiaOfflineNativeGuards.reply(prior, "en")!!
+        val first = dutyReply(prior, "en")!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
-        val bad = AletheiaOfflineNativeGuards.reply(
+        val bad = dutyReply(
             "Report time 25:00, now 11:00",
             "en",
             listOf(prior)
@@ -623,9 +623,9 @@ class AletheiaOfflineNativeGuardsTest {
     @Test
     fun bareClock_whenBothClocksAmbiguous_doesNotResolveBoth() {
         val root = "GACA, report time 08:00 or 09:00, current time 10:00 or 11:00, 2 sectors"
-        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        val ask = dutyReply(root, "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
-        val bare = AletheiaOfflineNativeGuards.reply("11:00", "en", listOf(root))!!
+        val bare = dutyReply("11:00", "en", listOf(root))!!
         assertFalse(
             "bare 11:00 must not clear both clock ambiguities, got:\n$bare",
             AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bare)
@@ -637,9 +637,9 @@ class AletheiaOfflineNativeGuardsTest {
         // Devin 5036969798: startAltText must not collapse "08:00 or report time 09:00" to 08:00.
         val root =
             "GACA, report time 08:00 or report time 09:00, now 10:00 or 11:00, 2 sectors"
-        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        val ask = dutyReply(root, "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
-        val nowOnly = AletheiaOfflineNativeGuards.reply("Now 11:00", "en", listOf(root))!!
+        val nowOnly = dutyReply("Now 11:00", "en", listOf(root))!!
         assertFalse(
             "picking only current must still ask which report time, got:\n$nowOnly",
             AletheiaOfflineNativeGuards.isCompleteDutyCalculation(nowOnly)
@@ -658,10 +658,10 @@ class AletheiaOfflineNativeGuardsTest {
     fun definitionAsk_doesNotStealRegulationFromDutyPlan() {
         // Devin 5036969951: "What is EASA?" must not rewrite a GACA plan.
         val root = "GACA, report time 08:00, 2 sectors"
-        val first = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        val first = dutyReply(root, "en")!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
         assertTrue(first.contains("Regulation: GACA"))
-        val def = AletheiaOfflineNativeGuards.reply(
+        val def = dutyReply(
             "What is EASA?",
             "en",
             listOf(root)
@@ -670,7 +670,7 @@ class AletheiaOfflineNativeGuardsTest {
             "definition ask must not become a duty calc, got:\n$def",
             def == null || !def.contains("Regulation: EASA")
         )
-        val corrected = AletheiaOfflineNativeGuards.reply(
+        val corrected = dutyReply(
             "Report time 09:00",
             "en",
             listOf(root, "What is EASA?")
@@ -688,11 +688,11 @@ class AletheiaOfflineNativeGuardsTest {
     fun bareClockAmbiguity_isNotStickyAcrossLaterLabeledClocks() {
         // Devin 5036970092: bareBothAmbiguous must not survive after labeled clocks arrive.
         val root = "GACA, report time 08:00 or 09:00, current time 10:00 or 11:00, 2 sectors"
-        val ask = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        val ask = dutyReply(root, "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ask))
-        val bare = AletheiaOfflineNativeGuards.reply("11:00", "en", listOf(root))!!
+        val bare = dutyReply("11:00", "en", listOf(root))!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bare))
-        val labeled = AletheiaOfflineNativeGuards.reply(
+        val labeled = dutyReply(
             "Report time 09:00, now 11:00",
             "en",
             listOf(root, "11:00")
@@ -709,9 +709,9 @@ class AletheiaOfflineNativeGuardsTest {
     fun dutyStartOrAlternatives_isFieldFragment_notNewDutyRequest() {
         // Devin 5036970295: "Duty start 09:00 or 10:00" must keep GACA + sectors.
         val root = "GACA, report time 08:00, 2 sectors"
-        val first = AletheiaOfflineNativeGuards.reply(root, "en")!!
+        val first = dutyReply(root, "en")!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
-        val alts = AletheiaOfflineNativeGuards.reply(
+        val alts = dutyReply(
             "Duty start 09:00 or 10:00",
             "en",
             listOf(root)
@@ -732,7 +732,7 @@ class AletheiaOfflineNativeGuardsTest {
             alts.lowercase().contains("to complete the calculation i still need") &&
                 alts.lowercase().contains("regulation")
         )
-        val picked = AletheiaOfflineNativeGuards.reply(
+        val picked = dutyReply(
             "Duty start 10:00",
             "en",
             listOf(root, "Duty start 09:00 or 10:00")
