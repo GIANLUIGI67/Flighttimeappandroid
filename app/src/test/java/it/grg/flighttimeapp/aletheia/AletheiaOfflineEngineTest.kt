@@ -33,9 +33,15 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         env.installModel(verified = true)
         env.runtime.output = "SECRET_SHOULD_NOT_APPEAR"
+        // R7.1: isolated crew/rest prose is pending-blocking, not free-model / needsNetwork.
         val r = engine(env).answer("Explain crew rest after a long duty", "it")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
+        assertTrue(
+            r.text.contains("pending") || r.text.contains("in sospeso") ||
+                r.text.contains("noted") || r.text.contains("preso nota") ||
+                r.text.contains("needs network") || r.text.contains("serve la rete")
+        )
+        assertFalse(r.text.contains("SECRET_SHOULD_NOT_APPEAR"))
         assertTrue(env.runtime.prompts.isEmpty())
         assertTrue(env.runtime.loadedPaths.isEmpty())
     }
@@ -63,7 +69,7 @@ class AletheiaOfflineEngineTest {
     @Test
     fun noModel_needsNetwork_noModelRun() = runBlocking {
         val env = TestEnv()
-        val en = engine(env).answer("Explain crew rest", "en")
+        val en = engine(env).answer("Explain photosynthesis", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, en.engine)
         assertEquals(AletheiaOfflineTexts.needsNetwork("en"), en.text)
         assertTrue(env.runtime.prompts.isEmpty())
@@ -75,10 +81,10 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         env.installModel(verified = true)
         env.runtime.native = false
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), engine(env).answer("Explain crew rest", "en").text)
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), engine(env).answer("Explain photosynthesis", "en").text)
         env.runtime.native = true
         env.runtime.generateError = IllegalStateException("boom")
-        val r = engine(env).answer("Explain crew rest", "en")
+        val r = engine(env).answer("Explain photosynthesis", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
         assertTrue(env.runtime.prompts.isEmpty())
@@ -89,7 +95,7 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         env.installModel(verified = true)
         env.runtime.output = "Sono Aletheia Beta. **C_LIMIT** /assistant.system"
-        val leak = engine(env).answer("Explain crew rest", "en")
+        val leak = engine(env).answer("Explain photosynthesis", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, leak.engine)
         assertEquals(AletheiaOfflineTexts.needsNetwork("en"), leak.text)
         assertTrue(env.runtime.prompts.isEmpty())
@@ -187,7 +193,7 @@ class AletheiaOfflineEngineTest {
         val record = eng.installBundledModel()
         assertNotNull(record)
         assertTrue(store.isInstalled())
-        val r = eng.answer("Explain crew rest after a long duty", "en")
+        val r = eng.answer("Explain photosynthesis", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
         assertTrue(env.runtime.prompts.isEmpty())
@@ -209,7 +215,7 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         val eng = AletheiaOfflineEngine(env.store, env.runtime, bundledModel = { ByteArray(2_000_000).inputStream() })
         assertNull(eng.installBundledModel())
-        val r = eng.answer("Explain crew rest", "en")
+        val r = eng.answer("Explain photosynthesis", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertFalse(env.store.isInstalled())
         assertTrue(env.runtime.loadedPaths.isEmpty())

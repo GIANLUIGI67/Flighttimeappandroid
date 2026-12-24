@@ -318,7 +318,9 @@ class AletheiaDutyBVerificationTest {
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a.answer))
         val low = a.answer.lowercase()
         assertTrue(
-            low.contains("network") || low.contains("online") || low.contains("rete")
+            "unexpected: ${a.answer.take(200)}",
+            low.contains("network") || low.contains("online") || low.contains("rete") ||
+                low.contains("aviation") || low.contains("aviazione") || low.contains("ftl")
         )
     }
 

@@ -15,6 +15,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - A new confirmable summary can be armed only after that message builds and shows one.
  * - Critical/mixed refuse also [clearDutyData] so follow-ups do not reuse prior duty fields
  *   (but [unansweredAsideNote] survives until shown once in the next summary).
+ * - Pending blocking words/factors (R7.1) stay until clear / account change / «no»;
+ *   they block confirm until a complete rewrite that happens **after** they were cited.
  * - State is never process-global: use [AletheiaDutySessions.forConversation].
  */
 class AletheiaDutySession {
@@ -66,11 +68,18 @@ class AletheiaDutySession {
         private set
 
     /**
-     * Unrecognized content words from an earlier turn (B1). Recalled as "not considered"
-     * after a clean rewrite; do not block confirmability once the latest turn is pure.
+     * Conversation-level pending unrecognized / uncovered-factor words (R7.1).
+     * While non-blank, summaries are not confirmable until a complete rewrite that
+     * happens **after** [pendingBlockingCited] is true. Never auto-clears: only
+     * [clear], account/delete wipe, or pure «no».
      */
     @Volatile
-    var priorUnrecognizedNote: String? = null
+    var pendingBlockingNote: String? = null
+        private set
+
+    /** True after a non-confirmable summary cited [pendingBlockingNote]. */
+    @Volatile
+    var pendingBlockingCited: Boolean = false
         private set
 
     /**
@@ -93,7 +102,8 @@ class AletheiaDutySession {
         ignorePriorDutyHistory = false
         unansweredAsideNote = null
         priorUnassignedNote = null
-        priorUnrecognizedNote = null
+        pendingBlockingNote = null
+        pendingBlockingCited = false
         lastAskedField = AskedField.NONE
     }
 
@@ -108,7 +118,7 @@ class AletheiaDutySession {
     /**
      * Full duty reset after emergency/operational mixed refuse: no confirm, no reuse
      * of prior duty fields from chat history until a new plan is stated.
-     * Does **not** clear [unansweredAsideNote] (A8): the next summary must recall it once.
+     * Keeps [unansweredAsideNote] and [pendingBlockingNote] (R7.1).
      */
     fun clearDutyData() {
         phase = Phase.IDLE
@@ -116,7 +126,7 @@ class AletheiaDutySession {
         ignorePriorDutyHistory = true
         priorUnassignedNote = null
         lastAskedField = AskedField.NONE
-        // unansweredAsideNote / priorUnrecognizedNote intentionally kept
+        // unansweredAsideNote / pendingBlockingNote intentionally kept
     }
 
     fun arm(summary: PendingSummary) {
@@ -149,12 +159,29 @@ class AletheiaDutySession {
         priorUnassignedNote = null
     }
 
-    fun rememberPriorUnrecognized(note: String?) {
-        if (!note.isNullOrBlank()) priorUnrecognizedNote = note
+    /**
+     * Merge blocking words into conversation state. Does not mark them cited.
+     * Data sent before citation does not unlock confirmability.
+     */
+    fun rememberPendingBlocking(note: String?) {
+        if (note.isNullOrBlank()) return
+        val parts = linkedSetOf<String>()
+        pendingBlockingNote?.split(Regex("""\s+"""))?.filter { it.isNotEmpty() }?.forEach { parts += it }
+        note.split(Regex("""\s+""")).filter { it.isNotEmpty() }.forEach { parts += it }
+        pendingBlockingNote = parts.joinToString(" ")
+        // New words after a prior cite require citing again before a rewrite unlocks.
+        if (pendingBlockingCited) {
+            pendingBlockingCited = false
+        }
     }
 
-    fun clearPriorUnrecognized() {
-        priorUnrecognizedNote = null
+    fun markPendingBlockingCited() {
+        if (!pendingBlockingNote.isNullOrBlank()) pendingBlockingCited = true
+    }
+
+    fun clearPendingBlocking() {
+        pendingBlockingNote = null
+        pendingBlockingCited = false
     }
 
     fun setLastAskedField(field: AskedField) {

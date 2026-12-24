@@ -221,10 +221,11 @@ class AletheiaRepositoryTest {
     fun offline_noModel_answersFixed_andLogsDeterministicGuard() = runBlocking {
         val env = TestEnv()
         consented(env)
-        val r = env.repo.sendOffline("Explain crew rest after a long duty")
+        val r = env.repo.sendOffline("Explain photosynthesis")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertTrue(
-            r.answer.contains("needs network") || r.answer.contains("Aletheia 1.5B")
+            r.answer.contains("needs network") || r.answer.contains("Aletheia 1.5B") ||
+                r.answer.contains("serve la rete")
         )
         val turn = env.backend.turns.single()
         assertEquals("offline", turn.mode)

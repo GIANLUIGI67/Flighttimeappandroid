@@ -44,11 +44,13 @@ object AletheiaOfflineNativeGuards {
         }
 
         // "No" after a summary: cancel and ask what to correct (never operational refuse).
+        // R7.1: «no» also clears conversation pending blocking words.
         if (isPureReject(low)) {
             val hadPending = session.phase == AletheiaDutySession.Phase.SUMMARY_PENDING &&
                 session.pending != null
             session.disarmConfirm()
             session.clearUnansweredAside()
+            session.clearPendingBlocking()
             return DutyGuardReply(
                 if (hadPending) rejectSummaryAsk(lang) else noValidSummaryToConfirm(lang)
             )
@@ -56,7 +58,14 @@ object AletheiaOfflineNativeGuards {
 
         // "si ma parto alle 7" is not a confirm: treat the remainder as a new duty turn.
         val dirtyRemainder = dirtyConfirmRemainder(low)
-        val effectivePrompt = dirtyRemainder?.trim()?.takeIf { it.isNotEmpty() } ?: trimmed
+        // R7.7: "riscrivo:" / "rewrite:" before duty data must not block as unrecognized.
+        val afterRewritePrefix = REWRITE_PREFIX.replace(
+            dirtyRemainder?.trim()?.takeIf { it.isNotEmpty() } ?: trimmed,
+            ""
+        ).trim()
+        val effectivePrompt = afterRewritePrefix.ifEmpty {
+            dirtyRemainder?.trim()?.takeIf { it.isNotEmpty() } ?: trimmed
+        }
         val effectiveLow = normalizedParameterText(effectivePrompt)
 
         if (containsReligionCue(effectiveLow) || isHoldoverAsk(effectiveLow)) {
@@ -74,6 +83,12 @@ object AletheiaOfflineNativeGuards {
         if (consume.anotherDuty && !consume.hasApplyableFields && !consume.anotherSector) {
             session.clear()
             return resolveAnotherDutyAsk(effectivePrompt, lang)?.let { DutyGuardReply(it) }
+        }
+
+        // R7.6: sector corrections with a known plan stay in the duty flow (not manuals).
+        val sectorCorrection = SECTOR_CORRECTION.containsMatchIn(effectiveLow)
+        if (sectorCorrection && session.ignorePriorDutyHistory) {
+            session.acknowledgeHistoryReuse()
         }
 
         val history = if (session.ignorePriorDutyHistory) {
@@ -510,7 +525,7 @@ object AletheiaOfflineNativeGuards {
     )
 
     private fun unparsedResidue(text: String): String? {
-        val low = normalizedParameterText(text).replace("\"", " ")
+        val low = normalizeDutySurface(text)
         var residue = low
         for (phrase in DUTY_VOCAB_PHRASES) {
             residue = phrase.replace(residue, " ")
@@ -518,20 +533,59 @@ object AletheiaOfflineNativeGuards {
         // Spaced / attached identifiers are accounted for (B4/B6) — not unrecognized content.
         residue = Regex("""(?i)\b(?:flight|volo|aircraft|aeromobile|aereo|type|tipo)\s+[a-z]{0,3}\s*\d[\w]*\b""")
             .replace(residue, " ")
-        residue = Regex("""(?i)\b(?!(?:and|the|for|with|del|dal|all|ore|are|was|had|has|but|not|you|can|may|two|six|ten|una|uno|per|con)\b)(?:fl|[a-z]{2,3})\s+\d{2,4}\b""")
+        residue = Regex("""(?i)\b(?!(?:and|the|for|with|del|dal|all|ore|are|was|had|has|but|not|you|can|may|two|six|ten|una|uno|per|con|am|pm|lt|utc|gmt)\b)(?:fl|[a-z]{2,3})\s+\d{2,4}\b""")
             .replace(residue, " ")
         residue = Regex("""(?i)\b(?:fl\d{2,3}|[a-z]{1,3}\d{1,4}[a-z]?)\b""").replace(residue, " ")
+        // Airport pairs FCO-MXP (R7.3) — identifiers, not times.
+        residue = Regex("""(?i)\b[a-z]{3}\s*[-–—]\s*[a-z]{3}\b""").replace(residue, " ")
         residue = DUTY_QUANTITY.replace(residue, " ")
         residue = CONJUNCTION_FILLER.replace(residue, " ")
         residue = DUTY_VOCAB_WORDS.replace(residue, " ")
         residue = Regex("""[\s,;:!?./\\+\-_'\"()=%°]+""").replace(residue, " ").trim()
         val tokens = residue.split(Regex("""\s+"""))
             .filter { it.isNotEmpty() }
-            .filter { token -> token.any { it.isLetter() } && token.length >= 2 }
+            .filter { token -> token.any { it.isLetter() } }
+            // R7.5: single letters are kept unless they are real articles/prepositions/conjunctions.
+            .filter { token -> token.length >= 2 || token.lowercase() !in SINGLE_LETTER_OK }
             .filterNot { CONJUNCTION_FILLER.matches(it) }
             .filterNot { IDENTIFIER_LEAD_TOKEN.matches(it) }
             .filterNot { IDENTIFIER_SHAPE.matches(it) && it.any { ch -> ch.isDigit() } }
         return tokens.takeIf { it.isNotEmpty() }?.joinToString(" ")
+    }
+
+    /**
+     * Surface normalization for friction categories (R7.3): scheme colons, separator hyphens,
+     * rewrite prefixes already stripped by the caller.
+     */
+    private fun normalizeDutySurface(text: String): String {
+        var s = normalizedParameterText(text).replace("\"", " ")
+        // "GACA:" / "EASA FTL:" — colon after scheme is punctuation, not content.
+        s = Regex("""\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117)\s*:""")
+            .replace(s) { "${it.groupValues[1]} " }
+        // Hyphens used as separators between clauses (not inside HH:MM).
+        s = Regex("""\s+[-–—]\s+""").replace(s, " ")
+        return s
+    }
+
+    /** True when the text names a duty-factor family that must block (R7.1). */
+    fun hasBlockingDutyFactorCue(prompt: String): Boolean {
+        val low = normalizedParameterText(prompt)
+        return DUTY_FACTOR_PROSE.containsMatchIn(low) || detectUncoveredFactor(low) != null
+    }
+
+    /** True when an isolated message should block duty confirmability (R7.1). */
+    fun isIsolatedDutyFactorOrUnrecognized(prompt: String): Boolean {
+        if (hasBlockingDutyFactorCue(prompt)) return true
+        return !unparsedResidue(prompt).isNullOrBlank()
+    }
+
+    fun isolatedBlockingWords(prompt: String): String? {
+        val low = normalizedParameterText(prompt)
+        return mergeUnparsed(
+            unparsedResidue(prompt),
+            listOfNotNull(detectUncoveredFactor(low)) +
+                DUTY_FACTOR_PROSE.findAll(low).map { it.value }.toList()
+        )
     }
 
     private fun mergeUnparsed(residue: String?, extras: List<String>): String? {
@@ -549,6 +603,7 @@ object AletheiaOfflineNativeGuards {
 
     private fun turnEngagesDutyCalculator(low: String, raw: String, state: DutyState): Boolean {
         if (ANOTHER_SECTOR.containsMatchIn(low)) return true
+        if (SECTOR_CORRECTION.containsMatchIn(low)) return true
         if (DUTY_INTENT.containsMatchIn(low)) return true
         if (calculatorRequestDomain(raw) == "duty") return true
         if (calculatorFieldFragment(raw)) return true
@@ -700,6 +755,13 @@ object AletheiaOfflineNativeGuards {
                 }
                 asked == AletheiaDutySession.AskedField.START || startOpen -> {
                     when {
+                        // R7.7: a lone digit answering "which start?" is not 02:00 — re-ask.
+                        asked == AletheiaDutySession.AskedField.START &&
+                            loneDigit != null &&
+                            !looksLikeClockToken(low.trim()) -> {
+                            state.startMinutes = null
+                            state.startIssue = true
+                        }
                         startOpen && currentOpen -> state.bareBothAmbiguous = true
                         else -> {
                             state.startMinutes = p.startMinutes
@@ -882,15 +944,30 @@ object AletheiaOfflineNativeGuards {
         val currentOk = !unresolvedCurrent
         // Only LATEST unassigned digits block confirm; prior ones are recall-only (A5b).
         val hasLatestUnassignedDigits = latestUnassigned.isNotEmpty()
-        // B1: any unrecognized content word on the latest turn blocks confirmability.
+        // Latest-turn unrecognized content words / same-message uncovered factors.
         val hasUnrecognizedLatest = !letterResidue.isNullOrBlank()
         val uncovered = uncoveredNote ?: state.uncoveredFactor
+        if (hasUnrecognizedLatest) {
+            session.rememberPendingBlocking(letterResidue)
+        }
+        if (!uncovered.isNullOrBlank()) {
+            session.rememberPendingBlocking(uncovered)
+        }
+        val pendingBlocking = session.pendingBlockingNote
+        val hasPendingBlocking = !pendingBlocking.isNullOrBlank()
+        // R7.1: pending words block until a complete rewrite AFTER they were cited.
+        // Data before citation does not unlock. Memory never auto-clears.
+        val cleanRewriteAfterCite = hasPendingBlocking &&
+            session.pendingBlockingCited &&
+            !hasUnrecognizedLatest &&
+            uncovered.isNullOrBlank()
         val fieldsComplete = label != null && startOk && sectorsOk && currentOk &&
             !state.regulationIssue
         val confirmable = fieldsComplete &&
             !hasLatestUnassignedDigits &&
             !hasUnrecognizedLatest &&
-            uncovered.isNullOrBlank()
+            uncovered.isNullOrBlank() &&
+            (!hasPendingBlocking || cleanRewriteAfterCite)
 
         // Persist / recall unassigned provenance across turns.
         val priorRecall: String? = when {
@@ -905,28 +982,18 @@ object AletheiaOfflineNativeGuards {
             }
             else -> null
         }
-        // B1: latest unrecognized blocks; prior unrecognized is recall-only after a clean rewrite.
-        val priorUnrecognizedRecall: String? = when {
-            hasUnrecognizedLatest -> {
-                session.rememberPriorUnrecognized(
-                    mergeUnparsed(session.priorUnrecognizedNote, listOfNotNull(letterResidue))
-                )
-                null
-            }
-            !session.priorUnrecognizedNote.isNullOrBlank() -> {
-                val prior = session.priorUnrecognizedNote
-                session.clearPriorUnrecognized()
-                prior
-            }
-            else -> null
-        }
+        // Always surface pending blocking words while they exist (R7.1).
         val notConsidered = mergeUnparsed(
-            letterResidue ?: priorUnrecognizedRecall,
+            mergeUnparsed(letterResidue, listOfNotNull(pendingBlocking)),
             listOfNotNull(if (hasLatestUnassignedDigits) latestUnassignedNote else null, priorRecall)
         )
 
         if (!fieldsComplete || !confirmable) {
             session.disarmConfirm()
+            // R7.1: citing pending blocking words in this reply unlocks a later clean rewrite.
+            if (hasPendingBlocking) {
+                session.markPendingBlockingCited()
+            }
             if (!fieldsComplete) {
                 val needStart = unresolvedStart || state.startMinutes == null
                 val needSectors = state.sectorIssue || state.sectors == null
@@ -966,7 +1033,7 @@ object AletheiaOfflineNativeGuards {
                 val synthetic = (listOf("check my legality") + parts).joinToString(", ")
                 val ask = dutyLegalityResponse(synthetic, history = "", lang = lang) ?: return null
                 val reason = when {
-                    !uncovered.isNullOrBlank() ->
+                    !uncovered.isNullOrBlank() || (hasPendingBlocking && !cleanRewriteAfterCite) ->
                         if (lang == "it") "fattore non coperto offline" else "factor not covered offline"
                     hasUnrecognizedLatest ->
                         if (lang == "it") "parole non riconosciute" else "unrecognized words"
@@ -980,14 +1047,14 @@ object AletheiaOfflineNativeGuards {
                     unusedIdentifiers = state.unusedIdentifiers,
                     confirmable = false,
                     blockReason = reason,
-                    unrecognizedRewriteAsk = hasUnrecognizedLatest && uncovered.isNullOrBlank()
+                    unrecognizedRewriteAsk = hasPendingBlocking && uncovered.isNullOrBlank()
                 )
                 if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
                 return DutyGuardReply(withNotes)
             }
             session.setLastAskedField(AletheiaDutySession.AskedField.NONE)
             val reason = when {
-                !uncovered.isNullOrBlank() ->
+                !uncovered.isNullOrBlank() || (hasPendingBlocking && !cleanRewriteAfterCite) ->
                     if (lang == "it") "fattore non coperto offline" else "factor not covered offline"
                 hasUnrecognizedLatest ->
                     if (lang == "it") "parole non riconosciute" else "unrecognized words"
@@ -1006,7 +1073,7 @@ object AletheiaOfflineNativeGuards {
                 unusedIdentifiers = state.unusedIdentifiers,
                 confirmable = false,
                 blockReason = reason,
-                unrecognizedRewriteAsk = hasUnrecognizedLatest && uncovered.isNullOrBlank()
+                unrecognizedRewriteAsk = hasPendingBlocking && uncovered.isNullOrBlank()
             )
             if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
             return DutyGuardReply(summary)
@@ -1503,8 +1570,10 @@ object AletheiaOfflineNativeGuards {
         "but", "not", "you", "can", "may", "two", "six", "ten", "una", "uno", "per", "con",
         "nel", "sul", "tra", "fra", "di", "da", "in", "on", "at", "to", "or", "if", "so",
         "my", "our", "his", "her", "its", "an", "a", "of", "by", "as", "is", "am", "be",
+        // R7.4: clock / zone markers before a digit are never airline codes ("pm 2 legs").
+        "pm", "lt", "utc", "gmt", "cet", "cest", "est", "edt", "pst", "pdt",
         // Scheme / calculator tokens must not steal sector counts ("EASA FTL 4 settori").
-        "ftl", "fdp", "easa", "gaca", "gace", "far", "faa", "oma", "leg", "max", "utc", "gmt"
+        "ftl", "fdp", "easa", "gaca", "gace", "far", "faa", "oma", "leg", "max", "hrs", "min"
     )
     /** Airline/FL code immediately before a spaced digit ("AZ 608", "FL 350") — B6. */
     private val IDENTIFIER_CODE_LEAD = Regex(
@@ -1605,39 +1674,73 @@ object AletheiaOfflineNativeGuards {
         Regex("""\bcan\s+i\b"""),
         Regex("""\bwhat\s+if\b"""),
         Regex("""\bwhat\s+is\b"""),
-        Regex("""\bqual\s*[eè]\b""")
+        Regex("""\bqual\s*[eè]\b"""),
+        Regex("""\bper\s+favore\b"""),
+        Regex("""\bmi\s+dici\b""")
     )
-    /** Single-token duty / filler vocabulary. Unknown letter tokens → leftover content (B1). */
+    /**
+     * Closed neutral / duty-label vocabulary (R7.2). Words that can change the duty
+     * (rest, riposo, unknown, extra, planned, tbd, …) are intentionally absent — they
+     * must remain unrecognized and block confirmability. See PR for the innocence note
+     * on each remaining token.
+     */
     private val DUTY_VOCAB_WORDS = Regex(
         """\b(?:""" +
+            // Scheme / regulation labels
             """easa|ftl|gaca|gace|faa|far117|far|om-a|oma|""" +
             """legality|legalit[aà]|legal|fdp|duty|servizio|regulation|normativa|""" +
+            // Field labels
             """report|reporting|start|started|starts|inizio|iniziat[oa]|""" +
             """sector|sectors|leg|legs|settore|settori|tratta|tratte|segment|segments|""" +
             """total|totale|totali|totatl|""" +
+            // Time words / copulas (not operational factors)
             """now|current|adesso|ora|time|times|at|alle|is|was|are|ore|be|will|""" +
-            """local|locale|changed|to|and|e|or|oppure|in|with|con|di|del|della|dei|delle|""" +
-            """my|mio|mia|check|calculate|calcola|calcolare|controlla|controllare|ck|want|voglio|""" +
-            """compute|end|ends|ending|termina|maximum|max|massimo|massima|""" +
-            """another|new|different|nuovo|nuova|altro|altra|un|una|one|more|extra|""" +
+            """local|locale|lt|changed|to|and|e|or|oppure|in|with|con|di|del|della|dei|delle|""" +
+            // Request / ownership verbs (R7.3 courtesy + request category)
+            """my|mio|mia|check|calculate|calcola|calcolare|calcolami|controlla|controllare|controllami|""" +
+            """ck|want|voglio|compute|run|make|change|imposta|metti|porta|""" +
+            """end|ends|ending|termina|maximum|max|massimo|massima|""" +
+            """another|new|different|nuovo|nuova|altro|altra|un|una|one|""" +
             """tomorrow|domani|actually|scusa|anzi|realt[aà]|""" +
-            """posso|fare|aggiungere|add|do|can|could|would|should|i|what|qual|quale|il|la|lo|le|l|d|""" +
-            """how|long|quanto|tempo|still|need|needed|manca|please|kindly|per|a|an|the|of|""" +
+            """posso|fare|aggiungere|add|do|can|could|would|should|i|what|qual|quale|il|la|lo|le|""" +
+            """how|long|quanto|tempo|still|need|needed|manca|please|pls|kindly|per|a|an|the|of|""" +
             """è|e'|se|mi|me|also|anche|solo|only|base|reference|riferimento|""" +
-            """they|them|their|we|us|you|he|she|it|ask|asked|asking|am|im|i'm|""" +
+            """they|them|their|we|us|you|he|she|it|ask|asked|asking|im|i'm|""" +
             """if|when|whether|legal|legally|many|much|quanti|quante|quanto|""" +
             """then|after|before|that|this|those|these|under|from|for|by|on|""" +
-            """finish|finished|landing|arrival|arrivo|fine|termine|planned|pianificat[oi]|""" +
-            """shift|turn|turno|rest|riposo|preceding|precedente|""" +
-            """flown|volati|tbd|tba|n/?a|unknown|sconosciut[oa]|""" +
-            """tomorrow|domani|today|oggi|""" +
-            """tell|dimmi|say|says|vorrei|puoi|serve|servono|aiuto|help|about|regarding|""" +
+            // Planned finish labels (ignored clocks) — not "planned duty" factors
+            """finish|finished|landing|arrival|arrivo|fine|termine|""" +
+            """today|oggi|hello|hi|hey|ciao|buongiorno|buonasera|morning|evening|afternoon|""" +
+            """mattina|pomeriggio|sera|good|""" +
+            """tell|dimmi|dici|say|says|vorrei|puoi|serve|servono|aiuto|help|about|regarding|""" +
             """riguardo|concerning|info|information|informazioni|details|dettagli|""" +
-            """thanks|thank|grazie|prego|allowed|allow|permesso|limite|limit|limits|limiti|""" +
-            """following|seguente|here|ecco|below|above|just|solo|only|consider|considering|""" +
-            """also|anche|""" +
+            """thanks|thank|thx|grazie|prego|favore|allowed|allow|permesso|limite|limit|limits|limiti|""" +
+            """following|seguente|here|ecco|below|above|just|consider|considering|""" +
+            """ok|okay|rewrite|riscrivo|""" +
+            // Clock suffixes only (am/pm as timezone markers — never flight codes, R7.4)
             """am|pm|utc|gmt|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|minutes?|minuti|h""" +
             """)\b"""
+    )
+    /** R7.7: rewrite prefixes before duty data. */
+    private val REWRITE_PREFIX = Regex(
+        """^(?:riscrivo|rewrite)\s*:\s*""",
+        RegexOption.IGNORE_CASE
+    )
+    /** R7.6: open-summary sector corrections. */
+    private val SECTOR_CORRECTION = Regex(
+        """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|porta(?:lo)?\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\b""" +
+            """|\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\s+total(?:e|i)?\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /** R7.5: only these single-letter tokens may be silently dropped. */
+    private val SINGLE_LETTER_OK = setOf("a", "e", "i", "o", "y", "è")
+    /** Duty-factor prose that blocks when sent alone (R7.1). */
+    private val DUTY_FACTOR_PROSE = Regex(
+        """\b(?:equipaggio|crew|riposo|rest|stand\s*-?\s*by|standby|reserve|riserva|""" +
+            """acclimat|aumentat|augment|spezzat|split|estensione|extension|discrezione|""" +
+            """discretion|rinforzat|comandante|commander|unknown|tbd|tba|extra|planned|""" +
+            """pianificat|sconosciut|shift|turno)\b""",
+        RegexOption.IGNORE_CASE
     )
     /** Explicitly cumulative vs a restatement of the same one-extra scenario. */
     private val CUMULATIVE_ANOTHER = Regex(
@@ -1729,9 +1832,24 @@ object AletheiaOfflineNativeGuards {
     }
 
     fun parseDutyInput(text: String): DutyParsedInput {
-        val low = normalizedParameterText(text)
-            .replace("\"", " ")
+        // R7.3: scheme colons / separator hyphens / airport pairs must not steal clocks or sectors.
+        var low = normalizeDutySurface(text)
             .replace(Regex("""(?<!\w)\d{4}-\d{2}-\d{2}(?:t[0-9:.+\-]+z?)?(?!\w)"""), " DATE ")
+        // Airport pairs (FCO-MXP) near a flight — treat as identifiers, not times.
+        low = Regex("""(?i)\b[a-z]{3}\s*[-–—]\s*[a-z]{3}\b""").replace(low, " ROUTE ")
+        // Detach clock suffixes so "11:15 pm 2" keeps sectors (R7.4).
+        low = Regex(
+            """(?i)(\d{1,2}[:.]\d{2}|\d{3,4})\s*(am|pm|a\.m\.|p\.m\.|lt|local|locale|utc|gmt|z)\b"""
+        ).replace(low) { m ->
+            val clock = m.groupValues[1]
+            val suf = m.groupValues[2].lowercase().replace(".", "")
+            when {
+                suf.startsWith("p") -> "$clock pm"
+                suf.startsWith("a") && !suf.startsWith("at") -> "$clock am"
+                suf == "lt" || suf.startsWith("local") -> clock
+                else -> clock // utc/gmt/z → drop (non-local)
+            }
+        }
         val result = DutyParsedInput()
         val regulations = DUTY_REGULATIONS.filter { it.second.containsMatchIn(low) }.map { it.first }.toSet()
         when {

@@ -73,17 +73,54 @@ class AletheiaOfflineEngine(
             )
         }
 
-        AletheiaManuals.lookup(trimmed)?.let { (text, source) ->
+        // Peek recognized non-duty answers before deciding R7.1 isolated blocking.
+        val manualsHit = AletheiaManuals.lookup(trimmed)
+        val safetyHit = AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)
+        val recognizedOtherTopic = manualsHit != null ||
+            (safetyHit != null && safetyHit.route in setOf(
+                AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL,
+                AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP,
+                AletheiaOfflineSafetyGuards.ROUTE_CRITICAL,
+                AletheiaOfflineSafetyGuards.ROUTE_LIMITS,
+                AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER,
+                AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE,
+                AletheiaOfflineSafetyGuards.ROUTE_OFF_TOPIC
+            ))
+        val factorCue = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+        val isolatedWords = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
+            ?: trimmed.take(80)
+        // R7.1: isolated crew/rest/… factor prose always blocks (even if Safety would refuse).
+        // Non-factor messages keep manuals / safety / needsNetwork paths (do not steal jokes,
+        // definitions, or app-help into the duty pending-blocking cite).
+        if (factorCue) {
+            session.rememberPendingBlocking(isolatedWords)
+            session.markPendingBlockingCited()
+            val lang = promptLangEarly
+            val cite = if (lang == "it") {
+                "Ho preso nota di \"$isolatedWords\", ma offline non lo uso nel calcolo. " +
+                    "Il riepilogo non è confermabile finché restano parole in sospeso. " +
+                    "Se non cambiano il duty, riscrivi solo normativa, ora di inizio e settori."
+            } else {
+                "I noted \"$isolatedWords\", but offline I do not use it in the calculation. " +
+                    "The summary cannot be confirmed while those words stay pending. " +
+                    "If they do not change the duty, rewrite only regulation, start time and sectors."
+            }
+            return@withContext fixed(cite)
+        }
+        if (recognizedOtherTopic &&
+            (manualsHit != null ||
+                safetyHit?.route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
+                safetyHit?.route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS)
+        ) {
+            // R7.1/R7.7: scheda / rifiuto operativo → unanswered aside only (does not block).
+            session.rememberUnansweredAside(trimmed)
+        }
+
+        manualsHit?.let { (text, source) ->
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
 
-        AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)?.let { hit ->
-            // B5: a solo critical/limits refuse is recalled on the next duty summary.
-            if (hit.route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
-                hit.route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
-            ) {
-                session.rememberUnansweredAside(trimmed)
-            }
+        safetyHit?.let { hit ->
             return@withContext fixed(hit.text)
         }
 

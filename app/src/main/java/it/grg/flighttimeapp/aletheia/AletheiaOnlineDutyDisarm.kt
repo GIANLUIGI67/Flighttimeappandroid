@@ -6,7 +6,15 @@ package it.grg.flighttimeapp.aletheia
  * [AletheiaDutySession.disarmConfirm] invented only in the test).
  */
 object AletheiaOnlineDutyDisarm {
-    fun onOnlinePath(conversationId: String) {
-        AletheiaDutySessions.forConversation(conversationId).disarmConfirm()
+    /**
+     * Online path: drop pending confirmability.
+     * R7.7: after a successful online turn, also clear a recalled critical unanswered aside.
+     */
+    fun onOnlinePath(conversationId: String, clearCriticalAside: Boolean = true) {
+        val session = AletheiaDutySessions.forConversation(conversationId)
+        session.disarmConfirm()
+        if (clearCriticalAside) {
+            session.clearUnansweredAside()
+        }
     }
 }

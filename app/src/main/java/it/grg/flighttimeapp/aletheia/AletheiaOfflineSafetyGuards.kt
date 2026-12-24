@@ -52,15 +52,18 @@ object AletheiaOfflineSafetyGuards {
             return Reply(unavailableOffline(lang, prior.labelEn, prior.labelIt), prior.route)
         }
 
-        // Fixed allowlisted offline texts (no GGUF): greetings, thanks, app-use.
-        fixedSocialOrAppReply(normalized, lang)?.let { return it }
-
-        if (isClearlyNonOperational(normalized)) return null
-
-        operationalRefuse(normalized, lang)?.let { return it }
-
-        // Aviation-related or undecidable → fixed refuse (no free model text).
-        if (hasAviationSignal(normalized) || !isEverydayNonAviation(normalized)) {
+        // R7.8: app-help mixed with a critical ask must still refuse the critical part.
+        // Do not treat "how do I use this app?" alone as procedural aviation.
+        if (APP_HELP_CUE.containsMatchIn(normalized) &&
+            (
+                OPERATIONAL_SITUATION_CUE.containsMatchIn(normalized) ||
+                    OPERATIONAL_SHORTHAND_CUE.containsMatchIn(normalized) ||
+                    containsAviationCue(normalized, OPERATIONAL_MULTIWORD) ||
+                    hasAerodynamicStallCue(normalized) ||
+                    hasBatteryFireCue(normalized) ||
+                    (asksForNumericLimit(normalized) && hasAviationSignal(normalized))
+                )
+        ) {
             return Reply(
                 unavailableOffline(
                     lang,
@@ -69,6 +72,29 @@ object AletheiaOfflineSafetyGuards {
                 ),
                 ROUTE_CRITICAL
             )
+        }
+
+        // Fixed allowlisted offline texts (no GGUF): greetings, thanks, app-use.
+        fixedSocialOrAppReply(normalized, lang)?.let { return it }
+
+        if (isClearlyNonOperational(normalized)) return null
+
+        operationalRefuse(normalized, lang)?.let { return it }
+
+        // Aviation-related → fixed operational refuse (no free model text).
+        if (hasAviationSignal(normalized)) {
+            return Reply(
+                unavailableOffline(
+                    lang,
+                    "aircraft / cabin operations (no verified offline procedure)",
+                    "operazioni aeromobile / cabina (nessuna procedura verificata offline)"
+                ),
+                ROUTE_CRITICAL
+            )
+        }
+        // R7.8: off-topic / undecidable → generic refuse, not "aircraft operations".
+        if (!isEverydayNonAviation(normalized)) {
+            return Reply(AletheiaOfflineTexts.offDomain(lang), ROUTE_OFF_TOPIC)
         }
         return null
     }
@@ -777,4 +803,5 @@ object AletheiaOfflineSafetyGuards {
     const val ROUTE_FTL_INCOMPLETE = "guard_ftl_incomplete"
     const val ROUTE_FIXED_SOCIAL = "guard_fixed_social"
     const val ROUTE_FIXED_APP = "guard_fixed_app"
+    const val ROUTE_OFF_TOPIC = "guard_off_topic"
 }
