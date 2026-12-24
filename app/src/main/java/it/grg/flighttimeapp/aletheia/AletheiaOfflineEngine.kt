@@ -10,14 +10,12 @@ import kotlinx.coroutines.withContext
 /**
  * On-device answers (parity with iOS AletheiaOfflineEngine + AletheiaLocalGGUFRuntime).
  *
- * Path, in order - the reply records which engine REALLY answered:
- * 1. Manuals package ([AletheiaManuals]) -> Manuali, deterministic.
- * 2. Clearly off-domain -> fixed refusal, deterministic.
- * 3. Aletheia 1.5B (shipped with the app in the install-time asset pack and copied into the model slot
- *    on first use, or imported by the user) -> native on-device generation, LOCAL_MODEL
- *    (labelled verified only when the file matched the recorded SHA-256).
- * 4. Otherwise (no model, engine unavailable, failed or unusable output) -> fixed text,
- *    deterministic. Nothing is ever downloaded and no other model is ever loaded.
+ * Offline path (no free local-model text while [ALETHEIA_LOCAL_MODEL_TEXT_ENABLED] is false):
+ * 1. Deterministic FTL summary → confirm → calculate ([AletheiaOfflineNativeGuards]).
+ * 2. Verified manuals package ([AletheiaManuals]).
+ * 3. Safety / holdover / fixed greeting / thanks / app-use.
+ * 4. Otherwise fixed [AletheiaOfflineTexts.needsNetwork] — GGUF code kept but not shown.
+ * Online behaviour is unchanged (this class is Offline only).
  */
 class AletheiaOfflineEngine(
     private val store: AletheiaLocalModelStore,
@@ -31,21 +29,189 @@ class AletheiaOfflineEngine(
 
     fun installedModel(): AletheiaLocalModelStore.ModelRecord? = store.installedModel()
 
-    suspend fun answer(prompt: String, locale: String = "en"): AletheiaEngineReply = withContext(Dispatchers.Default) {
+    suspend fun answer(
+        prompt: String,
+        locale: String = "en",
+        previousUserMessages: List<String> = emptyList(),
+        session: AletheiaDutySession = AletheiaDutySessions.forConversation("test")
+    ): AletheiaEngineReply = withContext(Dispatchers.Default) {
         val started = System.currentTimeMillis()
         val trimmed = prompt.trim()
 
-        AletheiaManuals.lookup(trimmed)?.let { (text, source) ->
-            return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+        val promptLangEarly = AletheiaOfflineSafetyGuards.questionLang(
+            AletheiaOfflineSafetyGuards.normalize(trimmed),
+            locale,
+            previousUserMessages
+        )
+
+        // Single entry rule (mirrored on iOS): any message that is not ONLY a pure confirm
+        // immediately removes confirmability — except pure reject, which must see the
+        // pre-message pending state (B3: "no" after a summary cancels it).
+        val pureConfirm = AletheiaOfflineNativeGuards.isPureConfirm(trimmed)
+        val pureReject = AletheiaOfflineNativeGuards.isPureReject(trimmed)
+        if (!pureConfirm && !pureReject) {
+            session.disarmConfirm()
+            // R9-B: duty-state ingest first — factors survive whatever reply follows.
+            AletheiaOfflineNativeGuards.ingestMessageDutyFactors(trimmed, session)
         }
 
+        // FTL + emergency/critical: refuse the critical ask; also wipe duty data so a later
+        // "another sector" / confirm cannot reuse the previous plan.
+        // A8/B5: remember unanswered non-duty words before clearDutyData (aside survives until shown once).
+        // Pending blocking factors from ingestMessageDutyFactors are kept by clearDutyData.
+        val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
+        if (blocksCriticalOverFtl) {
+            AletheiaOfflineNativeGuards.mixedAsideResidue(trimmed)?.let {
+                session.rememberUnansweredAside(it)
+            }
+            if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
+                session.rememberPriorUnusedMessage(trimmed)
+            }
+            session.clearDutyData()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
+        }
+
+        AletheiaOfflineNativeGuards.replyDetailed(trimmed, locale, previousUserMessages, session)?.let { hit ->
+            session.noteEmittedAssistant(
+                fingerprint = hit.fingerprint,
+                dutySummaryOffer = hit.awaitingConfirm || hit.awaitingWordsAck
+            )
+            return@withContext fixed(
+                text = hit.text,
+                awaitingDutyConfirm = hit.awaitingConfirm,
+                dutySummaryFingerprint = hit.fingerprint
+            )
+        }
+
+        // Non-duty reply: remember the whole user message (R11.1) unless exempt.
+        fun rememberPriorUnusedIfNeeded() {
+            if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
+                session.rememberPriorUnusedMessage(trimmed)
+            }
+        }
+
+        // Peek recognized non-duty answers before R8.1 isolated pending-blocking.
+        val manualsHit = AletheiaManuals.lookup(trimmed)
+        val safetyHit = AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)
+        val route = safetyHit?.route
+        val clearlyNonOperationalAsk = AletheiaOfflineSafetyGuards.isClearlyNonOperationalAsk(trimmed)
+        val hardSituation = AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)
+
+        // 1) Verified manuals card (complete topic questions only — R9.2 gate is inside lookup)
+        manualsHit?.let { (text, source) ->
+            rememberPriorUnusedIfNeeded()
+            session.rememberUnansweredAside(trimmed)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+        }
+        // 2) Greeting / thanks / app-use
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL ||
+            route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP
+        ) {
+            rememberPriorUnusedIfNeeded()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // 3) Holdover / hard emergency-procedure refuses (keep operational refuse path).
+        // R10: factors already ingested stay pending; never session.clear() here.
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER ||
+            (hardSituation && (
+                route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
+                    route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
+                ))
+        ) {
+            rememberPriorUnusedIfNeeded()
+            session.rememberUnansweredAside(trimmed)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // 4) FTL-shaped incomplete → ask for fields
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE) {
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // 5) Clear off-topic QUESTIONS (IT → needs network / offDomain). Short gibberish and
+        //    soft factor words are NOT complete other-topic answers — they pending-block (R8.1).
+        // R10: factors already ingested stay pending even when the visible reply is needsNetwork.
+        val offTopicQuestion = route == AletheiaOfflineSafetyGuards.ROUTE_OFF_TOPIC &&
+            AletheiaOfflineSafetyGuards.looksLikeOffTopicQuestion(trimmed) &&
+            !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+        if (offTopicQuestion) {
+            rememberPriorUnusedIfNeeded()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // Soft CRITICAL/LIMITS without a hard emergency (e.g. "augmented crew", "three pilots")
+        // also fall through to pending rather than aircraft-ops refuse.
+        // 6) Clearly non-operational (food / GK / entertainment) → needsNetwork below
+        // 7) R8.1 invert: everything else isolated enters pending
+        if (!clearlyNonOperationalAsk) {
+            rememberPriorUnusedIfNeeded()
+            val isolatedWords = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
+                ?: trimmed.trim().take(120)
+            val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+            session.rememberPendingBlocking(isolatedWords, recognizedFactor = recognized)
+            // R13.6 / R12: factor-before-data stays uncited (first duty cites, second confirms).
+            // Factor-after-data: this reply already cites the factor words → mark cited so the
+            // first clean rewrite unlocks. Soft unrecognized always marked cited here.
+            val priorHadDuty = previousUserMessages.any { msg ->
+                val low = msg.lowercase()
+                Regex("""\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl)\b""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(low) ||
+                    Regex("""\b(?:sectors?|legs?|settori|tratte)\b""", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(low)
+            }
+            if (!recognized || priorHadDuty) {
+                session.markPendingBlockingCited()
+            }
+            val lang = promptLangEarly
+            val cite = if (lang == "it") {
+                "Ho preso nota di \"$isolatedWords\", ma offline quel caso non è coperto e non lo uso nel calcolo. " +
+                    "Il riepilogo non è confermabile finché restano parole in sospeso. " +
+                    "Uscite che funzionano: riscrivi solo normativa, ora di inizio e settori (senza quel fattore); " +
+                    "oppure scrivi solo \"no\"; oppure \"nuovo turno\" / un nuovo duty pulito."
+            } else {
+                "I noted \"$isolatedWords\", but offline that case is not covered and I do not use it in the calculation. " +
+                    "The summary cannot be confirmed while those words stay pending. " +
+                    "Exits that work: rewrite only regulation, start time and sectors (without that factor); " +
+                    "or write only \"no\"; or \"new duty\" / another clean duty."
+            }
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(cite)
+        }
+        // Fall through: clearly non-operational → needsNetwork (factors already ingested stay).
+        safetyHit?.let { hit ->
+            rememberPriorUnusedIfNeeded()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(hit.text)
+        }
+
+        // Extension point: on-device manual page search (owned by another team).
+        manualPageSearch(trimmed)?.let { return@withContext it }
+
+        val promptLang = AletheiaOfflineSafetyGuards.questionLang(
+            AletheiaOfflineSafetyGuards.normalize(trimmed),
+            locale,
+            previousUserMessages
+        )
+
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
-            return@withContext fixed(AletheiaOfflineTexts.offDomain(locale))
+            rememberPriorUnusedIfNeeded()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(AletheiaOfflineTexts.offDomain(promptLang))
+        }
+
+        // Single switch: keep download/import/files, never show GGUF text while off.
+        if (!ALETHEIA_LOCAL_MODEL_TEXT_ENABLED) {
+            rememberPriorUnusedIfNeeded()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(AletheiaOfflineTexts.needsNetwork(promptLang))
         }
 
         val record = store.installedModel()
             ?: installBundledModel()
-            ?: return@withContext fixed(AletheiaOfflineTexts.modelMissing(locale))
+            ?: return@withContext fixed(AletheiaOfflineTexts.modelMissing(promptLang))
 
         val nCtx = if (powerSave() || lowRam()) AletheiaLlamaRuntime.LOW_RAM_N_CTX else AletheiaLlamaRuntime.DEFAULT_N_CTX
         val maxTok = if (powerSave()) AletheiaLlamaRuntime.POWER_SAVE_MAX_TOKENS else AletheiaLlamaRuntime.DEFAULT_MAX_TOKENS
@@ -55,19 +221,24 @@ class AletheiaOfflineEngine(
             Log.e(TAG, "on-device model load failed", t)
             false
         }
-        if (!loaded) return@withContext fixed(AletheiaOfflineTexts.runtimeUnavailable(locale))
-
+        if (!loaded) return@withContext fixed(AletheiaOfflineTexts.runtimeUnavailable(promptLang))
         val raw = try {
             runtime.generate(
-                AletheiaOfflineTexts.chatMlPrompt(AletheiaOfflineTexts.systemPrompt(locale), trimmed),
+                AletheiaOfflineTexts.chatMlPrompt(AletheiaOfflineTexts.systemPrompt(promptLang), trimmed),
                 maxTok
             )
         } catch (t: Throwable) {
             Log.e(TAG, "on-device generation failed", t)
-            return@withContext fixed(AletheiaOfflineTexts.generationFailed(locale))
+            return@withContext fixed(AletheiaOfflineTexts.generationFailed(promptLang))
+        }
+        if (AletheiaOfflineSafetyGuards.looksLikeOperationalModelOutput(raw)) {
+            return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLang))
         }
         val cleaned = AletheiaAnswerFormatter.sanitizeLocalModelOutput(raw)
-            ?: return@withContext fixed(AletheiaOfflineTexts.unusableOutput(locale))
+            ?: return@withContext fixed(AletheiaOfflineTexts.unusableOutput(promptLang))
+        if (AletheiaOfflineSafetyGuards.looksLikeOperationalModelOutput(cleaned)) {
+            return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLang))
+        }
         Log.d(TAG, "on-device answer in ${System.currentTimeMillis() - started}ms verified=${record.verified}")
         AletheiaEngineReply(
             text = cleaned,
@@ -76,6 +247,13 @@ class AletheiaOfflineEngine(
             modelVerified = record.verified
         )
     }
+
+    /**
+     * Reserved for the upcoming on-device manual page search. Always null until that team lands.
+     * Do not invent procedures here.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun manualPageSearch(prompt: String): AletheiaEngineReply? = null
 
     private val installLock = Any()
 
@@ -99,11 +277,29 @@ class AletheiaOfflineEngine(
         }
     }
 
-    private fun fixed(text: String) =
-        AletheiaEngineReply(text, AletheiaSource.OFFLINE, AletheiaEngine.DETERMINISTIC)
+    private fun fixed(
+        text: String,
+        awaitingDutyConfirm: Boolean = false,
+        dutySummaryFingerprint: String? = null
+    ) =
+        AletheiaEngineReply(
+            text = text,
+            source = AletheiaSource.OFFLINE,
+            engine = AletheiaEngine.DETERMINISTIC,
+            awaitingDutyConfirm = awaitingDutyConfirm,
+            dutySummaryFingerprint = dutySummaryFingerprint
+        )
 
     companion object {
         private const val TAG = "AletheiaOffline"
+
+        /**
+         * Single switch: when false, Offline never shows GGUF-generated text.
+         * Model download / import / on-device files stay available; only user-visible generation is gated.
+         * Mirrored on iOS under the same name.
+         */
+        const val ALETHEIA_LOCAL_MODEL_TEXT_ENABLED: Boolean = false
+
         /** Path of the model inside the install-time asset pack :aletheia_model. */
         const val BUNDLED_MODEL_ASSET = "aletheia/" + AletheiaLocalModelStore.ALETHEIA_15B_FILE_NAME
 

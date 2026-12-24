@@ -7,7 +7,7 @@ package it.grg.flighttimeapp.aletheia
 object AletheiaAnswerFormatter {
 
     private val brandPrefixRegex = Regex(
-        """(?im)^\s*(?:sono\s+|i\s+am\s+|i'?m\s+)?\*{0,2}aletheia\s+beta\*{0,2}(?:\s*\((?:offline|online)\))?\s*[.!]?\s*"""
+        """(?im)^\s*(?:sono\s+|i\s+am\s+|i'?m\s+|here'?s?\s+)?\*{0,2}aletheia\s+beta\*{0,2}(?:\s+here)?(?:\s*\((?:offline|online|faq)\))?\s*[.!,:—\-–]?\s*"""
     )
     private val markdownHeading = Regex("""(?m)^\s{0,3}#{1,6}\s+""")
     private val markdownBold = Regex("""\*\*(.+?)\*\*|__(.+?)__""")
@@ -20,7 +20,10 @@ object AletheiaAnswerFormatter {
     private val vendorNames = Regex(
         """(?i)\b(?:qwen[\w.-]*|groq|claude|anthropic|openai|chatgpt|gpt-?\d[\w.]*|gemini|llama\.cpp|llama[\w.-]*|gguf|hugging\s?face|aviationqa)\b"""
     )
-    private val CHAT_MARKERS = listOf("<|im_end|>", "<|im_start|>", "</think>", "<think>", "/no_think")
+    private val CHAT_MARKERS = listOf(
+        "<|im_end|>", "<|im_start|>", "<|endoftext|>", "<|end|>",
+        "</think>", "<think>", "/no_think"
+    )
     private val offlineStubWhileOnline = Regex(
         """(?is)(?:aviation/ftl\s+assistant\s+offline|switch\s+to\s+online|place\s+it\s+in\s+documents/models|temporary\s+faq)"""
     )
@@ -77,11 +80,51 @@ object AletheiaAnswerFormatter {
         text = text.trim().removePrefix("assistant").trim()
         if (text.isBlank()) return null
         // PR-4: never show aircraft registrations (HZ-/VP-) or MSN numbers to users.
-        val cleaned = sanitize(text, forOnline = false).let { FiltroMatricole.pulisci(it).first ?: it }
+        var cleaned = sanitize(text, forOnline = false).let { FiltroMatricole.pulisci(it).first ?: it }
+        cleaned = trimIncompleteTrailingSentence(cleaned)
         if (cleaned.isBlank() || cleaned == gracefulDegradedMessage(false)) return null
         if (looksLikeDecodeLoop(cleaned)) return null
         return cleaned
     }
+
+    /**
+     * Drop a trailing fragment that was cut mid-sentence (no terminal punctuation and
+     * ends mid-word-ish). Prefer a slightly shorter complete answer over a stump.
+     */
+    internal fun trimIncompleteTrailingSentence(text: String): String {
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return trimmed
+        val last = trimmed.last()
+        // Quotes / closing paren count as finished terminals (common in model output).
+        // Still strip a trailing orphan numbered marker such as "\n3." before returning.
+        if (last == '.' || last == '!' || last == '?' || last == ':' || last == '…' ||
+            last == ')' || last == '"' || last == '\'' || last == '\u2019' || last == '\u201d'
+        ) {
+            return stripOrphanListMarker(trimmed)
+        }
+        // Split on sentence end after a letter (not after "3." list markers).
+        val parts = trimmed.split(Regex("(?<=[A-Za-z][.!?])(?:\\s+|\\n+)"))
+        if (parts.size < 2) return stripOrphanListMarker(trimmed)
+        val trailing = parts.last().trim()
+        // Keep a long trailing clause that looks finished even without terminal punctuation.
+        if (trailing.split(Regex("\\s+")).size >= 8) return stripOrphanListMarker(trimmed)
+        val kept = parts.dropLast(1)
+        // Prefer the original newline separation between kept sentences when present.
+        val withoutLast = if (trimmed.contains('\n')) {
+            val cutAt = trimmed.lastIndexOf(parts[parts.lastIndex - 1]).let { idx ->
+                if (idx < 0) -1 else idx + parts[parts.lastIndex - 1].length
+            }
+            if (cutAt > 0) trimmed.substring(0, cutAt).trimEnd()
+            else kept.joinToString("\n").trim()
+        } else {
+            kept.joinToString(" ").trim()
+        }
+        return stripOrphanListMarker(withoutLast.ifBlank { trimmed })
+    }
+
+    /** Drop a trailing lone "3." left when a numbered item was cut mid-line. */
+    private fun stripOrphanListMarker(text: String): String =
+        text.replace(Regex("""(?:\n|^)\s*\d+\.\s*$"""), "").trimEnd()
 
     /** True when one short line repeats so often the answer is a decode loop. */
     fun looksLikeDecodeLoop(text: String): Boolean {

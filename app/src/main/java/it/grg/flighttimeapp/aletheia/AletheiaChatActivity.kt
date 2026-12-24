@@ -41,6 +41,7 @@ class AletheiaChatActivity : AppCompatActivity() {
     private lateinit var modeOffline: MaterialButton
 
     private val messages = mutableListOf<AletheiaChatMessage>()
+    private var conversationId = UUID.randomUUID().toString()
     private var sendJob: Job? = null
     private var thinkingAnimator: ObjectAnimator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -69,7 +70,13 @@ class AletheiaChatActivity : AppCompatActivity() {
         input = findViewById(R.id.aletheiaInput)
         recycler = findViewById(R.id.aletheiaRecycler)
 
-        adapter = AletheiaMessageAdapter { msg, rating -> promptFeedback(msg, rating) }
+        adapter = AletheiaMessageAdapter(
+            onFeedback = { msg, rating -> promptFeedback(msg, rating) },
+            onDutyConfirm = { msg -> sendDutyConfirm(msg) },
+            onDutyWordsAck = { msg -> sendDutyWordsAck(msg) },
+            isDutyArmed = { dutySession().isArmedFingerprint(it) },
+            isWordsAckArmed = { dutySession().isWordsAckArmed(it) }
+        )
         adapter.feedbackRequired = repo.prefs.trainingConsentGranted
         recycler.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         recycler.adapter = adapter
@@ -107,8 +114,11 @@ class AletheiaChatActivity : AppCompatActivity() {
         }
     }
 
+    private fun dutySession() = AletheiaDutySessions.forConversation(conversationId)
+
     private fun setOnlineMode(online: Boolean) {
         repo.prefs.preferredModeOnline = online
+        AletheiaOnlineDutyDisarm.onOnlinePath(conversationId)
         modeOnline.alpha = if (online) 1f else 0.55f
         modeOffline.alpha = if (online) 0.55f else 1f
         updateSubtitle()
@@ -168,6 +178,143 @@ class AletheiaChatActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * Words-ack button: local only, bound to this fingerprint / conversation / word list.
+     * Never routes through Online; tap alone never shows limit numbers.
+     */
+    private fun sendDutyWordsAck(msg: AletheiaChatMessage) {
+        if (sendJob?.isActive == true) return
+        val fingerprint = msg.dutySummaryFingerprint ?: return
+        val lang = resources.configuration.locales[0]?.language ?: "en"
+        val label = getString(R.string.aletheia_duty_words_ack)
+        when (
+            AletheiaUiRules.sendBlock(
+                text = label,
+                sending = sendJob?.isActive == true,
+                consentAnswered = repo.prefs.consentAnswered,
+                trainingConsent = repo.prefs.trainingConsentGranted,
+                messages = messages
+            )
+        ) {
+            AletheiaUiRules.SendBlock.EMPTY, AletheiaUiRules.SendBlock.BUSY -> return
+            AletheiaUiRules.SendBlock.CONSENT_MISSING -> {
+                maybeAskConsent()
+                return
+            }
+            AletheiaUiRules.SendBlock.FEEDBACK_PENDING -> {
+                Toast.makeText(this, R.string.aletheia_feedback_required_before_next, Toast.LENGTH_LONG).show()
+                return
+            }
+            AletheiaUiRules.SendBlock.NONE -> Unit
+        }
+
+        val userMsg = AletheiaChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = AletheiaChatMessage.Role.USER,
+            text = label
+        )
+        messages.add(userMsg)
+        refreshList()
+        scheduleThinkingIndicator()
+        sendJob = lifecycleScope.launch {
+            try {
+                // UI-free logic lives in NativeGuards; Repository is intentionally not extended.
+                val hit = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+                    lang = lang,
+                    fingerprint = fingerprint,
+                    session = dutySession()
+                )
+                messages.add(
+                    AletheiaChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        role = AletheiaChatMessage.Role.ASSISTANT,
+                        text = hit.text,
+                        source = AletheiaSource.OFFLINE,
+                        engine = AletheiaEngine.DETERMINISTIC,
+                        prompt = label,
+                        awaitingDutyConfirm = hit.awaitingConfirm,
+                        awaitingWordsAck = hit.awaitingWordsAck,
+                        dutySummaryFingerprint = hit.fingerprint
+                    )
+                )
+                updateSubtitle()
+            } catch (e: Exception) {
+                Toast.makeText(this@AletheiaChatActivity, e.message ?: "Error", Toast.LENGTH_LONG).show()
+            } finally {
+                hideThinking()
+                refreshList()
+            }
+        }
+    }
+
+    /**
+     * Confirm button: always local duty flow for THIS fingerprint. Never injects "confirm"
+     * into Online chat even if the network returned. Double-tap is ignored while busy;
+     * a late tap for a stale fingerprint gets the duty "no valid summary" reply.
+     */
+    private fun sendDutyConfirm(msg: AletheiaChatMessage) {
+        if (sendJob?.isActive == true) return
+        val fingerprint = msg.dutySummaryFingerprint ?: return
+        val lang = resources.configuration.locales[0]?.language ?: "en"
+        val token = AletheiaOfflineNativeGuards.confirmToken(lang)
+        when (
+            AletheiaUiRules.sendBlock(
+                text = token,
+                sending = sendJob?.isActive == true,
+                consentAnswered = repo.prefs.consentAnswered,
+                trainingConsent = repo.prefs.trainingConsentGranted,
+                messages = messages
+            )
+        ) {
+            AletheiaUiRules.SendBlock.EMPTY, AletheiaUiRules.SendBlock.BUSY -> return
+            AletheiaUiRules.SendBlock.CONSENT_MISSING -> {
+                maybeAskConsent()
+                return
+            }
+            AletheiaUiRules.SendBlock.FEEDBACK_PENDING -> {
+                Toast.makeText(this, R.string.aletheia_feedback_required_before_next, Toast.LENGTH_LONG).show()
+                return
+            }
+            AletheiaUiRules.SendBlock.NONE -> Unit
+        }
+
+        val userMsg = AletheiaChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = AletheiaChatMessage.Role.USER,
+            text = token
+        )
+        messages.add(userMsg)
+        // Hide Confirm on older rows immediately (disarm happens inside confirmDutyOffline).
+        refreshList()
+        scheduleThinkingIndicator()
+        sendJob = lifecycleScope.launch {
+            try {
+                val result = repo.confirmDutyOffline(fingerprint, conversationId)
+                messages.add(
+                    AletheiaChatMessage(
+                        id = result.messageId,
+                        role = AletheiaChatMessage.Role.ASSISTANT,
+                        text = result.answer,
+                        source = result.source,
+                        engine = result.engine,
+                        modelVerified = result.modelVerified,
+                        prompt = token,
+                        awaitingDutyConfirm = result.awaitingDutyConfirm,
+                        dutySummaryFingerprint = result.dutySummaryFingerprint
+                    )
+                )
+                updateSubtitle()
+            } catch (e: AletheiaError.ConsentRequired) {
+                maybeAskConsent()
+            } catch (e: Exception) {
+                Toast.makeText(this@AletheiaChatActivity, e.message ?: "Error", Toast.LENGTH_LONG).show()
+            } finally {
+                hideThinking()
+                refreshList()
+            }
+        }
+    }
+
     private fun send() {
         val text = input.text?.toString()?.trim().orEmpty()
         when (
@@ -193,6 +340,14 @@ class AletheiaChatActivity : AppCompatActivity() {
         }
 
         val history = AletheiaUiRules.historyFor(messages)
+        val priorUserPrompts = messages
+            .asReversed()
+            .asSequence()
+            .filter { it.role == AletheiaChatMessage.Role.USER }
+            .map { it.text }
+            .take(6)
+            .toList()
+            .asReversed()
         input.text = null
         val userMsg = AletheiaChatMessage(
             id = UUID.randomUUID().toString(),
@@ -202,23 +357,37 @@ class AletheiaChatActivity : AppCompatActivity() {
         messages.add(userMsg)
         refreshList()
 
+        // Written pure confirm with an armed summary always stays in the local duty flow,
+        // even if preferred mode is Online and the network returned.
+        val forceLocalDutyConfirm =
+            AletheiaOfflineNativeGuards.isPureConfirm(text) &&
+                dutySession().phase == AletheiaDutySession.Phase.SUMMARY_PENDING &&
+                dutySession().pending != null
+
         scheduleThinkingIndicator()
         sendJob = lifecycleScope.launch {
             try {
-                val result = if (repo.prefs.preferredModeOnline) {
-                    if (!repo.hasNetwork()) {
-                        Toast.makeText(
-                            this@AletheiaChatActivity,
-                            R.string.aletheia_offline_fallback,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        repo.sendOffline(text)
-                    } else {
-                        repo.sendOnline(text, history)
+                val result = when {
+                    forceLocalDutyConfirm -> {
+                        val fp = dutySession().pending!!.fingerprint
+                        repo.confirmDutyOffline(fp, conversationId)
                     }
-                } else {
-                    repo.sendOffline(text)
+                    repo.prefs.preferredModeOnline -> {
+                        if (!repo.hasNetwork()) {
+                            Toast.makeText(
+                                this@AletheiaChatActivity,
+                                R.string.aletheia_offline_fallback,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            repo.sendOffline(text, priorUserPrompts, conversationId)
+                        } else {
+                            AletheiaOnlineDutyDisarm.onOnlinePath(conversationId)
+                            repo.sendOnline(text, history)
+                        }
+                    }
+                    else -> repo.sendOffline(text, priorUserPrompts, conversationId)
                 }
+                val fp = result.dutySummaryFingerprint
                 messages.add(
                     AletheiaChatMessage(
                         id = result.messageId,
@@ -227,7 +396,10 @@ class AletheiaChatActivity : AppCompatActivity() {
                         source = result.source,
                         engine = result.engine,
                         modelVerified = result.modelVerified,
-                        prompt = text
+                        prompt = text,
+                        awaitingDutyConfirm = result.awaitingDutyConfirm,
+                        awaitingWordsAck = dutySession().isWordsAckArmed(fp),
+                        dutySummaryFingerprint = fp
                     )
                 )
                 updateSubtitle()
@@ -398,6 +570,7 @@ class AletheiaChatActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         hideThinking()
+        AletheiaDutySessions.clearConversation(conversationId)
         networkCallback?.let { callback ->
             val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             runCatching { cm.unregisterNetworkCallback(callback) }

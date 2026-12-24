@@ -297,6 +297,8 @@
     <string name="aletheia_yes">Sì</string>
     <string name="aletheia_no">No</string>
     <string name="aletheia_got_it">Ho capito</string>
+    <string name="aletheia_duty_confirm">Conferma</string>
+    <string name="aletheia_duty_words_ack">Queste parole non cambiano il turno</string>
     <string name="aletheia_rl_consent_title">Aiutare a migliorare Aletheia?</string>
     <string name="aletheia_rl_consent_dialog">Possiamo usare le tue chat per il reinforcement learning e migliorare Aletheia?\n\nSì: il feedback può addestrare il modello.\nNo: hai comunque accesso completo all’AI; le chat restano registrate in sicurezza ma non usate per RL.\n\nPuoi cambiare scelta in Impostazioni. Nessun dark pattern: entrambe le scelte funzionano allo stesso modo per usare il prodotto.</string>
     <string name="aletheia_rl_consent_body">Consenso RL opzionale. Scegliere No non blocca mai Aletheia. I log chat vanno sempre su Firebase per sicurezza; RL solo con Sì.</string>
@@ -359,6 +361,12 @@
     <string name="aletheia_usage_section">Piano e consumo</string>
     <string name="aletheia_usage_format">Piano: %1$s · Online oggi: %2$d/%3$d · Crediti: %4$d</string>
     <string name="aletheia_usage_not_synced">Non ancora sincronizzato con il server.</string>
+    <string name="aletheia_queue_section">In attesa di sincronizzazione</string>
+    <string name="aletheia_queue_empty">Nessuna chat o voto in attesa di sincronizzazione.</string>
+    <string name="aletheia_queue_pending">In attesa di invio: %1$d</string>
+    <string name="aletheia_queue_discarded">Fermati dopo rifiuti ripetuti: %1$d (non verranno ritentati; le chat sullo schermo non si perdono)</string>
+    <string name="aletheia_queue_dropped_cap">Persi per limite coda (i piu\' vecchi): %1$d</string>
+    <string name="aletheia_queue_status_format">%1$s\n%2$s</string>
     <string name="aletheia_plan_name_free">Free</string>
     <string name="aletheia_plan_name_plus">Plus</string>
     <string name="aletheia_plan_name_pro">Pro</string>

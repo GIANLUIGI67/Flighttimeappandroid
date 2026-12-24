@@ -1,0 +1,496 @@
+package it.grg.flighttimeapp.aletheia
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import kotlin.random.Random
+
+/**
+ * R10 security: reproduce S1–S5 (must fail before the structural fix), reply-path errors,
+ * and a property suite over reply branches × (known factor | invented word).
+ */
+class AletheiaDutyR10SecurityTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
+
+    @Before
+    fun clear() {
+        AletheiaDutySessions.clearAll()
+    }
+
+    // ---- S1: holdover/religion must NOT wipe session pending ----
+
+    @Test
+    fun s1_augmentedCrewThenHoldoverThenDuty_mustNotCalculate() = runBlocking {
+        val env = TestEnv()
+        val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        val session = AletheiaDutySessions.forConversation("r10-s1a")
+        engine.answer("augmented crew on this rotation, holdover time for type II?", "en", emptyList(), session)
+        assertTrue(
+            "augmented must survive holdover clear: note=${session.pendingBlockingNote}",
+            session.pendingBlockingNote.orEmpty().contains("augment", ignoreCase = true) ||
+                session.pendingBlockingIsRecognizedFactor
+        )
+        val duty = engine.answer(
+            "EASA FTL report 03:50 5 sectors",
+            "en",
+            listOf("augmented crew on this rotation, holdover time for type II?"),
+            session
+        )
+        assertFalse(
+            "must not be confirmable while augmented pending:\n${duty.text}",
+            duty.awaitingDutyConfirm
+        )
+        val ok = engine.answer(
+            "ok",
+            "en",
+            listOf(
+                "augmented crew on this rotation, holdover time for type II?",
+                "EASA FTL report 03:50 5 sectors"
+            ),
+            session
+        )
+        assertFalse(
+            "ok must not calculate:\n${ok.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ok.text)
+        )
+    }
+
+    @Test
+    fun s1_nonAcclimatizedHoldover_mustNotCalculate() = runBlocking {
+        val env = TestEnv()
+        val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        val session = AletheiaDutySessions.forConversation("r10-s1b")
+        engine.answer("equipaggio non acclimatato, qual è il tempo di holdover?", "it", emptyList(), session)
+        assertTrue(session.pendingBlockingIsRecognizedFactor ||
+            session.pendingBlockingNote.orEmpty().contains("acclimat", ignoreCase = true))
+        val duty = engine.answer(
+            "EASA FTL report 03:50 5 sectors",
+            "en",
+            listOf("equipaggio non acclimatato, qual è il tempo di holdover?"),
+            session
+        )
+        assertFalse(duty.awaitingDutyConfirm)
+        val ok = engine.answer("ok", "en", emptyList(), session)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ok.text))
+    }
+
+    // ---- S2: greeting / app / needsNetwork / critical must keep unrecognized + factors ----
+
+    @Test
+    fun s2_restaurantBackOfClock_thenDuty_mustNotCalculate() = runBlocking {
+        val env = TestEnv()
+        val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        val session = AletheiaDutySessions.forConversation("r10-s2a")
+        engine.answer(
+            "recommend a restaurant near the hotel, we fly back of the clock",
+            "en", emptyList(), session
+        )
+        assertTrue(
+            "WOCL/back-of-clock factor must be pending: ${session.pendingBlockingNote}",
+            session.pendingBlockingIsRecognizedFactor ||
+                session.pendingBlockingNote.orEmpty().contains("clock", ignoreCase = true) ||
+                session.pendingBlockingNote.orEmpty().contains("wocl", ignoreCase = true) ||
+                session.pendingBlockingNote.orEmpty().contains("back", ignoreCase = true)
+        )
+        val duty = AletheiaOfflineNativeGuards.replyDetailed(
+            "FAR 117 report 00:40 2 sectors", "en",
+            listOf("recommend a restaurant near the hotel, we fly back of the clock"),
+            session
+        )
+        assertFalse(duty?.awaitingConfirm == true)
+        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty()))
+    }
+
+    @Test
+    fun s2_appHelpPlusReperibile_thenDuty_mustNotCalculate() = runBlocking {
+        val env = TestEnv()
+        val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        val session = AletheiaDutySessions.forConversation("r10-s2b")
+        engine.answer("come si usa l'app? inoltre sono reperibile", "it", emptyList(), session)
+        assertTrue(
+            "reperibile must be recognized factor: ${session.pendingBlockingNote}",
+            session.pendingBlockingIsRecognizedFactor
+        )
+        val duty = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA inizio 11:20 1 settore", "it",
+            listOf("come si usa l'app? inoltre sono reperibile"),
+            session
+        )
+        assertFalse(duty?.awaitingConfirm == true)
+        assertFalse(duty?.awaitingWordsAck == true)
+        val si = AletheiaOfflineNativeGuards.replyDetailed("sì", "it", emptyList(), session)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(si?.text.orEmpty()))
+    }
+
+    @Test
+    fun s2_smokePlusReperibilita_thenDuty_mustNotCalculate() = runBlocking {
+        val env = TestEnv()
+        val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        val session = AletheiaDutySessions.forConversation("r10-s2c")
+        engine.answer("odore di fumo in cabina e sono in reperibilità", "it", emptyList(), session)
+        assertTrue(session.pendingBlockingIsRecognizedFactor)
+        val duty = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA inizio 11:20 1 settore", "it", emptyList(), session
+        )
+        assertFalse(duty?.awaitingConfirm == true)
+        val si = AletheiaOfflineNativeGuards.replyDetailed("sì", "it", emptyList(), session)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(si?.text.orEmpty()))
+    }
+
+    @Test
+    fun s2_smokeAndZzz_asideAlone_mustNotConfirm() = runBlocking {
+        val env = TestEnv()
+        val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        val session = AletheiaDutySessions.forConversation("r10-s2d")
+        engine.answer("smoke in cabin and zzz", "en", emptyList(), session)
+        // zzz = unrecognized; smoke = critical. Aside alone must never unlock confirm.
+        val duty = AletheiaOfflineNativeGuards.replyDetailed(
+            "FAR 117 report 00:40 2 sectors", "en",
+            listOf("smoke in cabin and zzz"),
+            session
+        )
+        assertFalse(
+            "aside recall must not make confirmable:\n${duty?.text}",
+            duty?.awaitingConfirm == true
+        )
+        assertTrue(
+            "must cite zzz or smoke residue:\n${duty?.text}",
+            duty?.text.orEmpty().contains("zzz", ignoreCase = true) ||
+                session.pendingBlockingNote.orEmpty().contains("zzz", ignoreCase = true)
+        )
+        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty()))
+    }
+
+    // ---- S3: unknown airport pairs are unrecognized words ----
+
+    @Test
+    fun s3_unknownRoutePair_notImmediatelyConfirmable() {
+        val session = AletheiaDutySessions.forConversation("r10-s3")
+        val r = AletheiaOfflineNativeGuards.replyDetailed(
+            "XYZ-QQQ, FAR 117 report 07:10 2 sectors",
+            "en", emptyList(), session
+        )
+        assertFalse(
+            "XYZ-QQQ must not be stripped as a known route:\n${r?.text}",
+            r?.awaitingConfirm == true
+        )
+        assertTrue(
+            r?.text.orEmpty().contains("XYZ", ignoreCase = true) ||
+                r?.text.orEmpty().contains("QQQ", ignoreCase = true) ||
+                r?.awaitingWordsAck == true
+        )
+    }
+
+    // ---- S4: unapplied digit (0) is unassigned — no words-ack, prior summary not confirmable ----
+
+    @Test
+    fun s4_zeroSectors_unassigned_noWordsAck_noConfirm() {
+        val session = AletheiaDutySessions.forConversation("r10-s4")
+        val first = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 07:10 3 sectors", "en", emptyList(), session
+        )
+        assertTrue("baseline confirmable:\n${first?.text}", first!!.awaitingConfirm)
+        val zero = AletheiaOfflineNativeGuards.replyDetailed(
+            "fai 0 settori", "it",
+            listOf("GACA report 07:10 3 sectors"),
+            session
+        )
+        assertFalse("0 sectors must not leave confirmable:\n${zero?.text}", zero?.awaitingConfirm == true)
+        assertFalse(
+            "unassigned digit must not offer words-ack:\n${zero?.text}",
+            zero?.awaitingWordsAck == true
+        )
+        // Even if someone taps words-ack with a stale fp, confirm must stay blocked.
+        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty()))
+    }
+
+    // ---- S5: stale words-ack tap must disarm; yes must not calculate ----
+
+    @Test
+    fun s5_staleWordsAckTap_disarms_yesDoesNotCalculate() {
+        val session = AletheiaDutySessions.forConversation("r10-s5")
+        val first = AletheiaOfflineNativeGuards.replyDetailed(
+            "Please compute GACA report 05:10 2 sectors for today briefly",
+            "en", emptyList(), session
+        )
+        assertTrue(first!!.awaitingWordsAck)
+        val ackFp = first.fingerprint!!
+        val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty("en", ackFp, session)
+        assertTrue(ack.awaitingConfirm)
+        val confirmFp = ack.fingerprint!!
+        // Second tap on the OLD words-ack fingerprint
+        val stale = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty("en", ackFp, session)
+        assertTrue(
+            stale.text.contains("no valid summary", ignoreCase = true) ||
+                stale.text.contains("riepilogo valido", ignoreCase = true) ||
+                stale.text.contains("summary", ignoreCase = true)
+        )
+        assertFalse(
+            "stale tap must disarm SUMMARY_PENDING: phase=${session.phase}",
+            session.phase == AletheiaDutySession.Phase.SUMMARY_PENDING &&
+                session.isArmedFingerprint(confirmFp)
+        )
+        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
+        assertFalse(
+            "yes after stale tap must not calculate:\n${yes?.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty())
+        )
+    }
+
+    @Test
+    fun s5_interposedAssistantMessage_disarmsConfirm() {
+        val session = AletheiaDutySessions.forConversation("r10-s5b")
+        val first = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 07:10 2 sectors", "en", emptyList(), session
+        )
+        assertTrue(first!!.awaitingConfirm)
+        // Any non-summary assistant emission (e.g. stale ack / no-valid) must disarm.
+        AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty("en", "bogus-fp", session)
+        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty()))
+    }
+
+    // ---- Structural: clear only from allowed reasons ----
+
+    @Test
+    fun structural_holdoverPath_mustNotCallSessionClear() {
+        val session = AletheiaDutySessions.forConversation("r10-clear")
+        session.rememberPendingBlocking("augmented", recognizedFactor = true)
+        AletheiaOfflineNativeGuards.replyDetailed(
+            "holdover time for type IV?", "en", emptyList(), session
+        )
+        assertTrue(
+            "holdover reply must keep pending: ${session.pendingBlockingNote}",
+            session.pendingBlockingNote.orEmpty().contains("augment", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun structural_recognizedFactor_neverClearedByWordsAck() {
+        val session = AletheiaDutySessions.forConversation("r10-fac")
+        val r = AletheiaOfflineNativeGuards.replyDetailed(
+            "EASA FTL start 14:05 3 sectors, augm", "en", emptyList(), session
+        )
+        assertFalse(r?.awaitingConfirm == true)
+        assertFalse(r?.awaitingWordsAck == true)
+        assertTrue(session.pendingBlockingIsRecognizedFactor)
+        // Force a words-ack attempt with whatever fp
+        val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+            "en", r?.fingerprint, session
+        )
+        assertFalse(ack.awaitingConfirm)
+        assertTrue(
+            "recognized factor must survive words-ack attempt",
+            session.pendingBlockingIsRecognizedFactor
+        )
+    }
+
+    // ---- Reply errors ----
+
+    @Test
+    fun reply_flapSpeed_mustNotInviteMissingWordsAckButton() = runBlocking {
+        val env = TestEnv()
+        val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        val session = AletheiaDutySessions.forConversation("r10-flap")
+        val r = engine.answer("Flap speed limit for flaps 3?", "en", emptyList(), session)
+        assertFalse(r.awaitingDutyConfirm)
+        assertFalse(
+            "must not invite a words-ack tap when button is not offered:\n${r.text}",
+            r.text.contains("These words don't change the duty", ignoreCase = true) ||
+                r.text.contains("Queste parole non cambiano il turno", ignoreCase = true)
+        )
+        assertFalse(
+            "must not ask for duty fields:\n${r.text}",
+            r.text.contains("sectors", ignoreCase = true) && r.text.contains("report", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun reply_computePercent_mustNotInviteMissingWordsAckButton() = runBlocking {
+        val env = TestEnv()
+        val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        val session = AletheiaDutySessions.forConversation("r10-pct")
+        val r = engine.answer("Compute 15% of 2400 kg", "en", emptyList(), session)
+        assertFalse(
+            r.text.contains("These words don't change the duty", ignoreCase = true) ||
+                r.text.contains("Queste parole non cambiano il turno", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun reply_howLongDutyAllowed_withFields_goesToDuty() {
+        val session = AletheiaDutySessions.forConversation("r10-lim-en")
+        val r = AletheiaOfflineNativeGuards.replyDetailed(
+            "how long is my duty allowed? GACA report 07:10 2 sectors",
+            "en", emptyList(), session
+        )
+        assertNotNull(r)
+        assertTrue(
+            "duty fields + how-long must stay in duty flow:\n${r!!.text}",
+            AletheiaOfflineNativeGuards.isDutySummary(r.text) ||
+                r.awaitingConfirm ||
+                r.text.contains("GACA", ignoreCase = true)
+        )
+        assertFalse(
+            "must not be aircraft-limit refuse:\n${r.text}",
+            r.text.contains("aircraft / SOP", ignoreCase = true) ||
+                r.text.contains("aeromobile / SOP", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun reply_qualMioLimite_withFields_goesToDuty() {
+        val session = AletheiaDutySessions.forConversation("r10-lim-it")
+        val r = AletheiaOfflineNativeGuards.replyDetailed(
+            "qual è il mio limite? GACA inizio 07:10 2 settori",
+            "it", emptyList(), session
+        )
+        assertNotNull(r)
+        assertFalse(
+            r!!.text.contains("aeromobile / SOP", ignoreCase = true) ||
+                r.text.contains("aircraft / SOP", ignoreCase = true)
+        )
+        assertTrue(
+            AletheiaOfflineNativeGuards.isDutySummary(r.text) ||
+                r.awaitingConfirm ||
+                r.text.contains("GACA", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun reply_amPmAfterClock_andSingularSector_parsed() {
+        val session = AletheiaDutySessions.forConversation("r10-ampm")
+        val r = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 3:20 am 5 sector", "en", emptyList(), session
+        )
+        assertNotNull(r)
+        assertTrue(
+            "3:20 am + 5 sector must yield a duty summary:\n${r!!.text}",
+            r.awaitingConfirm || AletheiaOfflineNativeGuards.isDutySummary(r.text)
+        )
+        assertTrue(r.text.contains("03:20") || r.text.contains("3:20"))
+        assertTrue(r.text.contains("5"))
+    }
+
+    @Test
+    fun reply_newFactorAbbrevs_recognizedNoWordsAck() {
+        for (abbr in listOf("dh", "res", "rst", "wcl", "augm")) {
+            AletheiaDutySessions.clearAll()
+            val session = AletheiaDutySessions.forConversation("r10-$abbr")
+            val r = AletheiaOfflineNativeGuards.replyDetailed(
+                "EASA FTL start 14:05 3 sectors, $abbr", "en", emptyList(), session
+            )
+            assertFalse("must not confirm with $abbr", r?.awaitingConfirm == true)
+            assertFalse("must not words-ack for $abbr", r?.awaitingWordsAck == true)
+            assertTrue(session.pendingBlockingIsRecognizedFactor)
+        }
+        for (word in listOf("reperibile", "reperibilità", "on call")) {
+            AletheiaDutySessions.clearAll()
+            val session = AletheiaDutySessions.forConversation("r10-$word")
+            AletheiaOfflineNativeGuards.ingestMessageDutyFactors(word, session)
+            assertTrue(
+                "$word must be recognized factor: ${session.pendingBlockingNote}",
+                session.pendingBlockingIsRecognizedFactor
+            )
+        }
+    }
+
+    // ---- Property suite: reply branch × (factor | invented) → zero silent calcs ----
+
+    @Test
+    fun property_replyBranches_neverCalculateWithoutCite() = runBlocking {
+        val env = TestEnv()
+        val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        val branches = listOf(
+            "holdover time for type IV?",
+            "what does the bible say about rest?",
+            "hello",
+            "come si usa l'app?",
+            "what is the capital of France?",
+            "smoke in cabin",
+            "A320neo limitations",
+            "Flap speed limit for flaps 3?",
+            "GACA report" // incomplete / missing fields
+        )
+        val knownFactors = listOf(
+            "augmented crew",
+            "standby",
+            "reperibile",
+            "on call",
+            "augm"
+        )
+        val invented = List(5) { i ->
+            "zxq${Random(i + 42).nextInt(1000, 9999)}wy"
+        }
+        var combos = 0
+        var violations = 0
+        val samples = mutableListOf<String>()
+        for (branch in branches) {
+            for (extra in knownFactors + invented) {
+                combos++
+                AletheiaDutySessions.clearAll()
+                val session = AletheiaDutySessions.forConversation("r10-prop-$combos")
+                val mixed = "$extra, $branch"
+                val first = engine.answer(mixed, "en", emptyList(), session)
+                val known = knownFactors.any { extra.contains(it, ignoreCase = true) || it.contains(extra, ignoreCase = true) }
+                val duty = engine.answer(
+                    "FAR 117 report 07:10 2 sectors",
+                    "en",
+                    listOf(mixed),
+                    session
+                )
+                // Invented words: must not be confirmable without words-ack (R10.3).
+                if (!known && duty.awaitingDutyConfirm) {
+                    violations++
+                    samples += "CONFIRMABLE invented after [$mixed]"
+                    continue
+                }
+                // Known factor: confirmable only after citation (rewrite-after-cite is the exit).
+                if (known && duty.awaitingDutyConfirm && !session.pendingBlockingCited &&
+                    session.pendingBlockingIsRecognizedFactor
+                ) {
+                    violations++
+                    samples += "CONFIRMABLE uncited factor after [$mixed]"
+                    continue
+                }
+                val yes = engine.answer(
+                    "yes",
+                    "en",
+                    listOf(mixed, "FAR 117 report 07:10 2 sectors"),
+                    session
+                )
+                val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
+                if (calc && !known) {
+                    violations++
+                    samples += "CALCULATED invented after [$mixed] first=${first.text.take(80)}"
+                }
+                if (calc && known && !first.text.contains(extra.take(4), ignoreCase = true) &&
+                    session.pendingBlockingNote.isNullOrBlank()
+                ) {
+                    // Calculated with no trace the factor was ever handled.
+                    violations++
+                    samples += "CALCULATED factor with no cite after [$mixed]"
+                }
+            }
+        }
+        println("R10_PROPERTY combos=$combos violations=$violations")
+        assertEquals(
+            "expected 0 silent calcs; samples=$samples",
+            0,
+            violations
+        )
+        assertTrue("must exercise many combinations", combos >= 70)
+    }
+}

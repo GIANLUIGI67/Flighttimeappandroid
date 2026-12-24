@@ -55,7 +55,13 @@ data class AletheiaChatMessage(
     /** User prompt that produced this assistant reply (feedback payload, like iOS). */
     val prompt: String? = null,
     val pending: Boolean = false,
-    var feedbackSent: Boolean = false
+    var feedbackSent: Boolean = false,
+    /** Show Confirm when Offline armed a complete duty summary. */
+    val awaitingDutyConfirm: Boolean = false,
+    /** Show words-ack when Offline offered «these words don't change the duty». */
+    val awaitingWordsAck: Boolean = false,
+    /** Identity of the armed summary; button only confirms this fingerprint. */
+    val dutySummaryFingerprint: String? = null
 ) {
     enum class Role { USER, ASSISTANT, SYSTEM }
 
@@ -76,12 +82,20 @@ data class AletheiaChatResult(
     val dailyLimit: Int,
     val trainingConsent: Boolean,
     val engine: AletheiaEngine = AletheiaEngine.ONLINE,
-    val modelVerified: Boolean = false
+    val modelVerified: Boolean = false,
+    val awaitingDutyConfirm: Boolean = false,
+    val dutySummaryFingerprint: String? = null
 )
 
 /**
  * Durable outbox item (iOS AletheiaSyncOutbox.Item). Fields added after 1.12.15 are
  * nullable so entries written by the old app still deserialize.
+ *
+ * New optional fields (Android offline queue fix):
+ * - [entryId]: unique per enqueue; flush removes by this so a changed vote mid-resend is kept.
+ * - [uid]: Firebase uid that created the entry; flush skips mismatches.
+ * - [attemptCount] / [permanentReason]: permanent rejects stop blocking after N tries.
+ * [messageId] stays stable across resends for server-side dedupe.
  */
 data class AletheiaOutboxEntry(
     val messageId: String,
@@ -97,7 +111,11 @@ data class AletheiaOutboxEntry(
     /** AletheiaEngine.apiEngine; null on legacy entries (engine unknown). */
     val engine: String? = null,
     val rating: String? = null,
-    val note: String? = null
+    val note: String? = null,
+    val entryId: String? = null,
+    val uid: String? = null,
+    val attemptCount: Int? = null,
+    val permanentReason: String? = null
 ) {
     companion object {
         const val KIND_LOG_TURN = "logTurn"
@@ -109,7 +127,11 @@ sealed class AletheiaError(message: String) : Exception(message) {
     class ConsentRequired : AletheiaError("Consent choice required before using Aletheia.")
     class DailyLimitReached(val remaining: Int = 0) : AletheiaError("Daily online limit reached.")
     class Network(message: String) : AletheiaError(message)
-    class Backend(message: String) : AletheiaError(message)
+    /**
+     * Server/callable failure. Prefer [code] (Firebase Functions code name such as
+     * `INVALID_ARGUMENT`) for permanent-vs-retry classification; [message] is for UI/logs.
+     */
+    class Backend(message: String, val code: String? = null) : AletheiaError(message)
     /**
      * The callable answered INTERNAL / UNKNOWN (for example HTTP 500): the server failed while
      * the network worked. The UI shows "the online service had a problem", never a network hint.

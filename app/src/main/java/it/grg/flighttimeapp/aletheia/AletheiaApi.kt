@@ -157,19 +157,29 @@ class AletheiaApi(
          */
         fun mapFunctionsError(code: String, message: String, transportFailure: Boolean = false): AletheiaError {
             val lower = message.lowercase()
+            val normalizedCode = code.trim().uppercase().replace('-', '_')
             return when {
                 // Network problem: keeps the text it had before (no server-problem copy).
                 transportFailure -> AletheiaError.Network(message.ifBlank { code })
                 lower.contains("consent choice required") -> AletheiaError.ConsentRequired()
-                code == "RESOURCE_EXHAUSTED" ||
+                lower.contains("app check") || lower.contains("appcheck") ->
+                    AletheiaError.Network(message.ifBlank { "App Check failed" })
+                normalizedCode == "RESOURCE_EXHAUSTED" ||
                     lower.contains("daily online limit") ||
-                    lower.contains("limit") ||
-                    lower.contains("quota") -> AletheiaError.DailyLimitReached()
-                code == "NOT_FOUND" -> AletheiaError.Backend("NOT_FOUND")
-                code == "UNAUTHENTICATED" -> AletheiaError.Network("Sign in required.")
+                    (lower.contains("quota") && !lower.contains("invalid")) ->
+                    AletheiaError.DailyLimitReached()
+                normalizedCode == "NOT_FOUND" ->
+                    AletheiaError.Backend(message.ifBlank { "NOT_FOUND" }, code = "NOT_FOUND")
+                normalizedCode == "UNAUTHENTICATED" -> AletheiaError.Network("Sign in required.")
                 // HTTP 500 / unmapped status: the server failed while the network worked.
-                code == "INTERNAL" || code == "UNKNOWN" -> AletheiaError.ServiceProblem(message.ifBlank { code })
-                else -> AletheiaError.Backend(message.ifBlank { code })
+                normalizedCode == "INTERNAL" || normalizedCode == "UNKNOWN" ->
+                    AletheiaError.ServiceProblem(message.ifBlank { code })
+                // Always retain the Functions code so outbox permanence does not depend on
+                // hyphenated message text (message.ifBlank used to drop the code).
+                else -> AletheiaError.Backend(
+                    message = message.ifBlank { code },
+                    code = normalizedCode.ifBlank { null }
+                )
             }
         }
     }
@@ -218,6 +228,7 @@ object AletheiaPayloads {
             "mode" to turn.mode,
             "locale" to turn.locale
         )
+        turn.clientCreatedAt?.let { payload["clientCreatedAt"] = it }
         payload.putAll(info.provenance())
         turn.engine?.let { engine ->
             payload["engine"] = engine.apiEngine
@@ -236,6 +247,7 @@ object AletheiaPayloads {
             "locale" to fb.locale
         )
         fb.note?.trim()?.takeIf { it.isNotEmpty() }?.let { payload["note"] = it }
+        fb.clientCreatedAt?.let { payload["clientCreatedAt"] = it }
         payload.putAll(info.provenance())
         fb.engine?.let { engine ->
             payload["engine"] = engine.apiEngine

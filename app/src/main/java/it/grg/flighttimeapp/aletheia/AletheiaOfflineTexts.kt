@@ -2,15 +2,48 @@ package it.grg.flighttimeapp.aletheia
 
 /**
  * Fixed (deterministic) texts of the on-device path and the system prompt for the
- * Aletheia 1.5B model. Italian when the UI language is Italian, English otherwise
- * (same rule as iOS AletheiaModelPreset.systemPrompt). No vendor, model-family or
- * runtime names appear in anything shown to the user (AGENTS.md PR-5).
+ * Aletheia 1.5B model. Prefer the language of the question (caller chooses locale
+ * code). No vendor, model-family or runtime names appear in anything shown to the
+ * user.
  */
 object AletheiaOfflineTexts {
     private fun it(locale: String) = locale.lowercase().startsWith("it")
 
+    /** Brief fixed reply when Offline has no verified card / duty / allowlisted fixed text. */
+    fun needsNetwork(locale: String): String = if (it(locale)) {
+        "Per questa domanda serve la rete. Passa a Online, oppure riprova con un tema coperto offline (FTL con conferma, schede manuali verificate, o un saluto)."
+    } else {
+        "This question needs network. Switch to Online, or ask something Offline covers (FTL with confirm, a verified manuals card, or a greeting)."
+    }
+
+    fun greeting(locale: String): String = if (it(locale)) {
+        "Ciao. Sono Aletheia in modalità Offline: posso aiutarti con il calcolo FTL (riepilogo e conferma), le schede manuali già in app, e indicazioni sull'uso dell'app. Per il resto serve la rete."
+    } else {
+        "Hello. I am Aletheia in Offline mode: I can help with FTL calculations (summary then confirm), the manuals cards already in the app, and how to use the app. Everything else needs network."
+    }
+
+    fun thanks(locale: String): String = if (it(locale)) {
+        "Prego. Se ti serve altro offline: FTL con conferma, schede manuali, o una domanda sull'uso dell'app."
+    } else {
+        "You're welcome. Offline I can still help with FTL (confirm flow), manuals cards, or how to use the app."
+    }
+
+    /**
+     * App-use help limited to features present in the Android code
+     * (chat Online/Offline, manuals keywords, FTL summary+confirm, settings import, feedback, credits).
+     */
+    fun appUse(locale: String): String = if (it(locale)) {
+        "Offline posso: calcolare FTL/FAR 117/EASA/GACA dopo un riepilogo che confermi; mostrare schede manuali verificate (es. V1, flap, carburante, IRS); rispondere a saluti. " +
+            "In chat scegli Online o Offline. Da Impostazioni Aletheia puoi importare il modello 1.5B sul telefono (non genera testo offline finché disattivato). " +
+            "Con il consenso RL puoi valutare le risposte. I crediti e il limite giornaliero valgono per Online."
+    } else {
+        "Offline I can: calculate FTL/FAR 117/EASA/GACA after a summary you confirm; show verified manuals cards (e.g. V1, flaps, fuel, IRS); answer greetings. " +
+            "In chat choose Online or Offline. From Aletheia Settings you can import the 1.5B model onto the phone (it does not generate Offline text while disabled). " +
+            "With RL consent you can rate answers. Credits and the daily limit apply to Online."
+    }
+
     fun offDomain(locale: String): String = if (it(locale)) {
-        "Offline e' per lo studio di aviazione e FTL.\n" +
+        "Offline è per lo studio di aviazione e FTL.\n" +
             "1. Chiedi di tempi di volo e di servizio, procedure o sistemi dell'aeromobile, oppure usa parole dei manuali (V1, flap, carburante, IRS, FTL).\n" +
             "2. Per argomenti generali o non di aviazione passa a Online.\n" +
             "3. Solo ausilio allo studio: non sostituisce AFM / FCOM / SOP."
@@ -22,7 +55,7 @@ object AletheiaOfflineTexts {
     }
 
     fun modelMissing(locale: String): String = if (it(locale)) {
-        "1. Il modello Aletheia 1.5B non e' ancora sul telefono.\n" +
+        "1. Il modello Aletheia 1.5B non è ancora sul telefono.\n" +
             "2. Aprilo da Impostazioni Aletheia > \"Importa Aletheia 1.5B dal telefono\" e scegli il file del modello (.gguf).\n" +
             "3. Nel frattempo Offline risponde con i controlli fissi (V1, flap, carburante, FTL...).\n" +
             "4. Solo ausilio allo studio: verifica sempre su AFM / FCOM / SOP."
@@ -34,7 +67,7 @@ object AletheiaOfflineTexts {
     }
 
     fun runtimeUnavailable(locale: String): String = if (it(locale)) {
-        "1. Il modello Aletheia 1.5B e' sul telefono ma il motore sul telefono non e' riuscito ad aprirlo.\n" +
+        "1. Il modello Aletheia 1.5B è sul telefono ma il motore sul telefono non è riuscito ad aprirlo.\n" +
             "2. Riprova dopo aver chiuso altre app, oppure reimporta il file da Impostazioni Aletheia.\n" +
             "3. Solo ausilio allo studio: verifica sempre su AFM / FCOM / SOP."
     } else {
@@ -44,8 +77,8 @@ object AletheiaOfflineTexts {
     }
 
     fun generationFailed(locale: String): String = if (it(locale)) {
-        "1. La risposta sul telefono non e' riuscita.\n" +
-            "2. Riprova con una domanda di aviazione o FTL piu' chiara, oppure passa a Online.\n" +
+        "1. La risposta sul telefono non è riuscita.\n" +
+            "2. Riprova con una domanda di aviazione o FTL più chiara, oppure passa a Online.\n" +
             "3. Solo ausilio allo studio: verifica sempre su AFM / FCOM / SOP."
     } else {
         "1. The on-device answer failed.\n" +
@@ -55,44 +88,34 @@ object AletheiaOfflineTexts {
 
     /** iOS aletheia_offline_garbage. */
     fun unusableOutput(locale: String): String = if (it(locale)) {
-        "La risposta sul telefono non era utilizzabile. Prova una domanda di aviazione/FTL piu' chiara, oppure passa a Online."
+        "La risposta sul telefono non era utilizzabile. Prova una domanda di aviazione/FTL più chiara, oppure passa a Online."
     } else {
         "The on-device reply was not usable. Try a clearer aviation/FTL question, or switch to Online."
     }
 
-    /** Same instructions as iOS AletheiaModelPreset.systemPrompt (never shown to the user). */
+    /**
+     * Short positive system prompt for the 1.5B (keeps FTL lexicon out of unrelated turns).
+     * Deterministic FTL / safety guards handle legality and critical procedures separately.
+     * Unmeasured on-device quality until phone A/B — keep this commit revertible alone.
+     */
     fun systemPrompt(locale: String): String = if (it(locale)) {
         listOf(
-            "Sei Aletheia Beta, assistente aviation offline per piloti e crew (flight duty / FTL).",
-            "NON dire «Sono Aletheia Beta» né presentarti, tranne se l'utente chiede esplicitamente chi sei / il tuo nome / che modello sei.",
-            "Rispondi sempre nella lingua dell'utente.",
-            "Il dominio include: flight time limitations, legality/duty check, FAR 117, EASA FTL, GACA, settori/legs, rest, report time, OM-A, limiti aeromobile quando hai fatti verificati.",
-            "Se l'utente chiede di controllare la legalità/duty senza dati, chiedi normativa (FAR 117, EASA FTL o GACA), ora locale inizio duty/report, e numero settori/tratte.",
-            "Non rifiutare le domande di legalità FTL come «materie legali»: in aviation «legality» significa conformità duty/FTL.",
-            "VIETATO inventare numeri AFM/FCOM (flap/VFE, carburante, IRS, temperature Jet A-1, pesi, altitudini). Se non hai un dato verificato, dillo e suggerisci Online o il package Manuali — non inventare.",
-            "VIETATO emettere token di ruolo o spill ChatML: niente /assistant.system, <|im_start|>, <|im_end|>, «Example System», «System System».",
-            "Fuori dominio (Bibbia, Corano, Torah/Thora, Tanakh, sura, romanzi, ecc.): rispondi in UNA breve frase che sei un assistente aviation/FTL e invita a passare a Online o a una domanda di volo — non inventare dissertazioni religiose.",
-            "FORMATO: prosa breve e liste numerate. VIETATO tabelle markdown con | o |---|.",
-            "Non mettere **asterischi** intorno a ogni nome proprio.",
-            "Non nominare mai Qwen, llama, GGUF, Groq, Claude, Google, OpenAI o altri fornitori all'utente.",
-            "Rispondi chiaro e conciso. Se non sei certo di una procedura ufficiale, dillo.",
+            "Sei Aletheia Beta, assistente aviation offline per piloti e crew.",
+            "Non presentarti salvo richiesta esplicita su chi sei.",
+            "Rispondi nella lingua dell'utente, in prosa breve e chiara.",
+            "Per limiti e numeri AFM/FCOM usa solo fatti verificati; altrimenti dillo e invita al manuale o Online.",
+            "Non inventare procedure di volo o valori SOP.",
+            "Non nominare fornitori o runtime all'utente.",
             "/no_think"
         ).joinToString(" ")
     } else {
         listOf(
-            "You are Aletheia Beta, an offline aviation assistant for pilots and crew (flight duty / FTL).",
-            "Do NOT say «I am Aletheia Beta» or introduce yourself unless the user explicitly asks who you are / your name / what model you are.",
-            "Always reply in the user's language.",
-            "In-domain topics include: flight time limitations, legality/duty checks, FAR 117, EASA FTL, GACA, sectors/legs, rest, report time, OM-A, aircraft limits when you have verified facts.",
-            "If the user wants to check legality/duty but has not supplied inputs, ask for regulation (FAR 117, EASA FTL, or GACA), local duty/report start time, and total sectors/legs.",
-            "Never refuse FTL legality questions as «legal matters»: in aviation, legality means duty/FTL compliance.",
-            "FORBIDDEN to invent AFM/FCOM numbers (flap/VFE, fuel, IRS, Jet A-1 temperatures, weights, altitudes). If you lack a verified figure, say so and suggest Online or the Manuali package — do not invent.",
-            "FORBIDDEN to emit roleplay or ChatML spill: no /assistant.system, <|im_start|>, <|im_end|>, «Example System», or «System System».",
-            "Off-domain (Bible, Quran, Torah/Thora, Tanakh, suras, novels, etc.): reply in ONE short sentence that you are an aviation/FTL assistant and invite Online or a flight question — do not invent religious essays.",
-            "FORMAT: short prose and numbered lists. FORBIDDEN markdown pipe tables (|), |---| separators.",
-            "Do not wrap every proper noun in **asterisks**.",
-            "Never name Qwen, llama, GGUF, Groq, Claude, Google, OpenAI or other vendors to the user.",
-            "Answer clearly and concisely. If unsure about official procedures, say so.",
+            "You are Aletheia Beta, an offline aviation assistant for pilots and crew.",
+            "Do not introduce yourself unless asked who you are.",
+            "Reply in the user's language, in short clear prose.",
+            "For AFM/FCOM limits and numbers use only verified facts; otherwise say so and point to the manual or Online.",
+            "Do not invent flying procedures or SOP values.",
+            "Never name vendors or runtimes to the user.",
             "/no_think"
         ).joinToString(" ")
     }

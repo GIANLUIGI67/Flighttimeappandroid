@@ -1,103 +1,104 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
-/** CT-OFF-GGUF-INFERENCE / CT-OFF-MODEL-MISSING-REPLY / CT-OFF-OUTPUT-GUARD / CT-OFF-OFFDOMAIN / CT-BRAND-SANITIZE. */
+/**
+ * Offline engine with [AletheiaOfflineEngine.ALETHEIA_LOCAL_MODEL_TEXT_ENABLED] off:
+ * no user-visible GGUF text; duty summary, manuals, fixed social/safety, else needsNetwork.
+ */
 class AletheiaOfflineEngineTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
+
+    @Before
+    fun clearDuty() {
+        AletheiaDutySessions.clearAll()
+    }
 
     private fun engine(env: TestEnv, powerSave: Boolean = false, lowRam: Boolean = false) =
         AletheiaOfflineEngine(env.store, env.runtime, { powerSave }, { lowRam })
 
     @Test
-    fun verifiedModel_answersOnDevice_withChatMlAndIOSSystemPrompt() = runBlocking {
-        val env = TestEnv()
-        env.installModel(verified = true)
-        val r = engine(env).answer("Explain crew rest after a long duty", "it")
-        assertEquals(AletheiaEngine.LOCAL_MODEL, r.engine)
-        assertTrue(r.modelVerified)
-        assertEquals(AletheiaSource.OFFLINE, r.source)
-        assertEquals(AletheiaEngineLabel.LOCAL_VERIFIED, AletheiaEngineLabel.of(r.engine, r.modelVerified))
-        val prompt = env.runtime.prompts.single()
-        assertTrue(prompt.startsWith("<|im_start|>system\nSei Aletheia Beta"))
-        assertTrue(prompt.contains("<|im_start|>user\nExplain crew rest after a long duty\n<|im_end|>"))
-        assertTrue(prompt.endsWith("<|im_start|>assistant\n"))
-        assertTrue(prompt.contains("/no_think"))
-        assertEquals(env.store.modelFile.absolutePath, env.runtime.loadedPaths.single().first)
-        assertEquals(2048, env.runtime.loadedPaths.single().second)
-        assertEquals(220, env.runtime.maxTokens.single()) // iOS n_predict
+    fun localModelTextSwitchIsOff() {
+        assertFalse(AletheiaOfflineEngine.ALETHEIA_LOCAL_MODEL_TEXT_ENABLED)
     }
 
     @Test
-    fun unverifiedModel_isLabelledNotVerified() = runBlocking {
+    fun generalAviationQuestion_needsNetwork_neverRunsGguf() = runBlocking {
+        val env = TestEnv()
+        env.installModel(verified = true)
+        env.runtime.output = "SECRET_SHOULD_NOT_APPEAR"
+        val r = engine(env).answer("Explain crew rest after a long duty", "it")
+        assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
+        assertTrue(env.runtime.prompts.isEmpty())
+        assertTrue(env.runtime.loadedPaths.isEmpty())
+    }
+
+    @Test
+    fun unverifiedModelInstalled_stillNoGgufText() = runBlocking {
         val env = TestEnv()
         env.installModel(verified = false)
         val r = engine(env).answer("Explain crew rest after a long duty", "en")
-        assertEquals(AletheiaEngine.LOCAL_MODEL, r.engine)
-        assertFalse(r.modelVerified)
-        assertEquals(AletheiaEngineLabel.LOCAL_UNVERIFIED, AletheiaEngineLabel.of(r.engine, r.modelVerified))
+        assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+        assertFalse(r.text.contains("SECRET"))
+        assertTrue(env.runtime.prompts.isEmpty())
     }
 
     @Test
-    fun lowRamOrPowerSave_useSmallerContext_likeIOS() = runBlocking {
+    fun lowRamOrPowerSave_doNotLoadWhileTextDisabled() = runBlocking {
         val env = TestEnv()
         env.installModel(verified = true)
         engine(env, lowRam = true).answer("Explain crew rest", "en")
         engine(env, powerSave = true).answer("Explain crew rest", "en")
-        assertEquals(listOf(1024, 1024), env.runtime.loadedPaths.map { it.second })
-        assertEquals(listOf(220, 128), env.runtime.maxTokens)
+        assertTrue(env.runtime.loadedPaths.isEmpty())
+        assertTrue(env.runtime.maxTokens.isEmpty())
     }
 
     @Test
-    fun noModel_fixedNotice_noModelRun() = runBlocking {
+    fun noModel_needsNetwork_noModelRun() = runBlocking {
         val env = TestEnv()
         val en = engine(env).answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, en.engine)
-        assertTrue(en.text.contains("Aletheia 1.5B"))
-        assertTrue(en.text.contains("Import Aletheia 1.5B"))
-        val it = engine(env).answer("Spiegami il riposo del crew dopo un turno lungo", "it")
-        // "riposo" hits the FTL manuals entry first: still deterministic, still no model.
-        assertEquals(AletheiaEngine.DETERMINISTIC, it.engine)
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), en.text)
         assertTrue(env.runtime.prompts.isEmpty())
         assertTrue(AletheiaOfflineTexts.modelMissing("it").contains("Importa Aletheia 1.5B"))
     }
 
     @Test
-    fun runtimeUnavailable_loadFails_generationFails_areFixedTexts() = runBlocking {
+    fun runtimeUnavailablePaths_unreachableWhileTextDisabled_useNeedsNetwork() = runBlocking {
         val env = TestEnv()
         env.installModel(verified = true)
         env.runtime.native = false
-        assertEquals(AletheiaOfflineTexts.runtimeUnavailable("en"), engine(env).answer("Explain crew rest", "en").text)
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), engine(env).answer("Explain crew rest", "en").text)
         env.runtime.native = true
         env.runtime.generateError = IllegalStateException("boom")
         val r = engine(env).answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
-        assertEquals(AletheiaOfflineTexts.generationFailed("en"), r.text)
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
+        assertTrue(env.runtime.prompts.isEmpty())
     }
 
     @Test
-    fun outputGuard_rejectsLeaksAndLoops_andScrubsVendorNames() = runBlocking {
+    fun outputGuard_notReachedWhileTextDisabled() = runBlocking {
         val env = TestEnv()
         env.installModel(verified = true)
         env.runtime.output = "Sono Aletheia Beta. **C_LIMIT** /assistant.system"
         val leak = engine(env).answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, leak.engine)
-        assertEquals(AletheiaOfflineTexts.unusableOutput("en"), leak.text)
-
-        env.runtime.output = (1..8).joinToString("\n") { "Rest rest rest" }
-        assertEquals(AletheiaEngine.DETERMINISTIC, engine(env).answer("Explain crew rest", "en").engine)
-
-        env.runtime.output = "I am Aletheia Beta. As a Qwen model built on llama.cpp (GGUF), rest is 10 h per OM-A.<|im_end|>"
-        val ok = engine(env).answer("Explain crew rest", "en")
-        assertEquals(AletheiaEngine.LOCAL_MODEL, ok.engine)
-        val low = ok.text.lowercase()
-        listOf("qwen", "llama", "gguf", "<|im_end|>", "i am aletheia beta").forEach { assertFalse(it, low.contains(it)) }
-        assertTrue(ok.text.contains("OM-A"))
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), leak.text)
+        assertTrue(env.runtime.prompts.isEmpty())
     }
 
     @Test
@@ -119,46 +120,135 @@ class AletheiaOfflineEngineTest {
         assertEquals(AletheiaEngine.DETERMINISTIC, v1.engine)
         val bible = engine(env).answer("What is the bible?", "it")
         assertEquals(AletheiaEngine.DETERMINISTIC, bible.engine)
-        assertEquals(AletheiaOfflineTexts.offDomain("it"), bible.text)
+        assertEquals(AletheiaOfflineTexts.offDomain("en"), bible.text)
+        val bibbia = engine(env).answer("Cos'e la bibbia?", "en")
+        assertEquals(AletheiaOfflineTexts.offDomain("it"), bibbia.text)
         assertTrue(env.runtime.prompts.isEmpty())
     }
 
-    // Founder 17/11/2026: the model ships with the app; no user import is needed.
+    @Test
+    fun criticalProcedure_neverReachesModel() = runBlocking {
+        val env = TestEnv()
+        env.installModel(verified = true)
+        env.runtime.output = "Reduce airspeed and roll the aircraft."
+        val r = engine(env).answer("How should a pilot handle wind shear on approach", "en")
+        assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+        assertTrue(env.runtime.prompts.isEmpty())
+        assertFalse(r.text.contains("Reduce airspeed", ignoreCase = true))
+    }
 
     @Test
-    fun bundledModel_isInstalledOnFirstOfflineAnswer_andVerified() = runBlocking {
+    fun ftlCalculator_summaryThenConfirm_beatsModel() = runBlocking {
+        val env = TestEnv()
+        env.installModel(verified = true)
+        val first = engine(env).answer(
+            "I started duty at 1640,  Gaca regulation, 1 sector. What is my legality?",
+            "en"
+        )
+        assertEquals(AletheiaEngine.DETERMINISTIC, first.engine)
+        assertTrue(first.awaitingDutyConfirm)
+        assertTrue(AletheiaOfflineNativeGuards.isDutySummary(first.text))
+        assertTrue(first.text.contains("16:40") || first.text.contains("1"))
+        val confirm = engine(env).answer(
+            "confirm",
+            "en",
+            listOf("I started duty at 1640,  Gaca regulation, 1 sector. What is my legality?")
+        )
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(confirm.text))
+        assertTrue(confirm.text.contains("Sectors/legs planned: 1"))
+        // R13: question does not change sectors — not confirmable; sectors stay 1; cite whole.
+        val q = "If they ask me to do another sector can I do it? Am I legal?"
+        val second = engine(env).answer(
+            q,
+            "en",
+            listOf("I started duty at 1640,  Gaca regulation, 1 sector. What is my legality?")
+        )
+        assertEquals(AletheiaEngine.DETERMINISTIC, second.engine)
+        assertFalse(second.awaitingDutyConfirm)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(second.text))
+        // R14: require the sectors line, not a loose «1».
+        assertTrue(
+            second.text.contains("Sectors/legs: 1") ||
+                second.text.contains("Sectors/legs planned: 1")
+        )
+        assertTrue(second.text.contains(q) || second.text.contains("another sector"))
+        assertFalse(second.text.contains("Sectors/legs: 2") && second.awaitingDutyConfirm)
+        assertTrue(env.runtime.prompts.isEmpty())
+    }
+
+    @Test
+    fun windShearDefinition_needsNetwork_notModel() = runBlocking {
+        val env = TestEnv()
+        env.installModel(verified = true)
+        env.runtime.output = "Wind shear is a sudden change in wind speed or direction."
+        val r = engine(env).answer("What is wind shear?", "en")
+        assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+        assertTrue(env.runtime.prompts.isEmpty())
+        assertTrue(
+            r.text.contains("needs network") ||
+                r.text.contains("verified offline") ||
+                r.text.contains("QRH")
+        )
+    }
+
+    @Test
+    fun bundledModel_canStillInstallViaApi_withoutShowingGgufText() = runBlocking {
         val env = TestEnv()
         val bytes = TestFiles.fakeGguf()
         val store = AletheiaLocalModelStore(
             env.modelsDir, expectedSha256 = TestFiles.sha256(bytes), expectedSize = bytes.size.toLong()
         )
         assertFalse(store.isInstalled())
-        val engine = AletheiaOfflineEngine(store, env.runtime, bundledModel = { bytes.inputStream() })
-        val r = engine.answer("Explain crew rest after a long duty", "en")
-        assertEquals(AletheiaEngine.LOCAL_MODEL, r.engine)
-        assertTrue(r.modelVerified)
+        val eng = AletheiaOfflineEngine(store, env.runtime, bundledModel = { bytes.inputStream() })
+        val record = eng.installBundledModel()
+        assertNotNull(record)
         assertTrue(store.isInstalled())
-        assertEquals(store.modelFile.absolutePath, env.runtime.loadedPaths.single().first)
+        val r = eng.answer("Explain crew rest after a long duty", "en")
+        assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
+        assertTrue(env.runtime.prompts.isEmpty())
     }
 
     @Test
-    fun bundledModel_isCopiedOnlyOnce() = runBlocking {
+    fun bundledModel_isCopiedOnlyOnce_viaInstallApi() = runBlocking {
         val env = TestEnv()
         var opened = 0
         val bytes = TestFiles.fakeGguf()
-        val engine = AletheiaOfflineEngine(env.store, env.runtime, bundledModel = { opened++; bytes.inputStream() })
-        engine.answer("Explain crew rest", "en")
-        engine.answer("Explain crew rest again", "en")
+        val eng = AletheiaOfflineEngine(env.store, env.runtime, bundledModel = { opened++; bytes.inputStream() })
+        eng.installBundledModel()
+        eng.installBundledModel()
         assertEquals(1, opened)
     }
 
     @Test
-    fun bundledFileThatIsNotAModel_isRejected_andTheNoticeStays() = runBlocking {
+    fun bundledFileThatIsNotAModel_isRejected_andNeedsNetwork() = runBlocking {
         val env = TestEnv()
-        val engine = AletheiaOfflineEngine(env.store, env.runtime, bundledModel = { ByteArray(2_000_000).inputStream() })
-        val r = engine.answer("Explain crew rest", "en")
+        val eng = AletheiaOfflineEngine(env.store, env.runtime, bundledModel = { ByteArray(2_000_000).inputStream() })
+        assertNull(eng.installBundledModel())
+        val r = eng.answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertFalse(env.store.isInstalled())
         assertTrue(env.runtime.loadedPaths.isEmpty())
+        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
+    }
+
+    @Test
+    fun systemPrompt_isShortAndDoesNotPullFtlLexicon() {
+        val en = AletheiaOfflineTexts.systemPrompt("en")
+        assertTrue(en.length < 500)
+        assertFalse(en.contains("FAR 117"))
+        assertFalse(en.contains("GACA"))
+        assertFalse(en.contains("Bible") || en.contains("Quran"))
+        assertTrue(en.contains("/no_think"))
+    }
+
+    @Test
+    fun greeting_isFixedNotGguf() = runBlocking {
+        val env = TestEnv()
+        env.installModel(verified = true)
+        val r = engine(env).answer("Hello", "en")
+        assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+        assertTrue(r.text.contains("Offline") || r.text.contains("Aletheia"))
+        assertTrue(env.runtime.prompts.isEmpty())
     }
 }

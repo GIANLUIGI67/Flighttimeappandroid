@@ -55,5 +55,9 @@ data class AletheiaEngineReply(
     val source: AletheiaSource,
     val engine: AletheiaEngine,
     /** True only when [engine] is LOCAL_MODEL and the imported file matched the known SHA-256. */
-    val modelVerified: Boolean = false
+    val modelVerified: Boolean = false,
+    /** Duty summary awaiting explicit confirm (Confirm button / pure confirm text). */
+    val awaitingDutyConfirm: Boolean = false,
+    /** Fingerprint of the armed summary; Confirm UI binds to this identity. */
+    val dutySummaryFingerprint: String? = null
 )

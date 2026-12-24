@@ -2,6 +2,7 @@ package it.grg.flighttimeapp.aletheia
 
 import android.content.Context
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -18,7 +19,8 @@ class AletheiaRepository(
     val offline: AletheiaOfflineEngine,
     private val network: () -> Boolean,
     private val localeProvider: () -> String = { AletheiaClientInfo.currentLocaleCode() },
-    private val newId: () -> String = { UUID.randomUUID().toString() }
+    private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val currentUid: () -> String? = { null }
 ) {
     private val consentMutex = Mutex()
     private val onlineMutex = Mutex()
@@ -26,6 +28,23 @@ class AletheiaRepository(
     /** Monotonic seq so an older in-flight Online response cannot overwrite newer quota. */
     @Volatile private var quotaSeq = 0L
     @Volatile private var lastAppliedQuotaSeq = 0L
+    /**
+     * Bumped in [deleteMyData] so a late [sendOffline]/[feedback]/[queueTurn] that started
+     * before delete cannot repopulate the cleared outbox.
+     */
+    @Volatile private var dataClearGeneration = 0
+    /**
+     * Latest successful online feedback submit-start per messageId. An older in-flight vote
+     * that fails afterwards must not re-queue and overwrite a newer choice.
+     */
+    private val lastOnlineFeedbackStartedAtMs = ConcurrentHashMap<String, Long>()
+    /**
+     * Last Firebase UID seen for a duty turn. A change vs the previous value clears every
+     * conversation's pending summary so account switches cannot confirm another user's plan.
+     */
+    @Volatile private var lastDutyUid: String? = null
+    @Volatile private var hasSeenDutyUid = false
+    private val dutyUidLock = Any()
 
     enum class FeedbackOutcome { SENT, QUEUED }
 
@@ -105,13 +124,16 @@ class AletheiaRepository(
             // Refresh meters before each Online send so the local gate tracks the server.
             refreshStatus()
             if (isOnlineQuotaExhausted()) throw AletheiaError.DailyLimitReached()
+            val clearGen = dataClearGeneration
             val locale = locale()
 
             // Manuals package first (deterministic, no quota); logged like iOS (mode "manuals").
             AletheiaManuals.lookup(prompt)?.let { (answer, source) ->
                 val id = newId()
-                queueTurn(id, prompt, answer, source.logMode, locale, AletheiaEngine.DETERMINISTIC)
-                if (hasNetwork()) runCatching { outbox.flush(backend) }
+                if (clearGen == dataClearGeneration) {
+                    queueTurn(id, prompt, answer, source.logMode, locale, AletheiaEngine.DETERMINISTIC)
+                    if (hasNetwork()) runCatching { outbox.flush(backend, currentUid()) }
+                }
                 return@withLock AletheiaChatResult(
                     messageId = id,
                     answer = answer,
@@ -152,16 +174,29 @@ class AletheiaRepository(
             result
         }
 
-    suspend fun sendOffline(prompt: String): AletheiaChatResult {
+    suspend fun sendOffline(
+        prompt: String,
+        previousUserMessages: List<String> = emptyList(),
+        conversationId: String = "default"
+    ): AletheiaChatResult {
         if (!prefs.consentAnswered) throw AletheiaError.ConsentRequired()
+        ensureDutyClearedOnAccountChange()
+        val clearGen = dataClearGeneration
         val locale = locale()
-        val reply = offline.answer(prompt, locale)
+        val reply = offline.answer(
+            prompt,
+            locale,
+            previousUserMessages,
+            session = AletheiaDutySessions.forConversation(conversationId)
+        )
         val messageId = newId()
-        queueTurn(messageId, prompt, reply.text, reply.source.logMode, locale, reply.engine)
-        if (hasNetwork()) {
-            runCatching {
-                ensureConsentSyncedIfNeeded()
-                outbox.flush(backend)
+        if (clearGen == dataClearGeneration) {
+            queueTurn(messageId, prompt, reply.text, reply.source.logMode, locale, reply.engine)
+            if (hasNetwork()) {
+                runCatching {
+                    ensureConsentSyncedIfNeeded()
+                    outbox.flush(backend, currentUid())
+                }
             }
         }
         return AletheiaChatResult(
@@ -177,7 +212,63 @@ class AletheiaRepository(
             dailyLimit = prefs.cachedDailyLimit,
             trainingConsent = prefs.trainingConsentGranted,
             engine = reply.engine,
-            modelVerified = reply.modelVerified
+            modelVerified = reply.modelVerified,
+            awaitingDutyConfirm = reply.awaitingDutyConfirm,
+            dutySummaryFingerprint = reply.dutySummaryFingerprint
+        )
+    }
+
+    /**
+     * Local duty confirm by fingerprint. Never routes to Online chat even if the network
+     * returned — Confirm UI and pure-confirm text with an armed summary stay offline.
+     */
+    suspend fun confirmDutyOffline(
+        fingerprint: String,
+        conversationId: String = "default"
+    ): AletheiaChatResult {
+        if (!prefs.consentAnswered) throw AletheiaError.ConsentRequired()
+        ensureDutyClearedOnAccountChange()
+        val clearGen = dataClearGeneration
+        val locale = locale()
+        val token = AletheiaOfflineNativeGuards.confirmToken(locale)
+        val hit = AletheiaOfflineNativeGuards.confirmArmedSummary(
+            locale,
+            fingerprint,
+            session = AletheiaDutySessions.forConversation(conversationId)
+        )
+        val reply = AletheiaEngineReply(
+            text = hit.text,
+            source = AletheiaSource.OFFLINE,
+            engine = AletheiaEngine.DETERMINISTIC,
+            awaitingDutyConfirm = hit.awaitingConfirm,
+            dutySummaryFingerprint = hit.fingerprint
+        )
+        val messageId = newId()
+        if (clearGen == dataClearGeneration) {
+            queueTurn(messageId, token, reply.text, reply.source.logMode, locale, reply.engine)
+            if (hasNetwork()) {
+                runCatching {
+                    ensureConsentSyncedIfNeeded()
+                    outbox.flush(backend, currentUid())
+                }
+            }
+        }
+        return AletheiaChatResult(
+            messageId = messageId,
+            answer = reply.text,
+            brand = AletheiaFeature.BRAND,
+            source = reply.source,
+            route = "offline_local",
+            remainingDaily = prefs.cachedDailyRemaining,
+            remainingHaiku = prefs.cachedHaikuRemaining,
+            creditsRemaining = prefs.cachedCreditsRemaining,
+            dailyUsed = prefs.lastDailyUsed,
+            dailyLimit = prefs.cachedDailyLimit,
+            trainingConsent = prefs.trainingConsentGranted,
+            engine = reply.engine,
+            modelVerified = reply.modelVerified,
+            awaitingDutyConfirm = reply.awaitingDutyConfirm,
+            dutySummaryFingerprint = reply.dutySummaryFingerprint
         )
     }
 
@@ -185,8 +276,14 @@ class AletheiaRepository(
         if (!hasNetwork()) return 0
         if (!prefs.consentAnswered) return 0
         ensureConsentSyncedIfNeeded()
-        return outbox.flush(backend)
+        return outbox.flush(backend, currentUid())
     }
+
+    fun outboxPendingCount(): Int = outbox.pendingCount()
+
+    fun outboxDiscardedCount(): Int = outbox.discardedCount()
+
+    fun outboxDroppedDueToCapCount(): Int = outbox.droppedDueToCapCount()
 
     /**
      * Rating + optional note with the same fields iOS sends (prompt, answer, mode, locale)
@@ -200,8 +297,10 @@ class AletheiaRepository(
         if (prefs.trainingConsentGranted && note.isNullOrBlank() &&
             (rating == AletheiaFeedbackRating.BAD || rating == AletheiaFeedbackRating.PARTIAL)
         ) {
-            throw AletheiaError.Backend(NOTE_REQUIRED)
+            throw AletheiaError.Backend(NOTE_REQUIRED, code = "INVALID_ARGUMENT")
         }
+        val clearGen = dataClearGeneration
+        val submitStartedAtMs = System.currentTimeMillis()
         val payload = AletheiaFeedbackPayload(
             messageId = message.id,
             rating = rating,
@@ -210,26 +309,50 @@ class AletheiaRepository(
             answer = message.text,
             mode = (message.source ?: AletheiaSource.ONLINE).logMode,
             locale = locale(),
-            engine = message.engine
+            engine = message.engine,
+            clientCreatedAt = submitStartedAtMs
         )
         return try {
             if (!hasNetwork()) throw AletheiaError.Network("offline")
+            // Consent must reach the server before votes that depend on training consent.
+            ensureConsentSyncedIfNeeded()
             backend.submitFeedback(payload)
+            if (clearGen != dataClearGeneration) return FeedbackOutcome.SENT
+            lastOnlineFeedbackStartedAtMs.merge(payload.messageId, submitStartedAtMs) { a, b ->
+                maxOf(a, b)
+            }
+            // Drop only votes queued before this online attempt; a newer mid-flight vote stays.
+            outbox.removeFeedback(payload.messageId, olderThanExclusiveMs = submitStartedAtMs)
             FeedbackOutcome.SENT
         } catch (_: Exception) {
+            if (clearGen != dataClearGeneration) return FeedbackOutcome.SENT
+            val lastOnline = lastOnlineFeedbackStartedAtMs[payload.messageId] ?: Long.MIN_VALUE
+            if (submitStartedAtMs <= lastOnline) {
+                // A newer online vote already won; do not resurrect this superseded rating.
+                return FeedbackOutcome.SENT
+            }
+            val hasNewerQueued = outbox.pending().any {
+                it.messageId == payload.messageId &&
+                    it.kind == AletheiaOutboxEntry.KIND_FEEDBACK &&
+                    it.createdAtMs > submitStartedAtMs
+            }
+            if (hasNewerQueued) return FeedbackOutcome.QUEUED
             outbox.enqueue(
                 AletheiaOutboxEntry(
                     messageId = payload.messageId,
                     prompt = payload.prompt,
                     answer = payload.answer,
                     source = payload.mode,
-                    createdAtMs = System.currentTimeMillis(),
+                    // Stamp at submit start so a later failure cannot outrank a newer vote.
+                    createdAtMs = submitStartedAtMs,
                     kind = AletheiaOutboxEntry.KIND_FEEDBACK,
                     mode = payload.mode,
                     locale = payload.locale,
                     engine = payload.engine?.apiEngine,
                     rating = rating.apiValue,
-                    note = payload.note
+                    note = payload.note,
+                    entryId = newId(),
+                    uid = currentUid()
                 )
             )
             FeedbackOutcome.QUEUED
@@ -237,19 +360,46 @@ class AletheiaRepository(
     }
 
     /**
-     * aletheiaDeleteMyData: the server tombstones this account's turns and feedback,
-     * deletes cached answers and sets training consent to No. Locally the pending queue
-     * (not yet uploaded chats) is cleared too, and consent becomes No.
+     * aletheiaDeleteMyData: pause outbox dispatch, tombstone on the server, then clear the
+     * local queue only after the server confirms. A rejected delete keeps the outbox intact
+     * and resumes syncing.
      */
     suspend fun deleteMyData(source: String = SOURCE_DELETE): AletheiaDeleteResult {
-        if (!hasNetwork()) throw AletheiaError.Network("offline")
-        val result = backend.deleteMyData(source)
-        outbox.clear()
-        prefs.clearPendingOnline()
-        prefs.consentAnswered = true
-        prefs.trainingConsentGranted = false
-        prefs.consentSyncPending = false
-        return result
+        try {
+            if (!hasNetwork()) throw AletheiaError.Network("offline")
+            outbox.pauseDispatch()
+            val result = try {
+                backend.deleteMyData(source)
+            } catch (e: Exception) {
+                outbox.resumeDispatch()
+                throw e
+            }
+            dataClearGeneration++
+            outbox.clearStorage()
+            outbox.resumeDispatch()
+            prefs.clearPendingOnline()
+            prefs.consentAnswered = true
+            prefs.trainingConsentGranted = false
+            prefs.consentSyncPending = false
+            return result
+        } finally {
+            AletheiaDutySessions.clearAll()
+        }
+    }
+
+    /**
+     * Drop every conversation's duty state when the signed-in UID changes (logout,
+     * account switch). First observation of a UID is not a change.
+     */
+    private fun ensureDutyClearedOnAccountChange() {
+        val uid = currentUid()
+        synchronized(dutyUidLock) {
+            if (hasSeenDutyUid && uid != lastDutyUid) {
+                AletheiaDutySessions.clearAll()
+            }
+            lastDutyUid = uid
+            hasSeenDutyUid = true
+        }
     }
 
     private fun queueTurn(
@@ -270,7 +420,9 @@ class AletheiaRepository(
                 kind = AletheiaOutboxEntry.KIND_LOG_TURN,
                 mode = mode,
                 locale = locale,
-                engine = engine.apiEngine
+                engine = engine.apiEngine,
+                entryId = newId(),
+                uid = currentUid()
             )
         )
     }
@@ -315,7 +467,12 @@ class AletheiaRepository(
                 backend = AletheiaServiceLocator.backend(app),
                 outbox = AletheiaOutbox(app),
                 offline = AletheiaOfflineEngine.fromContext(app),
-                network = AletheiaServiceLocator.network(app)
+                network = AletheiaServiceLocator.network(app),
+                currentUid = {
+                    runCatching {
+                        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                    }.getOrNull()
+                }
             )
         }
     }

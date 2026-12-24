@@ -174,6 +174,9 @@ object AletheiaManuals {
             .filter { entry -> entry.keywords.any { kw -> containsKeyword(q, kw) } }
             .maxByOrNull { it.priority }
             ?: return null
+        // R9.2: bare factor / FTL fragments never open the card; complete topic asks still do
+        // (including study phrasing like "A320 memory item…" / "flap limit speeds VFE").
+        if (!isCompleteTopicQuestion(question)) return null
         val answer = buildString {
             append(hit.title)
             append("\n\n")
@@ -182,6 +185,29 @@ object AletheiaManuals {
             append("Source: AFM / FCOM / operator SOP concepts. Confirm with your current aircraft and company documentation.")
         }
         return answer to AletheiaSource.MANUALS
+    }
+
+    /**
+     * True when the prompt is a complete topic ask (question or multi-word study request).
+     * Bare assertions/fragments that only name rest, WOCL, FDP, or another duty factor
+     * return false so they enter pending words instead of the study card.
+     */
+    fun isCompleteTopicQuestion(question: String): Boolean {
+        val q = question.trim().lowercase()
+        if (q.isEmpty()) return false
+        if (q.contains('?')) return true
+        val askLead = Regex(
+            """^(?:what|what's|whats|how|when|where|why|which|who|""" +
+                """qual(?:e|i)?|come|quando|dove|perch[eé]|che\s+cos'|cosa|""" +
+                """spiega|explain|dimmi|tell\s+me|can\s+you\s+(?:explain|tell)|""" +
+                """cos'[eè]|define|definition|meaning|significa)\b"""
+        ).containsMatchIn(q)
+        if (askLead) return true
+        // Duty-factor assertions/fragments are never a manuals card (R9.2), even if long.
+        if (AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(question)) return false
+        val tokens = q.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        // Multi-word study requests ("A320neo limitations", "flap limit speeds VFE").
+        return tokens.size >= 2
     }
 
     /**
@@ -222,15 +248,17 @@ object AletheiaManuals {
      * Off-domain for Offline GGUF (religion, generic coding, pure tourism) —
      * Online may still answer; Offline should refuse gracefully.
      */
+    /**
+     * Narrow offline refusal: religion and coding only. General knowledge and travel
+     * must reach the on-device model; safety-critical aviation is handled separately.
+     */
     fun isClearlyOffDomainForOffline(question: String): Boolean {
         if (isAviationTopic(question)) return false
         val q = question.lowercase()
         val off = listOf(
-            "bible", "bibbia", "quran", "corano", "torah", "thora", "torah",
+            "bible", "bibbia", "quran", "corano", "torah", "thora",
             "profet", "prophet", "jesus", "muhammad", "allah", "church", "mosque",
-            "python", "javascript", "function in", "scrivi una funzione", "code snippet",
-            "turista", "tourist", "taksim", "istanbul visit", "jeddah", "cosa posso vedere",
-            "what can i visit", "what can i do in", "re dell", "king of saudi"
+            "python", "javascript", "function in", "scrivi una funzione", "code snippet"
         )
         return off.any { q.contains(it) }
     }
