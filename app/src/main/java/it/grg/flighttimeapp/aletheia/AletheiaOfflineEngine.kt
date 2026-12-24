@@ -42,15 +42,28 @@ class AletheiaOfflineEngine(
             locale,
             previousUserMessages
         )
-        // FTL + emergency/critical: refuse the critical ask; do not return legality alone.
-        val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
 
+        // Single entry rule (mirrored on iOS): any message that is not ONLY a pure confirm
+        // immediately removes confirmability from a pending summary — before any early exit.
+        val pureConfirm = AletheiaOfflineNativeGuards.isPureConfirm(trimmed)
+        if (!pureConfirm) {
+            AletheiaDutySession.disarmConfirm()
+        }
+
+        // FTL + emergency/critical: refuse the critical ask; also wipe duty data so a later
+        // "another sector" / confirm cannot reuse the previous plan.
+        val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
         if (blocksCriticalOverFtl) {
+            AletheiaDutySession.clearDutyData()
             return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
         }
 
         AletheiaOfflineNativeGuards.replyDetailed(trimmed, locale, previousUserMessages)?.let { hit ->
-            return@withContext fixed(hit.text, awaitingDutyConfirm = hit.awaitingConfirm)
+            return@withContext fixed(
+                text = hit.text,
+                awaitingDutyConfirm = hit.awaitingConfirm,
+                dutySummaryFingerprint = hit.fingerprint
+            )
         }
 
         AletheiaManuals.lookup(trimmed)?.let { (text, source) ->
@@ -147,12 +160,17 @@ class AletheiaOfflineEngine(
         }
     }
 
-    private fun fixed(text: String, awaitingDutyConfirm: Boolean = false) =
+    private fun fixed(
+        text: String,
+        awaitingDutyConfirm: Boolean = false,
+        dutySummaryFingerprint: String? = null
+    ) =
         AletheiaEngineReply(
             text = text,
             source = AletheiaSource.OFFLINE,
             engine = AletheiaEngine.DETERMINISTIC,
-            awaitingDutyConfirm = awaitingDutyConfirm
+            awaitingDutyConfirm = awaitingDutyConfirm,
+            dutySummaryFingerprint = dutySummaryFingerprint
         )
 
     companion object {

@@ -7,6 +7,11 @@ package it.grg.flighttimeapp.aletheia
  * No FDP number is shown until [Phase.SUMMARY_PENDING] is confirmed for the
  * exact [PendingSummary.fingerprint]. Any later field change replaces the pending
  * summary; topic clear / new chat calls [clear].
+ *
+ * Confirmability rules (mirrored on iOS):
+ * - Any user message that is not ONLY a pure confirm immediately [disarmConfirm].
+ * - A new confirmable summary can be armed only after that message builds and shows one.
+ * - Critical/mixed refuse also [clearDutyData] so follow-ups do not reuse prior duty fields.
  */
 object AletheiaDutySession {
     enum class Phase {
@@ -38,18 +43,69 @@ object AletheiaDutySession {
     var pending: PendingSummary? = null
         private set
 
+    /**
+     * After a critical/mixed refuse, ignore prior user turns when folding duty history
+     * until a fresh duty anchor appears on the current message alone.
+     */
+    @Volatile
+    var ignorePriorDutyHistory: Boolean = false
+        private set
+
+    /** Unanswered non-duty aside from an earlier turn; recalled on the next summary. */
+    @Volatile
+    var unansweredAsideNote: String? = null
+        private set
+
     fun clear() {
         phase = Phase.IDLE
         pending = null
+        ignorePriorDutyHistory = false
+        unansweredAsideNote = null
+    }
+
+    /** Drop confirmability only — pending fingerprint can no longer be confirmed. */
+    fun disarmConfirm() {
+        if (phase == Phase.SUMMARY_PENDING) {
+            pending = null
+            phase = Phase.IDLE
+        }
+    }
+
+    /**
+     * Full duty reset after emergency/operational mixed refuse: no confirm, no reuse
+     * of prior duty fields from chat history until a new plan is stated.
+     */
+    fun clearDutyData() {
+        phase = Phase.IDLE
+        pending = null
+        ignorePriorDutyHistory = true
+        unansweredAsideNote = null
     }
 
     fun arm(summary: PendingSummary) {
         pending = summary
         phase = Phase.SUMMARY_PENDING
+        ignorePriorDutyHistory = false
+        if (!summary.mixedAsideNote.isNullOrBlank()) {
+            unansweredAsideNote = summary.mixedAsideNote
+        }
     }
 
     fun markCalculated() {
         phase = Phase.CALCULATED
+        pending = null
+    }
+
+    fun rememberUnansweredAside(note: String?) {
+        if (!note.isNullOrBlank()) unansweredAsideNote = note
+    }
+
+    fun clearUnansweredAside() {
+        unansweredAsideNote = null
+    }
+
+    fun acknowledgeHistoryReuse() {
+        ignorePriorDutyHistory = false
     }
 
     fun fingerprint(
@@ -63,4 +119,10 @@ object AletheiaDutySession {
         sectors.toString(),
         currentMinutes?.toString().orEmpty()
     ).joinToString("|")
+
+    /** True when [fingerprint] is the currently armed confirmable summary. */
+    fun isArmedFingerprint(fingerprint: String?): Boolean {
+        if (fingerprint.isNullOrBlank()) return false
+        return phase == Phase.SUMMARY_PENDING && pending?.fingerprint == fingerprint
+    }
 }

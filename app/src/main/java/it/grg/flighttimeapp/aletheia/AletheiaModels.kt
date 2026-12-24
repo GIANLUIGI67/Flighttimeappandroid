@@ -57,7 +57,9 @@ data class AletheiaChatMessage(
     val pending: Boolean = false,
     var feedbackSent: Boolean = false,
     /** Show Confirm when Offline armed a complete duty summary. */
-    val awaitingDutyConfirm: Boolean = false
+    val awaitingDutyConfirm: Boolean = false,
+    /** Identity of the armed summary; button only confirms this fingerprint. */
+    val dutySummaryFingerprint: String? = null
 ) {
     enum class Role { USER, ASSISTANT, SYSTEM }
 
@@ -79,7 +81,8 @@ data class AletheiaChatResult(
     val trainingConsent: Boolean,
     val engine: AletheiaEngine = AletheiaEngine.ONLINE,
     val modelVerified: Boolean = false,
-    val awaitingDutyConfirm: Boolean = false
+    val awaitingDutyConfirm: Boolean = false,
+    val dutySummaryFingerprint: String? = null
 )
 
 /**

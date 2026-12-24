@@ -77,27 +77,37 @@ class AletheiaDutySummaryConfirmTest {
         val ask = AletheiaOfflineNativeGuards.reply("What is my legality?", "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isDutySummary(ask) && AletheiaDutySession.phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
         assertEquals(AletheiaDutySession.Phase.IDLE, AletheiaDutySession.phase)
-        assertNull(AletheiaOfflineNativeGuards.reply("confirm", "en", listOf("What is my legality?")))
+        val bare = AletheiaOfflineNativeGuards.reply("confirm", "en", listOf("What is my legality?"))!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bare))
+        assertTrue(
+            bare.lowercase().contains("no valid summary") ||
+                bare.lowercase().contains("non c'e' un riepilogo") ||
+                bare.lowercase().contains("non c'è un riepilogo")
+        )
     }
 
     @Test
     fun topicChangeClearsPending_laterYesDoesNotCalculate() {
         AletheiaOfflineNativeGuards.reply("GACA report time 06:00, 2 sectors", "en")
         assertEquals(AletheiaDutySession.Phase.SUMMARY_PENDING, AletheiaDutySession.phase)
+        AletheiaDutySession.disarmConfirm()
         val topic = AletheiaOfflineNativeGuards.reply(
             "What is photosynthesis?",
             "en",
             listOf("GACA report time 06:00, 2 sectors")
         )
         assertNull(topic)
-        assertEquals(AletheiaDutySession.Phase.IDLE, AletheiaDutySession.phase)
-        assertNull(
-            AletheiaOfflineNativeGuards.reply(
-                "yes",
-                "en",
-                listOf("GACA report time 06:00, 2 sectors", "What is photosynthesis?")
-            )
+        assertTrue(
+            AletheiaDutySession.phase == AletheiaDutySession.Phase.IDLE ||
+                AletheiaDutySession.pending == null
         )
+        val yes = AletheiaOfflineNativeGuards.reply(
+            "yes",
+            "en",
+            listOf("GACA report time 06:00, 2 sectors", "What is photosynthesis?")
+        )!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes))
+        assertTrue(yes.lowercase().contains("no valid summary") || yes.lowercase().contains("riepilogo"))
     }
 
     @Test
@@ -106,8 +116,9 @@ class AletheiaDutySummaryConfirmTest {
         AletheiaOfflineNativeGuards.reply(ask, "en")
         val first = AletheiaOfflineNativeGuards.reply("confirm", "en", listOf(ask))!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first))
-        val second = AletheiaOfflineNativeGuards.reply("confirm", "en", listOf(ask, "confirm"))
-        assertNull(second)
+        val second = AletheiaOfflineNativeGuards.reply("confirm", "en", listOf(ask, "confirm"))!!
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(second))
+        assertTrue(second.lowercase().contains("no valid summary") || second.lowercase().contains("riepilogo"))
     }
 
     @Test

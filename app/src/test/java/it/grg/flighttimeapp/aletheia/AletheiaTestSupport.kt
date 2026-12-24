@@ -15,6 +15,8 @@ fun dutyReply(
     locale: String = "en",
     previousUserMessages: List<String> = emptyList()
 ): String? {
+    // Isolate from other tests / prior helper calls: history is fully in previousUserMessages.
+    AletheiaDutySession.clear()
     val first = AletheiaOfflineNativeGuards.reply(prompt, locale, previousUserMessages) ?: return null
     if (AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first)) return first
     if (AletheiaDutySession.phase != AletheiaDutySession.Phase.SUMMARY_PENDING) return first

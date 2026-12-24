@@ -36,8 +36,16 @@ object AletheiaOfflineNativeGuards {
         val low = normalizedParameterText(trimmed)
 
         // Explicit confirm of the armed complete summary only — never invent a calc.
+        // Always answer in the duty flow (never fall through to operational refuse).
         if (isPureConfirm(low)) {
-            return confirmPendingSummary(lang)
+            return confirmArmedSummary(lang, fingerprint = null)
+        }
+
+        // "No" after a summary: cancel and ask what to correct (never operational refuse).
+        if (isPureReject(low)) {
+            AletheiaDutySession.disarmConfirm()
+            AletheiaDutySession.clearUnansweredAside()
+            return DutyGuardReply(rejectSummaryAsk(lang))
         }
 
         // "si ma parto alle 7" is not a confirm: treat the remainder as a new duty turn.
@@ -62,22 +70,39 @@ object AletheiaOfflineNativeGuards {
             return resolveAnotherDutyAsk(effectivePrompt, lang)?.let { DutyGuardReply(it) }
         }
 
-        val turns = previousUserMessages.takeLast(6) + effectivePrompt
+        val history = if (AletheiaDutySession.ignorePriorDutyHistory) {
+            emptyList()
+        } else {
+            previousUserMessages.takeLast(6)
+        }
+        val turns = history + effectivePrompt
         val fold = foldDutyConversation(turns) ?: run {
-            AletheiaDutySession.clear()
+            AletheiaDutySession.disarmConfirm()
             return null
         }
         if (!fold.shouldAnswer) {
             // Topic change / non-duty last turn: drop pending confirm so a later "si" is inert.
-            AletheiaDutySession.clear()
+            AletheiaDutySession.disarmConfirm()
+            AletheiaDutySession.clearUnansweredAside()
             return null
+        }
+
+        if (AletheiaDutySession.ignorePriorDutyHistory && fold.shouldAnswer) {
+            AletheiaDutySession.acknowledgeHistoryReuse()
+        }
+
+        val asideRecall = fold.mixedAsideNote
+            ?: AletheiaDutySession.unansweredAsideNote
+        if (!fold.mixedAsideNote.isNullOrBlank()) {
+            AletheiaDutySession.rememberUnansweredAside(fold.mixedAsideNote)
         }
 
         return answerFromDutyState(
             state = fold.state,
             lang = lang,
             unparsedNote = fold.unparsedNote,
-            mixedAsideNote = fold.mixedAsideNote
+            mixedAsideNote = asideRecall,
+            uncoveredNote = fold.uncoveredNote
         )
     }
 
@@ -94,6 +119,35 @@ object AletheiaOfflineNativeGuards {
 
     fun isPureConfirm(text: String): Boolean =
         PURE_CONFIRM.matches(normalizedParameterText(text).trim())
+
+    fun isPureReject(text: String): Boolean =
+        PURE_REJECT.matches(normalizedParameterText(text).trim())
+
+    /**
+     * Confirm the armed summary by fingerprint (Confirm button) or the current pending
+     * when [fingerprint] is null (pure written confirm). Late / mismatched fingerprints
+     * and second confirms return a clear duty-flow message — never operational refuse.
+     */
+    fun confirmArmedSummary(lang: String, fingerprint: String?): DutyGuardReply {
+        val pending = AletheiaDutySession.pending
+        val armed = AletheiaDutySession.phase == AletheiaDutySession.Phase.SUMMARY_PENDING &&
+            pending != null
+        val match = when {
+            !armed -> false
+            fingerprint == null -> true
+            else -> pending!!.fingerprint == fingerprint
+        }
+        if (!match) {
+            return DutyGuardReply(noValidSummaryToConfirm(lang))
+        }
+        val calc = calculateFromPending(pending!!) ?: run {
+            AletheiaDutySession.clear()
+            return DutyGuardReply(noValidSummaryToConfirm(lang))
+        }
+        AletheiaDutySession.markCalculated()
+        AletheiaDutySession.clearUnansweredAside()
+        return DutyGuardReply(calc)
+    }
 
     internal fun isCompleteDutyCalculation(answer: String): Boolean {
         val low = answer.lowercase()
@@ -115,19 +169,6 @@ object AletheiaOfflineNativeGuards {
                 (low.contains("inizio") || low.contains("report") || low.contains("start")) &&
                 (low.contains("settori") || low.contains("sectors") || low.contains("tratte"))
         return hasSummaryCue && hasFields
-    }
-
-    private fun confirmPendingSummary(lang: String): DutyGuardReply? {
-        val pending = AletheiaDutySession.pending
-        if (AletheiaDutySession.phase != AletheiaDutySession.Phase.SUMMARY_PENDING || pending == null) {
-            return null
-        }
-        val calc = calculateFromPending(pending) ?: run {
-            AletheiaDutySession.clear()
-            return null
-        }
-        AletheiaDutySession.markCalculated()
-        return DutyGuardReply(calc)
     }
 
     private fun calculateFromPending(pending: AletheiaDutySession.PendingSummary): String? {
@@ -263,7 +304,11 @@ object AletheiaOfflineNativeGuards {
         var currentIssue: Boolean = false,
         var sectorIssue: Boolean = false,
         var regulationIssue: Boolean = false,
-        var bareBothAmbiguous: Boolean = false
+        var bareBothAmbiguous: Boolean = false,
+        /** Quantities present but not assigned to a field (must appear in the summary). */
+        var unassignedQuantities: MutableList<String> = mutableListOf(),
+        /** Standby / non-acclimatised / commander extension — offline not covered. */
+        var uncoveredFactor: String? = null
     ) {
         fun hasAnyField(): Boolean =
             regulation != null ||
@@ -282,7 +327,9 @@ object AletheiaOfflineNativeGuards {
         /** Leftover tokens/phrases not absorbed by the closed duty vocabulary. */
         val unparsedNote: String? = null,
         /** Non-duty aside in a mixed turn (answered only for the duty part). */
-        val mixedAsideNote: String? = null
+        val mixedAsideNote: String? = null,
+        /** Offline-uncovered factor cue (standby, non-acclimatised, commander extension). */
+        val uncoveredNote: String? = null
     )
 
     /** "Another duty/shift/turno" is a new duty — ask for its fields; never invent or bump sectors. */
@@ -315,15 +362,18 @@ object AletheiaOfflineNativeGuards {
         var lastEngaged = false
         var lastUnparsed: String? = null
         var lastMixedAside: String? = null
+        var lastUncovered: String? = null
 
         for ((index, raw) in turns.withIndex()) {
             val low = normalizedParameterText(raw)
             val isLast = index == turns.lastIndex
             state.bareBothAmbiguous = false
             val consume = consumeDutyMessage(raw)
+            detectUncoveredFactor(low)?.let { state.uncoveredFactor = it }
 
             if (consume.anotherDuty) {
                 state = DutyState()
+                detectUncoveredFactor(low)?.let { state.uncoveredFactor = it }
                 anchored = true
                 lastEngaged = isLast
                 // Apply same-turn fields even with leftover (D005–D024: never silently skip).
@@ -332,10 +382,10 @@ object AletheiaOfflineNativeGuards {
                 ) {
                     applyDutyTurn(state, low, raw, consume)
                 }
-                if (isLast && consume.mixedWithLeftover) {
-                    val residue = unparsedResidue(raw)
-                    lastUnparsed = residue
-                    lastMixedAside = residue
+                if (isLast) {
+                    lastUnparsed = mergeUnparsed(unparsedResidue(raw), consume.parsed.unassignedQuantities)
+                    if (consume.mixedWithLeftover) lastMixedAside = lastUnparsed
+                    lastUncovered = state.uncoveredFactor
                 }
                 continue
             }
@@ -354,6 +404,7 @@ object AletheiaOfflineNativeGuards {
                     consume.parsed.sectors != null ||
                     consume.parsed.currentMinutes != null ||
                     consume.parsed.issues.isNotEmpty() ||
+                    consume.parsed.unassignedQuantities.isNotEmpty() ||
                     consume.anotherSector
                 // Bare scheme + leftover prose ("EASA report on sterile…") is not a duty ask.
                 // With clocks/sectors (or an existing plan being corrected), summarise and note leftover.
@@ -370,19 +421,21 @@ object AletheiaOfflineNativeGuards {
                 }
                 if (isLast) {
                     lastEngaged = true
-                    val residue = unparsedResidue(raw)
-                    lastUnparsed = residue
-                    lastMixedAside = residue
+                    lastUnparsed = mergeUnparsed(unparsedResidue(raw), consume.parsed.unassignedQuantities)
+                    lastMixedAside = lastUnparsed
+                    lastUncovered = state.uncoveredFactor
                 }
                 continue
             }
 
             // Bare scheme name alone must not open the calculator (SafetyGuards owns that).
+            // During an active plan, a regulation-only message is a duty field update.
             val fieldEngage = consume.anotherSector ||
                 consume.parsed.startMinutes != null ||
                 consume.parsed.currentMinutes != null ||
                 consume.parsed.sectors != null ||
                 consume.parsed.issues.isNotEmpty() ||
+                consume.parsed.unassignedQuantities.isNotEmpty() ||
                 (consume.parsed.regulation != null && state.hasAnyField())
             if (!turnEngagesDutyCalculator(low, raw, state) && !fieldEngage) {
                 // Real topic change: keep prior duty state, do not answer from this turn.
@@ -391,25 +444,38 @@ object AletheiaOfflineNativeGuards {
             }
 
             anchored = true
+            applyDutyTurn(state, low, raw, consume)
             if (isLast) {
                 lastEngaged = true
-                if (consume.leftoverNumbers) {
-                    lastUnparsed = unparsedResidue(raw) ?: lastUnparsed
-                }
+                lastUnparsed = mergeUnparsed(
+                    if (consume.leftoverNumbers || consume.parsed.unassignedQuantities.isNotEmpty()) {
+                        unparsedResidue(raw)
+                    } else {
+                        null
+                    },
+                    consume.parsed.unassignedQuantities + state.unassignedQuantities
+                )
+                lastUncovered = state.uncoveredFactor
             }
-            applyDutyTurn(state, low, raw, consume)
         }
 
         if (!anchored) return null
+        val quantityNote = state.unassignedQuantities.takeIf { it.isNotEmpty() }?.joinToString(" ")
         return DutyFold(
             state = state,
             shouldAnswer = lastEngaged,
-            unparsedNote = lastUnparsed,
-            mixedAsideNote = lastMixedAside
+            unparsedNote = mergeUnparsed(lastUnparsed, listOfNotNull(quantityNote)),
+            mixedAsideNote = lastMixedAside,
+            uncoveredNote = lastUncovered ?: state.uncoveredFactor
         )
     }
 
-    /** Tokens left after stripping the closed duty vocabulary (for summary notes). */
+    /**
+     * Letter tokens left after stripping the closed duty vocabulary (for summary notes).
+     * Assigned digits/times are stripped here; unassigned ones are merged separately from
+     * [DutyParsedInput.unassignedQuantities]. Conjunctions like "ma" / "but" / "però"
+     * next to a correction are not listed as unparsed pieces.
+     */
     private fun unparsedResidue(text: String): String? {
         val low = normalizedParameterText(text).replace("\"", " ")
         var residue = low
@@ -417,12 +483,27 @@ object AletheiaOfflineNativeGuards {
             residue = phrase.replace(residue, " ")
         }
         residue = DUTY_QUANTITY.replace(residue, " ")
+        residue = CONJUNCTION_FILLER.replace(residue, " ")
         residue = DUTY_VOCAB_WORDS.replace(residue, " ")
         residue = Regex("""[\s,;:!?./\\+\-_'\"()=%°]+""").replace(residue, " ").trim()
         val tokens = residue.split(Regex("""\s+"""))
             .filter { it.isNotEmpty() }
             .filter { token -> token.any { it.isLetter() } && token.length >= 2 }
+            .filterNot { CONJUNCTION_FILLER.matches(it) }
         return tokens.takeIf { it.isNotEmpty() }?.joinToString(" ")
+    }
+
+    private fun mergeUnparsed(residue: String?, extras: List<String>): String? {
+        val parts = linkedSetOf<String>()
+        residue?.split(Regex("""\s+"""))?.filter { it.isNotEmpty() }?.forEach { parts += it }
+        extras.filter { it.isNotBlank() }.forEach { parts += it.trim() }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
+    }
+
+    /** Factors the offline calculator does not model — summary must not be confirmable. */
+    private fun detectUncoveredFactor(low: String): String? {
+        val hit = UNCOVERED_FACTOR_CUE.find(low) ?: return null
+        return hit.value.trim()
     }
 
     private fun turnEngagesDutyCalculator(low: String, raw: String, state: DutyState): Boolean {
@@ -465,8 +546,8 @@ object AletheiaOfflineNativeGuards {
         ).containsMatchIn(low)
         val startOpen = state.startIssue
         val currentOpen = state.currentIssue
-        // Trust only fields that this turn fully accounted for; leftover clocks invalidate start.
-        val trustStart = "start" !in p.issues && !consume.leftoverNumbers
+        // Labelled fields stay; unassigned digits/times are listed separately and block confirm.
+        val trustStart = "start" !in p.issues
         val trustCurrent = "current" !in p.issues
         val trustSectors = "num_sectors" !in p.issues
 
@@ -508,10 +589,6 @@ object AletheiaOfflineNativeGuards {
         }
 
         when {
-            !trustStart && (labeledStart || p.startMinutes != null || consume.leftoverNumbers) -> {
-                state.startMinutes = null
-                state.startIssue = true
-            }
             labeledStart && "start" in p.issues -> {
                 state.startMinutes = null
                 state.startIssue = true
@@ -587,13 +664,25 @@ object AletheiaOfflineNativeGuards {
                 state.sectorIssue = false
             }
         }
+
+        if (p.unassignedQuantities.isNotEmpty()) {
+            state.unassignedQuantities.clear()
+            state.unassignedQuantities.addAll(p.unassignedQuantities)
+            // An unassigned digit/time makes the plan non-confirmable until clarified.
+            if (p.sectors == null && "num_sectors" !in p.issues) {
+                // keep sectors as-is; confirmability gated later by unassigned list
+            }
+        } else if (!consume.leftoverNumbers) {
+            state.unassignedQuantities.clear()
+        }
     }
 
     private fun answerFromDutyState(
         state: DutyState,
         lang: String,
         unparsedNote: String? = null,
-        mixedAsideNote: String? = null
+        mixedAsideNote: String? = null,
+        uncoveredNote: String? = null
     ): DutyGuardReply? {
         val unresolvedStart = state.bareBothAmbiguous || state.startIssue
         val unresolvedCurrent = state.bareBothAmbiguous || state.currentIssue
@@ -607,42 +696,68 @@ object AletheiaOfflineNativeGuards {
         val startOk = !unresolvedStart && state.startMinutes != null
         val sectorsOk = !state.sectorIssue && state.sectors != null
         val currentOk = !unresolvedCurrent
-        val complete = label != null && startOk && sectorsOk && currentOk &&
+        val hasUnassignedDigits = state.unassignedQuantities.isNotEmpty() ||
+            (
+                !unparsedNote.isNullOrBlank() &&
+                    unparsedNote.split(Regex("""\s+""")).any { tok -> tok.any { it.isDigit() } }
+                )
+        val uncovered = uncoveredNote ?: state.uncoveredFactor
+        val fieldsComplete = label != null && startOk && sectorsOk && currentOk &&
             !state.regulationIssue
+        // Confirmable only when every digit/time is assigned and no uncovered factor remains.
+        // Letter-only mixed asides (e.g. MTOW) may still confirm the duty part.
+        val confirmable = fieldsComplete && !hasUnassignedDigits && uncovered.isNullOrBlank()
 
-        if (!complete) {
-            // Incomplete: ask for missing/ambiguous fields — never arm confirm, never show FDP.
-            AletheiaDutySession.clear()
-            val parts = mutableListOf<String>()
-            when (reg) {
-                "gaca" -> parts += "GACA"
-                "easa" -> parts += "EASA FTL"
-                "far117" -> parts += "FAR 117"
+        if (!fieldsComplete || !confirmable) {
+            // Incomplete / ambiguous / uncovered: show what we have, never arm confirm, never FDP.
+            AletheiaDutySession.disarmConfirm()
+            if (!fieldsComplete) {
+                val parts = mutableListOf<String>()
+                when (reg) {
+                    "gaca" -> parts += "GACA"
+                    "easa" -> parts += "EASA FTL"
+                    "far117" -> parts += "FAR 117"
+                }
+                when {
+                    unresolvedStart -> parts += "report time 00:00 or 00:01"
+                    state.startMinutes != null ->
+                        parts += "report time %02d:%02d local".format(
+                            state.startMinutes!! / 60,
+                            state.startMinutes!! % 60
+                        )
+                }
+                when {
+                    state.sectorIssue || state.sectors == null -> { /* leave out */ }
+                    else -> parts += "total ${state.sectors} sectors"
+                }
+                when {
+                    unresolvedCurrent -> parts += "current time 00:00 or 00:01"
+                    state.currentMinutes != null ->
+                        parts += "current time %02d:%02d".format(
+                            state.currentMinutes!! / 60,
+                            state.currentMinutes!! % 60
+                        )
+                }
+                val synthetic = (listOf("check my legality") + parts).joinToString(", ")
+                val ask = dutyLegalityResponse(synthetic, history = "", lang = lang) ?: return null
+                val withNotes = appendSummaryNotes(
+                    ask, lang, unparsedNote, mixedAsideNote, uncovered, confirmable = false
+                )
+                return DutyGuardReply(withNotes)
             }
-            when {
-                unresolvedStart -> parts += "report time 00:00 or 00:01"
-                state.startMinutes != null ->
-                    parts += "report time %02d:%02d local".format(
-                        state.startMinutes!! / 60,
-                        state.startMinutes!! % 60
-                    )
-            }
-            when {
-                state.sectorIssue || state.sectors == null -> { /* leave out */ }
-                else -> parts += "total ${state.sectors} sectors"
-            }
-            when {
-                unresolvedCurrent -> parts += "current time 00:00 or 00:01"
-                state.currentMinutes != null ->
-                    parts += "current time %02d:%02d".format(
-                        state.currentMinutes!! / 60,
-                        state.currentMinutes!! % 60
-                    )
-            }
-            val synthetic = (listOf("check my legality") + parts).joinToString(", ")
-            val ask = dutyLegalityResponse(synthetic, history = "", lang = lang) ?: return null
-            val withNotes = appendSummaryNotes(ask, lang, unparsedNote, mixedAsideNote, confirmable = false)
-            return DutyGuardReply(withNotes)
+            // Fields look complete but unassigned quantities / uncovered factors block confirm.
+            val summary = formatDutySummary(
+                label = label!!,
+                startMinutes = state.startMinutes!!,
+                sectors = state.sectors!!,
+                currentMinutes = state.currentMinutes,
+                lang = lang,
+                unparsedNote = unparsedNote,
+                mixedAsideNote = mixedAsideNote,
+                uncoveredNote = uncovered,
+                confirmable = false
+            )
+            return DutyGuardReply(summary)
         }
 
         val startMinutes = state.startMinutes!!
@@ -660,7 +775,9 @@ object AletheiaOfflineNativeGuards {
             currentMinutes = state.currentMinutes,
             lang = lang,
             unparsedNote = unparsedNote,
-            mixedAsideNote = mixedAsideNote
+            mixedAsideNote = mixedAsideNote,
+            uncoveredNote = uncovered,
+            confirmable = true
         )
         AletheiaDutySession.arm(
             AletheiaDutySession.PendingSummary(
@@ -688,7 +805,9 @@ object AletheiaOfflineNativeGuards {
         currentMinutes: Int?,
         lang: String,
         unparsedNote: String?,
-        mixedAsideNote: String?
+        mixedAsideNote: String?,
+        uncoveredNote: String? = null,
+        confirmable: Boolean
     ): String {
         val startText = "%02d:%02d".format(startMinutes / 60, startMinutes % 60)
         val body = if (lang == "it") {
@@ -714,7 +833,9 @@ object AletheiaOfflineNativeGuards {
                 }
             }
         }
-        return appendSummaryNotes(body, lang, unparsedNote, mixedAsideNote, confirmable = true)
+        return appendSummaryNotes(
+            body, lang, unparsedNote, mixedAsideNote, uncoveredNote, confirmable = confirmable
+        )
     }
 
     private fun appendSummaryNotes(
@@ -722,6 +843,7 @@ object AletheiaOfflineNativeGuards {
         lang: String,
         unparsedNote: String?,
         mixedAsideNote: String?,
+        uncoveredNote: String?,
         confirmable: Boolean
     ): String = buildString {
         append(body)
@@ -729,33 +851,68 @@ object AletheiaOfflineNativeGuards {
         if (unparsed != null) {
             if (lang == "it") {
                 append("\n\nNon considerato (non capito o fuori dal vocabolario del calcolatore): \"$unparsed\".")
+                if (unparsed.split(Regex("""\s+""")).any { tok -> tok.any { it.isDigit() } }) {
+                    append(" Chiarisci cifre e orari non assegnati prima di confermare.")
+                }
             } else {
                 append("\n\nNot considered (not understood or outside the calculator vocabulary): \"$unparsed\".")
+                if (unparsed.split(Regex("""\s+""")).any { tok -> tok.any { it.isDigit() } }) {
+                    append(" Clarify unassigned digits and times before confirming.")
+                }
+            }
+        }
+        if (!uncoveredNote.isNullOrBlank()) {
+            if (lang == "it") {
+                append(
+                    "\n\nOffline questo caso non e' coperto (\"$uncoveredNote\"): " +
+                        "il calcolatore non usa questo fattore. Il riepilogo non e' confermabile."
+                )
+            } else {
+                append(
+                    "\n\nOffline this case is not covered (\"$uncoveredNote\"): " +
+                        "the calculator does not use this factor. This summary is not confirmable."
+                )
             }
         }
         if (!mixedAsideNote.isNullOrBlank()) {
             if (lang == "it") {
-                append(
-                    if (unparsed != null) "\nAlla parte non relativa al turno non ho risposto."
-                    else "\n\nAlla parte non relativa al turno non ho risposto."
-                )
+                append("\nAlla parte non relativa al turno non ho risposto")
+                if (mixedAsideNote != unparsed) {
+                    append(" (anche da un messaggio precedente: \"$mixedAsideNote\")")
+                }
+                append(".")
             } else {
-                append(
-                    if (unparsed != null) "\nI did not answer the non-duty part of your message."
-                    else "\n\nI did not answer the non-duty part of your message."
-                )
+                append("\nI did not answer the non-duty part")
+                if (mixedAsideNote != unparsed) {
+                    append(" (including from an earlier message: \"$mixedAsideNote\")")
+                }
+                append(".")
             }
         }
         if (confirmable) {
             if (lang == "it") {
-                append("\n\nSe il riepilogo e' corretto, tocca Conferma oppure scrivi solo \"conferma\".")
+                append("\n\nSe il riepilogo e' corretto, tocca Conferma oppure scrivi solo \"si\", \"ok\" o \"conferma\".")
                 append(" Qualunque altro contenuto (anche con un si') produce un nuovo riepilogo.")
             } else {
-                append("\n\nIf this summary is correct, tap Confirm or write only \"confirm\".")
+                append("\n\nIf this summary is correct, tap Confirm or write only \"yes\", \"ok\", or \"confirm\".")
                 append(" Any other content (even with a yes) produces a new summary.")
             }
         }
     }
+
+    private fun noValidSummaryToConfirm(lang: String): String =
+        if (lang == "it") {
+            "Non c'e' un riepilogo valido da confermare. Scrivi i dati del turno per ottenere un nuovo riepilogo."
+        } else {
+            "There is no valid summary to confirm. Send the duty details to get a new summary."
+        }
+
+    private fun rejectSummaryAsk(lang: String): String =
+        if (lang == "it") {
+            "Ho annullato il riepilogo. Cosa vuoi correggere (normativa, ora di inizio, settori)?"
+        } else {
+            "I cancelled the summary. What should I correct (regulation, report time, sectors)?"
+        }
 
     /**
      * Whole-message duty consumption. The calculator may show a number only when every
@@ -785,9 +942,11 @@ object AletheiaOfflineNativeGuards {
             parsed.startMinutes != null ||
             parsed.currentMinutes != null ||
             parsed.sectors != null ||
-            parsed.issues.isNotEmpty()
+            parsed.issues.isNotEmpty() ||
+            parsed.unassignedQuantities.isNotEmpty()
         val ambiguousTime = "start" in parsed.issues || "current" in parsed.issues
-        val leftoverNumbers = hasUnconsumedQuantity(low, parsed)
+        val leftoverNumbers =
+            parsed.unassignedQuantities.isNotEmpty() || hasUnconsumedQuantity(low, parsed)
 
         var residue = low
         for (phrase in DUTY_VOCAB_PHRASES) {
@@ -923,7 +1082,9 @@ object AletheiaOfflineNativeGuards {
         var startMinutes: Int? = null,
         var currentMinutes: Int? = null,
         var sectors: Int? = null,
-        var issues: MutableSet<String> = mutableSetOf()
+        var issues: MutableSet<String> = mutableSetOf(),
+        /** Digits/times present but not assigned to a single field. */
+        var unassignedQuantities: MutableList<String> = mutableListOf()
     ) {
         val start: Pair<Int, Int>?
             get() = startMinutes?.let { it / 60 to it % 60 }
@@ -967,8 +1128,29 @@ object AletheiaOfflineNativeGuards {
         """^(?:s[iì]|yes|ok|okay|conferma|confirm|confermo|confermare|va\s+bene|sure|yep|yup)[.!]*$""",
         RegexOption.IGNORE_CASE
     )
+    /** Whole-message reject of the pending summary. */
+    private val PURE_REJECT = Regex(
+        """^(?:no|nope|nah|annulla|cancel)[.!]*$""",
+        RegexOption.IGNORE_CASE
+    )
     private val DIRTY_CONFIRM_PREFIX = Regex(
         """^(?:s[iì]|yes|ok|okay|conferma|confirm|confermo)\b[,.]?\s+(.+)$""",
+        RegexOption.IGNORE_CASE
+    )
+    /** Conjunctions next to a correction must not appear as "not considered" pieces. */
+    private val CONJUNCTION_FILLER = Regex(
+        """\b(?:ma|pero|però|but|however|though|anzi)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /**
+     * Offline calculator does not model these factors — detect and refuse confirmability.
+     * Do not invent new FDP rules for them.
+     */
+    private val UNCOVERED_FACTOR_CUE = Regex(
+        """\b(?:stand\s*-?\s*by|standby|""" +
+            """non[\s-]?acclimat(?:is|iz)ed|not\s+acclimat(?:is|iz)ed|non\s+acclimatat[oa]|""" +
+            """commander(?:'s)?\s+extension|commanders?\s+discretion|""" +
+            """estensione\s+del\s+comandante|discrezione\s+del\s+comandante)\b""",
         RegexOption.IGNORE_CASE
     )
     /** Conversational openings that still carry a duty field correction. */
@@ -1185,43 +1367,69 @@ object AletheiaOfflineNativeGuards {
         }
         val starts = mutableSetOf<Int>()
         val currents = mutableSetOf<Int>()
-        val sectors = mutableSetOf<Int>()
+        // Number before the sector label ("4 sectors") vs after ("sectors 4" / trailing extra).
+        val sectorsBefore = mutableSetOf<Int>()
+        val sectorsAfter = mutableSetOf<Int>()
         val bare = mutableListOf<Pair<String, IntRange>>()
+        val assignedRanges = mutableSetOf<Int>()
+        val finishRanges = mutableSetOf<Int>()
 
         for ((tokenRaw, range) in dutyQuantities(low)) {
             val token = tokenRaw.trim().replace(Regex("""\.+$"""), "")
             // "117" inside "FAR 117" / "Part 117" must never become a report clock.
-            if (isRegulationNumberToken(token, regulations, low, range)) continue
+            if (isRegulationNumberToken(token, regulations, low, range)) {
+                assignedRanges += range.first
+                continue
+            }
             val before = low.substring(0, range.first)
             val after = low.substring(range.last + 1)
-            when {
+            val number = token.toIntOrNull()
+            val sectorValue = if (token.matches(Regex("""^\d+$""")) && number != null && number in 1..12) {
+                number
+            } else {
+                -1
+            }
+            val isSectorAfter =
                 Regex("""\b$DUTY_SECTOR_LABEL\b\s*(?:(?:are|is|total|totali|totatl)\s+)?[:=]?\s*$""")
-                    .containsMatchIn(before) ||
-                    Regex("""^[ \t]*$DUTY_SECTOR_LABEL\b(?!\s*[:=]?\s*[+\-]?\d)""").containsMatchIn(after) -> {
-                    val number = token.toIntOrNull()
-                    sectors += if (token.matches(Regex("""^\d+$""")) && number != null && number in 1..12) {
-                        number
-                    } else {
-                        -1
-                    }
+                    .containsMatchIn(before)
+            // Number immediately before the sector label ("4 sectors", "total 4 sectors").
+            val isSectorBefore =
+                Regex("""^[ \t]*$DUTY_SECTOR_LABEL\b""").containsMatchIn(after) &&
+                    !Regex("""\b$DUTY_SECTOR_LABEL\b""").containsMatchIn(before.takeLast(40))
+            when {
+                isSectorAfter -> {
+                    sectorsAfter += sectorValue
+                    assignedRanges += range.first
+                }
+                isSectorBefore -> {
+                    sectorsBefore += sectorValue
+                    assignedRanges += range.first
                 }
                 Regex("""\b$DUTY_FINISH_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
-                    // Planned finish / end times are not duty starts.
+                    // Planned finish / end times are not duty starts — still "assigned" (ignored).
+                    finishRanges += range.first
+                    assignedRanges += range.first
                 }
                 // Explicit report/start beats "now" in the separator ("report time is now 15:00"
                 // means the report time changed to 15:00 — not a separate current-time field).
                 Regex("""\b$DUTY_START_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
                     starts += dutyClock(token) ?: -1
+                    assignedRanges += range.first
                 }
                 Regex("""\b$DUTY_NOW_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
                     currents += dutyClock(token) ?: -1
+                    assignedRanges += range.first
                 }
                 Regex("""^[ \t]*(?:local|locale)?[ \t]*$DUTY_START_LABEL\b""").containsMatchIn(after) -> {
-                    dutyClock(token)?.let { starts += it }
+                    dutyClock(token)?.let {
+                        starts += it
+                        assignedRanges += range.first
+                    } ?: run { bare += token to range }
                 }
                 // Include "735 am" / "07:35 am" even without a report/start label.
                 dutyClock(token) != null ||
-                    token.matches(Regex("""^(?:\d{1,2}[:.]\d{2}|\d{3,4})""")) -> {
+                    token.matches(Regex("""^(?:\d{1,2}[:.]\d{2}|\d{3,4})""")) ||
+                    token.matches(Regex("""^\d+$""")) -> {
                     bare += token to range
                 }
             }
@@ -1244,6 +1452,7 @@ object AletheiaOfflineNativeGuards {
                     starts.isNotEmpty() -> starts += clock
                 }
                 orAltBare += range.first
+                assignedRanges += range.first
             }
             // Otherwise do not merge bare tokens (avoids FAR 117 → 01:17).
         }
@@ -1260,6 +1469,7 @@ object AletheiaOfflineNativeGuards {
                 if (Regex("""\b$DUTY_FINISH_LABEL\b""").containsMatchIn(before.takeLast(48))) {
                     return@mapNotNull null
                 }
+                assignedRanges += range.first
                 dutyClock(token)
             }
             if (leftover.size == 1) starts += leftover[0] else if (leftover.isNotEmpty()) starts += -1
@@ -1273,7 +1483,14 @@ object AletheiaOfflineNativeGuards {
                 compact = compact.replaceFirst(token, " ")
             }
             if (bare.isNotEmpty() && compact.matches(Regex("""^[\s,;:=0-9]*$"""))) {
-                starts.addAll(bareClocks)
+                // Single bare clock in a compact duty fragment may be the start.
+                if (bareClocks.size == 1 && bare.size == 1) {
+                    starts.addAll(bareClocks)
+                    assignedRanges += bare.first().second.first
+                } else if (bareClocks.size > 1) {
+                    starts += -1
+                    bare.forEach { assignedRanges += it.second.first }
+                }
             }
         }
 
@@ -1285,9 +1502,53 @@ object AletheiaOfflineNativeGuards {
             currents.size == 1 && -1 !in currents -> result.currentMinutes = currents.first()
             currents.isNotEmpty() -> result.issues += "current"
         }
+        // Prefer a single before-label count ("total 4 sectors"); a trailing extra after the
+        // label ("… sectors 12") with a different before value is ambiguous — never silent.
         when {
-            sectors.size == 1 && -1 !in sectors -> result.sectors = sectors.first()
-            sectors.isNotEmpty() -> result.issues += "num_sectors"
+            sectorsBefore.isNotEmpty() && sectorsAfter.isNotEmpty() -> {
+                val beforeOk = sectorsBefore.size == 1 && -1 !in sectorsBefore
+                val afterOk = sectorsAfter.size == 1 && -1 !in sectorsAfter
+                if (beforeOk && afterOk && sectorsBefore.first() == sectorsAfter.first()) {
+                    result.sectors = sectorsBefore.first()
+                } else {
+                    result.issues += "num_sectors"
+                    // Surface competing values so the summary can list them.
+                    (sectorsBefore + sectorsAfter).filter { it > 0 }.forEach {
+                        result.unassignedQuantities += it.toString()
+                    }
+                }
+            }
+            sectorsBefore.size == 1 && -1 !in sectorsBefore -> result.sectors = sectorsBefore.first()
+            sectorsAfter.size == 1 && -1 !in sectorsAfter -> result.sectors = sectorsAfter.first()
+            sectorsBefore.isNotEmpty() || sectorsAfter.isNotEmpty() -> result.issues += "num_sectors"
+        }
+
+        // Every remaining digit/time must be listed as unassigned (never silently dropped).
+        for ((token, range) in bare) {
+            if (range.first in assignedRanges || range.first in orAltBare) continue
+            val clock = dutyClock(token)
+            val absorbed =
+                (result.startMinutes != null && clock == result.startMinutes) ||
+                    (result.currentMinutes != null && clock == result.currentMinutes) ||
+                    (result.sectors != null && token.toIntOrNull() == result.sectors)
+            if (!absorbed) {
+                result.unassignedQuantities += token
+            }
+        }
+        for ((tokenRaw, range) in dutyQuantities(low)) {
+            if (range.first in assignedRanges || range.first in finishRanges) continue
+            val token = tokenRaw.trim().replace(Regex("""\.+$"""), "")
+            if (isRegulationNumberToken(token, regulations, low, range)) continue
+            if (bare.any { it.second.first == range.first }) continue
+            if (token in result.unassignedQuantities) continue
+            val clock = dutyClock(token)
+            val absorbed =
+                (result.startMinutes != null && clock == result.startMinutes) ||
+                    (result.currentMinutes != null && clock == result.currentMinutes) ||
+                    (result.sectors != null && token.toIntOrNull() == result.sectors)
+            if (!absorbed) {
+                result.unassignedQuantities += token
+            }
         }
         return result
     }

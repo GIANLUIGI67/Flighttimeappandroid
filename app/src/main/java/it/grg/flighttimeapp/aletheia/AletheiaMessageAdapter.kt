@@ -105,7 +105,12 @@ class AletheiaMessageAdapter(
                 badge.visibility = View.GONE
             }
 
-            val showConfirm = !isUser && msg.awaitingDutyConfirm && onDutyConfirm != null
+            // Bind to the fingerprint of THIS summary — stale / superseded / calculated rows hide it.
+            val showConfirm = !isUser &&
+                msg.awaitingDutyConfirm &&
+                !msg.dutySummaryFingerprint.isNullOrBlank() &&
+                AletheiaDutySession.isArmedFingerprint(msg.dutySummaryFingerprint) &&
+                onDutyConfirm != null
             dutyConfirm.visibility = if (showConfirm) View.VISIBLE else View.GONE
             dutyConfirm.setOnClickListener {
                 if (showConfirm) onDutyConfirm?.invoke(msg)

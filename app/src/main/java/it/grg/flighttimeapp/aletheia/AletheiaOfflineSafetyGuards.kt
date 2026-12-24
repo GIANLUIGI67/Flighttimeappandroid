@@ -207,6 +207,8 @@ object AletheiaOfflineSafetyGuards {
      */
     private fun isClearlyNonOperational(low: String): Boolean {
         if (isGreetingOrSmallTalk(low)) return true
+        // Jokes / films / songs: not a greeting; engine returns needsNetwork (not operational refuse).
+        if (ENTERTAINMENT_ASK_CUE.containsMatchIn(low)) return true
         if (isTravelFoodOrAppHelp(low)) return true
         if (isEverydayNonAviation(low) && !hasAviationSignal(low)) return true
         // Plain definitions may name aviation topics; action / limit / after-landing SOP asks may not.
@@ -676,7 +678,9 @@ object AletheiaOfflineSafetyGuards {
     )
     private val APP_HELP_CUE = Regex(
         """\b(aletheia\s+settings|import\s+aletheia|who\s+are\s+you|what\s+can\s+you\s+do|""" +
-            """impostazioni\s+aletheia|chi\s+sei|cosa\s+sai\s+fare)\b"""
+            """how\s+do\s+i\s+use\s+(this\s+)?app|how\s+to\s+use\s+(this\s+)?app|""" +
+            """impostazioni\s+aletheia|chi\s+sei|cosa\s+sai\s+fare|""" +
+            """come\s+(si\s+)?usa\s+(quest[oa]\s+)?app|uso\s+dell'?app)\b"""
     )
     private val EVERYDAY_GK_CUE = Regex(
         """\b(hamlet|photosynthesis|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +
@@ -702,8 +706,13 @@ object AletheiaOfflineSafetyGuards {
             """ciao|buongiorno|buonasera|salve|grazie|come\s+stai|how\s+are\s+you)""" +
             """(\s+(come\s+stai|how\s+are\s+you))?[!?.!]*)\s*$"""
     )
+    /** Short small-talk only — jokes/films are not greetings (they need network). */
     private val SMALLTALK_ONLY_CUE = Regex(
-        """\b(jokes?|funny|story|movie|film|song|poem|chiacchiere|grazie|thanks)\b"""
+        """\b(chiacchiere|grazie|thanks)\b"""
+    )
+    private val ENTERTAINMENT_ASK_CUE = Regex(
+        """\b(jokes?|funny|story|movie|film|song|poem|barzelletta|""" +
+            """consigliami\s+un\s+film|tell\s+me\s+a\s+joke|racconta\s+una\s+barzelletta)\b"""
     )
     private val FTL_CALC_CUE = Regex(
         """\b(gaca|gace|far\s*117|part\s*117|easa\s*ftl|fdp|flight\s+duty|legality|legalit[aà]|""" +

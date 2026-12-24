@@ -199,7 +199,54 @@ class AletheiaRepository(
             trainingConsent = prefs.trainingConsentGranted,
             engine = reply.engine,
             modelVerified = reply.modelVerified,
-            awaitingDutyConfirm = reply.awaitingDutyConfirm
+            awaitingDutyConfirm = reply.awaitingDutyConfirm,
+            dutySummaryFingerprint = reply.dutySummaryFingerprint
+        )
+    }
+
+    /**
+     * Local duty confirm by fingerprint. Never routes to Online chat even if the network
+     * returned — Confirm UI and pure-confirm text with an armed summary stay offline.
+     */
+    suspend fun confirmDutyOffline(fingerprint: String): AletheiaChatResult {
+        if (!prefs.consentAnswered) throw AletheiaError.ConsentRequired()
+        val clearGen = dataClearGeneration
+        val locale = locale()
+        val token = AletheiaOfflineNativeGuards.confirmToken(locale)
+        val hit = AletheiaOfflineNativeGuards.confirmArmedSummary(locale, fingerprint)
+        val reply = AletheiaEngineReply(
+            text = hit.text,
+            source = AletheiaSource.OFFLINE,
+            engine = AletheiaEngine.DETERMINISTIC,
+            awaitingDutyConfirm = hit.awaitingConfirm,
+            dutySummaryFingerprint = hit.fingerprint
+        )
+        val messageId = newId()
+        if (clearGen == dataClearGeneration) {
+            queueTurn(messageId, token, reply.text, reply.source.logMode, locale, reply.engine)
+            if (hasNetwork()) {
+                runCatching {
+                    ensureConsentSyncedIfNeeded()
+                    outbox.flush(backend, currentUid())
+                }
+            }
+        }
+        return AletheiaChatResult(
+            messageId = messageId,
+            answer = reply.text,
+            brand = AletheiaFeature.BRAND,
+            source = reply.source,
+            route = "offline_local",
+            remainingDaily = prefs.cachedDailyRemaining,
+            remainingHaiku = prefs.cachedHaikuRemaining,
+            creditsRemaining = prefs.cachedCreditsRemaining,
+            dailyUsed = prefs.lastDailyUsed,
+            dailyLimit = prefs.cachedDailyLimit,
+            trainingConsent = prefs.trainingConsentGranted,
+            engine = reply.engine,
+            modelVerified = reply.modelVerified,
+            awaitingDutyConfirm = reply.awaitingDutyConfirm,
+            dutySummaryFingerprint = reply.dutySummaryFingerprint
         )
     }
 
