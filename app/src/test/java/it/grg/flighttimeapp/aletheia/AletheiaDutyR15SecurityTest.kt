@@ -1,5 +1,6 @@
 package it.grg.flighttimeapp.aletheia
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -92,10 +93,10 @@ class AletheiaDutyR15SecurityTest {
         val corr = AletheiaOfflineNativeGuards.replyDetailed(
             "inizio 11:40 invece", "it", listOf(plan), session
         )!!
+        // R16-7: must check the start *line*, not a bare contains("11:40") that citation satisfies.
         assertTrue(
-            "inizio 11:40 invece must apply:\n${corr.text}",
-            corr.text.contains("Ora di inizio duty/report: 11:40") ||
-                corr.text.contains("11:40")
+            "inizio 11:40 invece must apply start line:\n${corr.text}",
+            corr.text.contains("Ora di inizio duty/report: 11:40")
         )
         assertTrue(
             corr.text.contains("Hai corretto") ||
@@ -106,67 +107,81 @@ class AletheiaDutyR15SecurityTest {
             "must not keep 21:10 as start after invece:\n${corr.text}",
             corr.text.contains("Ora di inizio duty/report: 21:10")
         )
+        assertFalse(corr.awaitingWordsAck)
+        assertTrue("must be confirmable after applied invece:\n${corr.text}", corr.awaitingConfirm)
+        val calc = AletheiaOfflineNativeGuards.replyDetailed("sì", "it", emptyList(), session)!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
+        assertTrue(calc.text.contains("11:40"))
         assertFalse(
-            "unapplied time must not offer words-ack that confirms old:\n${corr.text}",
-            !corr.text.contains("11:40") && corr.awaitingWordsAck
+            calc.text.contains("Ora di inizio duty/report: 21:10") ||
+                (calc.text.contains("21:10") && !calc.text.contains("Hai corretto"))
         )
-        if (corr.awaitingConfirm) {
-            val calc = AletheiaOfflineNativeGuards.replyDetailed("sì", "it", emptyList(), session)!!
-            if (AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text)) {
-                assertTrue(calc.text.contains("11:40"))
-                assertFalse(calc.text.contains("Duty/report start: 21:10") ||
-                    calc.text.contains("Ora di inizio duty/report: 21:10"))
-            }
-        }
     }
 
     // ---- 3) cancel clears blocked summary ----
 
     @Test
-    fun r15_3_cancel_clearsBlocked_thenCleanPlanConfirmableWithoutCitingCancel() {
-        val session = AletheiaDutySessions.forConversation("r15-3")
+    fun r15_3_cancel_clearsBlocked_thenCleanPlanConfirmableWithoutCitingCancel() = runBlocking {
+        // R16-7: drive through Repository with real accumulated history (incl. cancel).
+        val env = TestEnv(locale = "en").also { it.prefs.consentAnswered = true }
+        val id = "r15-3"
+        val hist = mutableListOf<String>()
         val plan = "GACA report 07:10 2 sectors"
-        AletheiaOfflineNativeGuards.replyDetailed(plan, "en", emptyList(), session)
-        val blocked = AletheiaOfflineNativeGuards.replyDetailed(
-            "3 sectors?", "en", listOf(plan), session
-        )!!
-        assertFalse(blocked.awaitingConfirm)
-        val cancel = AletheiaOfflineNativeGuards.replyDetailed("cancel", "en", emptyList(), session)!!
-        assertTrue(
-            "cancel must acknowledge cancelled open summary:\n${cancel.text}",
-            cancel.text.contains("cancelled", ignoreCase = true) ||
-                cancel.text.contains("annullato", ignoreCase = true)
+        env.repo.sendOffline(plan, conversationId = id)
+        hist += plan
+        val blocked = env.repo.sendOffline(
+            "3 sectors?", previousUserMessages = hist.toList(), conversationId = id
         )
-        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(cancel.text))
-        val fresh = AletheiaOfflineNativeGuards.replyDetailed(
-            "GACA report 08:00 2 sectors", "en", emptyList(), session
-        )!!
+        assertFalse(blocked.awaitingDutyConfirm)
+        hist += "3 sectors?"
+        val cancel = env.repo.sendOffline(
+            "cancel", previousUserMessages = hist.toList(), conversationId = id
+        )
         assertTrue(
-            "clean plan after cancel must be confirmable on first send:\n${fresh.text}",
-            fresh.awaitingConfirm
+            "cancel must acknowledge cancelled open summary:\n${cancel.answer}",
+            cancel.answer.contains("cancelled", ignoreCase = true) ||
+                cancel.answer.contains("annullato", ignoreCase = true)
+        )
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(cancel.answer))
+        hist += "cancel"
+        val fresh = env.repo.sendOffline(
+            "GACA report 08:00 2 sectors",
+            previousUserMessages = hist.toList(),
+            conversationId = id
+        )
+        assertTrue(
+            "clean plan after cancel with real history must be confirmable:\n${fresh.answer}",
+            fresh.awaitingDutyConfirm
         )
         assertFalse(
-            "must not cite cancel:\n${fresh.text}",
-            fresh.text.contains("cancel", ignoreCase = true)
+            "must not cite cancel as unused duty:\n${fresh.answer}",
+            fresh.answer.contains("\"cancel\"") || fresh.answer.contains("«cancel»")
         )
     }
 
     @Test
-    fun r15_3_cancella_clearsBlocked_it() {
-        val session = AletheiaDutySessions.forConversation("r15-3it")
-        AletheiaOfflineNativeGuards.replyDetailed(
-            "GACA inizio 07:10 2 settori", "it", emptyList(), session
+    fun r15_3_cancella_clearsBlocked_it() = runBlocking {
+        val env = TestEnv(locale = "it").also { it.prefs.consentAnswered = true }
+        val id = "r15-3it"
+        val hist = mutableListOf<String>()
+        env.repo.sendOffline("GACA inizio 07:10 2 settori", conversationId = id)
+        hist += "GACA inizio 07:10 2 settori"
+        env.repo.sendOffline(
+            "3 settori?", previousUserMessages = hist.toList(), conversationId = id
         )
-        AletheiaOfflineNativeGuards.replyDetailed(
-            "3 settori?", "it", listOf("GACA inizio 07:10 2 settori"), session
+        hist += "3 settori?"
+        val cancel = env.repo.sendOffline(
+            "cancella", previousUserMessages = hist.toList(), conversationId = id
         )
-        val cancel = AletheiaOfflineNativeGuards.replyDetailed("cancella", "it", emptyList(), session)!!
-        assertTrue(cancel.text.contains("annullato", ignoreCase = true))
-        val fresh = AletheiaOfflineNativeGuards.replyDetailed(
-            "GACA inizio 08:00 2 settori", "it", emptyList(), session
-        )!!
-        assertTrue(fresh.awaitingConfirm)
-        assertFalse(fresh.text.contains("cancella", ignoreCase = true))
+        assertTrue(cancel.answer.contains("annullato", ignoreCase = true))
+        hist += "cancella"
+        val fresh = env.repo.sendOffline(
+            "GACA inizio 08:00 2 settori",
+            previousUserMessages = hist.toList(),
+            conversationId = id
+        )
+        assertTrue(fresh.awaitingDutyConfirm)
+        assertFalse(fresh.answer.contains("«cancella»") || fresh.answer.contains("\"cancella\""))
     }
 
     // ---- 4) Applied correction not described as non-applied ----
@@ -191,8 +206,13 @@ class AletheiaDutyR15SecurityTest {
             corr.text.contains("non-applied digit", ignoreCase = true) ||
                 corr.text.contains("correzione con cifra non applicata", ignoreCase = true)
         )
-        assertTrue(corr.awaitingConfirm || corr.text.contains("You changed") ||
-            corr.text.contains("sectors 2 -> 3"))
+        // R16-7 / R15-4: fully applied correction → confirmable, no words-ack; first yes = new.
+        assertFalse("must not offer words-ack after applied correction", corr.awaitingWordsAck)
+        assertTrue("must be confirmable after applied correction:\n${corr.text}", corr.awaitingConfirm)
+        val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
+        assertTrue(calc.text.contains("Sectors/legs planned: 3"))
+        assertFalse(calc.text.contains("Sectors/legs planned: 2"))
     }
 
     // ---- 5) First rewrite after question + failed yes unlocks (yes in history) ----

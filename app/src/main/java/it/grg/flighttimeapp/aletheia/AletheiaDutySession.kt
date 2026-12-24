@@ -213,7 +213,8 @@ class AletheiaDutySession {
         pending = null
         wordsAckFingerprint = null
         wordsAckSummary = null
-        ignorePriorDutyHistory = false
+        // R16-5: cancel closes the turn — do not rebuild pre-cancel history into the next plan.
+        ignorePriorDutyHistory = reason == ClearReason.PURE_REJECT
         unansweredAsideNote = null
         priorUnassignedNote = null
         priorUnassignedCited = false

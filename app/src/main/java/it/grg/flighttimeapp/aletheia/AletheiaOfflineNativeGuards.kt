@@ -659,6 +659,25 @@ object AletheiaOfflineNativeGuards {
                 continue
             }
 
+            // R16-2: «ancora un solo settore» is ambiguous — cite whole, never apply, keep
+            // the open summary with a rewrite exit (do not drop the reply).
+            if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low)) {
+                session.rememberPriorUnusedMessage(raw)
+                session.recordPilotMessage(raw, AletheiaDutySession.MessageUseOutcome.UNUSED)
+                persistDigitBearingTurn(session, raw, consume, state, isLast)
+                if (state.hasAnyField()) {
+                    anchored = true
+                    if (isLast) {
+                        lastEngaged = true
+                        lastUnparsed = mergeUnparsed(raw.trim(), consume.parsed.unassignedQuantities)
+                        lastMixedAside = raw.trim()
+                        lastUncovered = turnUncovered
+                    }
+                } else if (isLast) {
+                    lastEngaged = false
+                }
+                continue
+            }
             if (containsReligionCue(low) || isHoldoverAsk(low)) {
                 // R12-S3: whole other-topic message (incl. digits) must be cited later.
                 session.rememberPriorUnusedMessage(raw)
@@ -694,35 +713,12 @@ object AletheiaOfflineNativeGuards {
                         anchored = true
                         if (isLast) {
                             lastEngaged = true
-                            // R15: cite-whole leftovers (soft other-topic embedded duty,
-                            // uncertainty, questions) stay on the prior-unused register —
-                            // do not promote leftover prose to latest unrecognized pending
-                            // words (that would force a words-ack loop).
-                            val hasDutyFragment =
-                                consume.parsed.startMinutes != null ||
-                                    consume.parsed.sectors != null ||
-                                    consume.parsed.regulation != null ||
-                                    consume.anotherSector
-                            val softEmbedded =
-                                !sectorValueMustNotApply(raw, low) &&
-                                    !isDutyQuestionNotCourtesyPlan(low, consume) &&
-                                    hasDutyFragment
-                            val citeWholeOnly =
-                                hasDutyFragment &&
-                                    (
-                                        softEmbedded ||
-                                            sectorValueMustNotApply(raw, low) ||
-                                            isDutyQuestionNotCourtesyPlan(low, consume)
-                                        )
-                            lastUnparsed = if (citeWholeOnly) {
-                                consume.parsed.unassignedQuantities
-                                    .takeIf { it.isNotEmpty() }
-                                    ?.joinToString(" ")
-                            } else {
-                                mergeUnparsed(
-                                    unparsedResidue(raw), consume.parsed.unassignedQuantities
-                                )
-                            }
+                            // R16-3: unapplied duty-field-linked messages are cited whole and
+                            // must keep leftover / unassigned visible so the summary stays
+                            // non-confirmable (no silent yes on the old plan).
+                            lastUnparsed = mergeUnparsed(
+                                unparsedResidue(raw), consume.parsed.unassignedQuantities
+                            )
                             lastMixedAside = unparsedResidue(raw)
                             lastUncovered = turnUncovered
                         }
@@ -870,6 +866,9 @@ object AletheiaOfflineNativeGuards {
     private fun unparsedResidue(text: String): String? {
         val low = normalizeDutySurface(text)
         var residue = low
+        // R16-1/2: whole relative +1 phrases are consumed — never leave «extra» / «piu».
+        residue = ANOTHER_SECTOR.replace(residue, " ")
+        residue = AMBIGUOUS_ANCORA_SOLO_SECTOR.replace(residue, " ")
         for (phrase in DUTY_VOCAB_PHRASES) {
             residue = phrase.replace(residue, " ")
         }
@@ -928,29 +927,36 @@ object AletheiaOfflineNativeGuards {
         // Hyphens / slashes used as separators between clauses (not inside HH:MM).
         s = Regex("""\s+[-–—]\s+""").replace(s, " ")
         s = Regex("""\s+/\s+""").replace(s, " ")
-        // R9.4 / R14-7 / R15-1/9: number-words next to sector labels → digits
+        // R9.4 / R14-7 / R15-1/9 / R16-1: number-words next to sector labels → digits
         // ("three sectors", "single sector", "un settore", "un solo settore").
-        // Never rewrite when another/more/altro/ancora precedes — that stays relative +1.
-        val relativeBeforeNumberWord = Regex(
-            """\b(?:another|more|altro|altra|ancora|in\s+pi[uù])\b""",
-            RegexOption.IGNORE_CASE
-        )
+        // Never rewrite when an increment cue is on either side of the sector noun —
+        // that stays relative +1 ("one sector more", "un settore in più").
         s = Regex(
             """\b($NUMBER_WORD_ALT)(?:\s+(?:solo|only|singolo|singola))?\s+""" +
-                """(?=(?:sectors?|legs?|settor[ei]|tratt[ae])\b)""",
+                """(?=(?:sectors?|legs?|settor[ei]|tratt[ae]|flights?|voli?)\b)""",
             RegexOption.IGNORE_CASE
         ).replace(s) { m ->
             val before = s.substring(0, m.range.first).takeLast(48)
-            if (relativeBeforeNumberWord.containsMatchIn(before)) return@replace m.value
+            val afterEnd = (m.range.last + 1 + 48).coerceAtMost(s.length)
+            val after = s.substring(m.range.last + 1, afterEnd)
+            val near = "$before ${m.value} $after"
+            if (RELATIVE_INCREMENT_CUE.containsMatchIn(near)) return@replace m.value
+            if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(near)) return@replace m.value
             val n = NUMBER_WORDS[m.groupValues[1].lowercase()] ?: return@replace m.value
             "$n "
         }
+        // "sectors to four" / "settori a quattro" → "sectors 4" (to/a stripped for the walker).
         s = Regex(
-            """\b(?:sectors?|legs?|settor[ei]|tratt[ae])\s+($NUMBER_WORD_ALT)\b""",
+            """\b((?:sectors?|legs?|settor[ei]|tratt[ae]|flights?|voli?)\s+)(?:(?:to|a|ad)\s+)?($NUMBER_WORD_ALT)\b""",
             RegexOption.IGNORE_CASE
         ).replace(s) { m ->
-            val n = NUMBER_WORDS[m.groupValues[1].lowercase()] ?: return@replace m.value
-            m.value.replace(m.groupValues[1], n.toString())
+            val before = s.substring(0, m.range.first).takeLast(48)
+            val afterEnd = (m.range.last + 1 + 48).coerceAtMost(s.length)
+            val after = s.substring(m.range.last + 1, afterEnd)
+            val near = "$before ${m.value} $after"
+            if (RELATIVE_INCREMENT_CUE.containsMatchIn(near)) return@replace m.value
+            val n = NUMBER_WORDS[m.groupValues[2].lowercase()] ?: return@replace m.value
+            "${m.groupValues[1]}$n"
         }
         // R9.5: correction intros with a clear field are not pending words.
         s = CORRECTION_FIELD_INTRO.replace(s, " ")
@@ -975,7 +981,19 @@ object AletheiaOfflineNativeGuards {
     }
 
     private fun dutyFactorProseMatches(low: String): List<MatchResult> =
-        DUTY_FACTOR_PROSE.findAll(low).filterNot { isSectorCountPlannedLabel(low, it) }.toList()
+        DUTY_FACTOR_PROSE.findAll(low).filterNot {
+            isSectorCountPlannedLabel(low, it) || isRelativeIncrementFactorToken(low, it)
+        }.toList()
+
+    /**
+     * R16-1: «extra» / «more» inside a complete relative +1 cue are increment markers,
+     * not uncovered duty factors.
+     */
+    private fun isRelativeIncrementFactorToken(low: String, match: MatchResult): Boolean {
+        val token = match.value.lowercase()
+        if (token != "extra" && token != "more") return false
+        return ANOTHER_SECTOR.containsMatchIn(low)
+    }
 
     /** True when the text names a duty-factor family that must block (R7.1). */
     fun hasBlockingDutyFactorCue(prompt: String): Boolean {
@@ -994,12 +1012,21 @@ object AletheiaOfflineNativeGuards {
      */
     private fun isPrimarilyDutyInstruction(low: String, consume: DutyConsumeResult): Boolean {
         if (hasDeclaredUncertainty(low)) return false
+        if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low)) return false
         if (isDutyQuestionNotCourtesyPlan(low, consume)) return false
         if (consume.anotherDuty) return true
-        if (SECTOR_CORRECTION.containsMatchIn(low)) return true
+        // R16-6: match corrections on the number-word-normalized surface («set sectors to four»).
+        val surface = normalizeDutySurface(low)
+        if (SECTOR_CORRECTION.containsMatchIn(surface) || SECTOR_CORRECTION.containsMatchIn(low)) {
+            return true
+        }
         if (CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low)) return true
         // «wait, 3 sectors» / «aspetta, 3 settori» are valid corrections (R14).
-        if (WAIT_SECTOR_CORRECTION.containsMatchIn(low)) return true
+        if (WAIT_SECTOR_CORRECTION.containsMatchIn(surface) ||
+            WAIT_SECTOR_CORRECTION.containsMatchIn(low)
+        ) {
+            return true
+        }
         if (ANOTHER_SECTOR.containsMatchIn(low) && !low.contains('?')) return true
         val p = consume.parsed
         // Complete plan: always apply recognised fields; leftover prose is noted (D89),
@@ -1355,8 +1382,9 @@ object AletheiaOfflineNativeGuards {
             }
             return SectorApplyResult(changed = false, relativeIncrement = false)
         }
-        val labeledStart = Regex("""\b(?:$REPORT_CLOCK_CUE|report|start|inizio|duty\s+start)\b""")
-            .containsMatchIn(low) ||
+        val labeledStart = Regex(
+            """\b(?:$REPORT_CLOCK_CUE|report|start|inizio|duty\s+start|presentazione|presentation)\b"""
+        ).containsMatchIn(low) ||
             CONVERSATIONAL_REPORT_CUE.containsMatchIn(low)
         val labeledCurrent = Regex(
             """\b(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?=\s*[:=]?\s*\d))\b"""
@@ -2323,6 +2351,9 @@ object AletheiaOfflineNativeGuards {
         if (parseDutyInput(low).unassignedQuantities.isNotEmpty()) return true
         if (hasFtlSchemeOrDutyFields(low)) return true
         if (DAY_OR_DATE_WORD.containsMatchIn(low) && ANOTHER_SECTOR.containsMatchIn(low)) return true
+        // R16-2/3: ambiguous ancora / duty-field-linked quantity never soft-unlocks.
+        if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low)) return true
+        if (hasDutyFieldLinkedQuantity(low)) return true
         // R14-2 / R15: declared uncertainty with a digit/time needs rewrite-after-cite.
         if (hasDeclaredUncertainty(low) && Regex("""\d""").containsMatchIn(low)) return true
         // R13-D5 / R14-3/8: sector / another-sector questions need rewrite-after-cite
@@ -2351,6 +2382,27 @@ object AletheiaOfflineNativeGuards {
         // Lone digit or clock before a plan.
         if (Regex("""^\s*(?:\d{1,2}[:.]\d{2}|\d{1,4})\s*$""").matches(low.trim())) return true
         return false
+    }
+
+    /**
+     * R16-3: a duty field (sectors/report/inizio/regulation) linked to a digit, number-word,
+     * clock, or relative increment — when unapplied, stays under strict rewrite-after-cite.
+     */
+    private fun hasDutyFieldLinkedQuantity(low: String): Boolean {
+        val hasField = Regex(
+            """\b(?:sectors?|legs?|settor[ei]|tratt[ae]|flights?|voli?|report|inizio|start|""" +
+                """presentazione|presentation|gaca|gace|easa|far\s*117|far117|part\s*117)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+        if (!hasField) return false
+        if (Regex("""\d""").containsMatchIn(low)) return true
+        if (ANOTHER_SECTOR.containsMatchIn(low)) return true
+        if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low)) return true
+        return Regex(
+            """\b(?:$NUMBER_WORD_ALT)\b.{0,24}\b(?:sectors?|legs?|settor[ei]|tratt[ae]|flights?|voli?)\b""" +
+                """|\b(?:sectors?|legs?|settor[ei]|tratt[ae]|flights?|voli?)\b.{0,24}\b(?:$NUMBER_WORD_ALT)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
     }
 
     private fun formatDutySummary(
@@ -2584,7 +2636,8 @@ object AletheiaOfflineNativeGuards {
 
     internal fun consumeDutyMessage(text: String): DutyConsumeResult {
         val low = normalizedParameterText(text).replace("\"", " ")
-        val anotherSector = ANOTHER_SECTOR.containsMatchIn(low)
+        val surface = normalizeDutySurface(low)
+        val anotherSector = ANOTHER_SECTOR.containsMatchIn(low) || ANOTHER_SECTOR.containsMatchIn(surface)
         val anotherDuty = ANOTHER_DUTY.containsMatchIn(low) && !anotherSector
         val parsed = parseDutyInput(low)
         val hasApplyableFields = parsed.regulation != null ||
@@ -2597,7 +2650,10 @@ object AletheiaOfflineNativeGuards {
         val leftoverNumbers =
             parsed.unassignedQuantities.isNotEmpty() || hasUnconsumedQuantity(low, parsed)
 
-        var residue = low
+        // R16-1/2/6: leftover detection uses the number-word surface so «four»/«to» are consumed.
+        var residue = surface
+        residue = ANOTHER_SECTOR.replace(residue, " ")
+        residue = AMBIGUOUS_ANCORA_SOLO_SECTOR.replace(residue, " ")
         for (phrase in DUTY_VOCAB_PHRASES) {
             residue = phrase.replace(residue, " ")
         }
@@ -2615,6 +2671,8 @@ object AletheiaOfflineNativeGuards {
             .any { token -> token.any { it.isLetter() } && token.length >= 2 }
 
         val dutySignal = hasApplyableFields || anotherSector || anotherDuty ||
+            AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low) ||
+            SECTOR_CORRECTION.containsMatchIn(surface) ||
             DUTY_INTENT.containsMatchIn(low) || calculatorRequestDomain(text) == "duty"
         return DutyConsumeResult(
             anotherDuty = anotherDuty,
@@ -2637,8 +2695,9 @@ object AletheiaOfflineNativeGuards {
             val before = low.substring(0, range.first)
             val after = low.substring(range.last + 1)
             val isSector =
-                Regex("""\b$DUTY_SECTOR_LABEL\b\s*(?:(?:are|is|total|totali|totatl)\s+)?[:=]?\s*$""")
-                    .containsMatchIn(before) ||
+                Regex(
+                    """\b$DUTY_SECTOR_LABEL\b\s*(?:(?:are|is|total|totali|totatl|to|a|ad)\s+)?[:=]?\s*$"""
+                ).containsMatchIn(before) ||
                     Regex("""^[ \t]*$DUTY_SECTOR_LABEL\b(?!\s*[:=]?\s*[+\-]?\d)""").containsMatchIn(after) ||
                     (
                         Regex("""\b(?:total|totale|totali|totatl|actually|in\s+realt[aà]|in\s+totale)\b""")
@@ -2754,9 +2813,9 @@ object AletheiaOfflineNativeGuards {
     }
 
     private val DUTY_START_LABEL =
-        """(?:duty(?:\s+(?:start|starts|started))?|report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|servizio)"""
+        """(?:duty(?:\s+(?:start|starts|started))?|report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|servizio|presentazione|presentation)"""
     private val DUTY_EXPLICIT_START_LABEL =
-        """(?:report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa])"""
+        """(?:report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|presentazione|presentation)"""
     // Italian: "ora 11:00" = current time; "ora locale" after a clock is only a timezone filler.
     // No digit lookahead — matching runs on the text *before* the clock token.
     private val DUTY_NOW_LABEL =
@@ -2769,7 +2828,7 @@ object AletheiaOfflineNativeGuards {
         """(?:sectors?|segments?|seg|legs?|tratt[ae]|tapp[ae]|settor[ei]|flights|voli)"""
     // Allow compounds such as "time was" / "time will be" / "time at" / "changed to".
     private val DUTY_SEPARATOR =
-        """\s*(?:(?:time|at|alle|is|was|ore|will|be|changed|to|now)\s+)*[:=]?\s*"""
+        """\s*(?:(?:time|at|alle|is|was|ore|will|be|changed|to|now|è|e)\s+)*[:=]?\s*"""
     /** Report-clock cue for intent/routing: "report time" / "report at", not "report on …". */
     private val REPORT_CLOCK_CUE = """report(?:ing)?\s*(?:time|at)"""
     private val DUTY_QUANTITY = Regex(
@@ -2920,7 +2979,7 @@ object AletheiaOfflineNativeGuards {
     )
     /** R14: «wait, 3 sectors» / «aspetta, 3 settori» remain valid corrections. */
     private val WAIT_SECTOR_CORRECTION = Regex(
-        """\b(?:wait|aspetta)\b\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte)\b""",
+        """\b(?:no\s*[,\s]+)?(?:wait|aspetta)\b\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""",
         RegexOption.IGNORE_CASE
     )
     /**
@@ -2941,7 +3000,9 @@ object AletheiaOfflineNativeGuards {
     private val CONVERSATIONAL_REPORT_CUE = Regex(
         """\b(?:actually\s+)?report(?:ing)?(?:\s+time)?(?:\s+(?:is|changed|to|alle))?\b""" +
             """|\banzi\s+report\b|\binizio(?:\s+alle|\s+servizio)?\b|\breport\s+time\s+changed\b""" +
-            """|\bscusa\b.{0,40}\binizio\b"""
+            """|\bscusa\b.{0,40}\binizio\b""" +
+            // R16-6: presentazione / presentation are report-start labels.
+            """|\bpresentazione(?:\s+(?:alle|è|e|is|at))?\b|\bpresentation(?:\s+(?:at|is|to))?\b"""
     )
     private val FRESH_DUTY_ASK = Regex(
         """\b(check|calculate|calcola(?:re)?|controlla(?:re)?|ck|want|voglio|my|mio|mia)\b"""
@@ -2980,9 +3041,11 @@ object AletheiaOfflineNativeGuards {
      * content — no question, no day/moment word, no leftover after stripping the increment.
      */
     private fun isCompleteRelativeSectorIncrement(raw: String, low: String): Boolean {
+        if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low)) return false
         if (!ANOTHER_SECTOR.containsMatchIn(low)) return false
         if (raw.contains('?') || low.contains('?')) return false
         if (DAY_OR_DATE_WORD.containsMatchIn(low)) return false
+        if (hasDeclaredUncertainty(low)) return false
         // Strip another-sector phrases and closed duty vocab; anything left → incomplete.
         var residue = low
         residue = ANOTHER_SECTOR.replace(residue, " ")
@@ -3140,15 +3203,38 @@ object AletheiaOfflineNativeGuards {
         else sectorSources += raw to sectorsAfter
     }
 
-    /** Requires sector/leg/settore/tratta — not bare "another" / "un altro" (duty/shift). */
+    /**
+     * Relative +1 sector cue. Increment markers (another/more/extra/altro/in più) are valid
+     * on **either** side of the sector/tratta/leg/flight noun (R16-1/2). Not bare "another"
+     * alone (that is [ANOTHER_DUTY]).
+     */
+    private val SECTOR_NOUN_ALT =
+        """(?:sectors?|legs?|flights?|settor[ei]|tratt[ae]|voli?)"""
     private val ANOTHER_SECTOR = Regex(
-        // R15-1: optional single/solo between another/more and the sector label.
-        """\b(?:another|one\s+more)\s+(?:single\s+|solo\s+)?(?:sector|leg)s?\b""" +
-            """|\b(?:add|do)\s+(?:an?\s+)?(?:another\s+)?(?:extra\s+)?(?:single\s+)?(?:sector|leg)s?\b""" +
-            """|\b(?:can\s+i\s+(?:do|add)|what\s+if\s+i\s+add)\s+(?:an?\s+)?(?:another\s+)?(?:single\s+)?(?:sector|leg)s?\b""" +
-            """|\b(?:un\s+altro|un'?altra|un\s+altra)\s+(?:singolo\s+|singola\s+|solo\s+)?(?:settore|settori|tratta|tratte)\b""" +
+        // Prefix: another / one more / an extra / un altro (+ optional single/solo) + noun
+        """\b(?:another|one\s+more|an?\s+extra)\s+(?:single\s+|solo\s+)?$SECTOR_NOUN_ALT\b""" +
+            """|\b(?:un\s+altro|un'?altra|un\s+altra)\s+(?:singolo\s+|singola\s+|solo\s+)?(?:settore|settori|tratta|tratte|voli?)\b""" +
+            // Postfix: require a/an/one/un/una (+ optional single/solo) before noun + more/extra/in più
+            // so bare «sectors extra» (factor leftover) is never treated as relative +1.
+            """|\b(?:(?:an?|one|un|una)\s+)(?:single\s+|solo\s+|singolo\s+|singola\s+)?$SECTOR_NOUN_ALT\s+(?:more|extra|in\s+pi[uù])\b""" +
+            """|\b(?:add|do)\s+(?:an?\s+)?(?:another\s+)?(?:extra\s+)?(?:single\s+)?$SECTOR_NOUN_ALT\b""" +
+            """|\b(?:can\s+i\s+(?:do|add)|what\s+if\s+i\s+add)\s+(?:an?\s+)?(?:another\s+)?(?:single\s+)?$SECTOR_NOUN_ALT\b""" +
             """|\bposso\s+(?:fare|aggiungere)\s+un\s+(?:altro|altra)\s+(?:singolo\s+|singola\s+|solo\s+)?(?:settore|settori|tratta|tratte)\b""" +
-            """|\baggiungere\s+un\s+(?:altro|altra)\s+(?:singolo\s+|singola\s+|solo\s+)?(?:settore|settori|tratta|tratte)\b"""
+            """|\baggiungere\s+un\s+(?:altro|altra)\s+(?:singolo\s+|singola\s+|solo\s+)?(?:settore|settori|tratta|tratte)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /**
+     * R16-2: «ancora un solo settore» is ambiguous (increment cue + absolute solo) —
+     * never apply as +1 or as absolute 1.
+     */
+    private val AMBIGUOUS_ANCORA_SOLO_SECTOR = Regex(
+        """\bancora\b.{0,24}\b(?:solo|singolo|singola|single|only)\b.{0,16}\b(?:settore|settori|tratta|tratte|sectors?|legs?)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /** Increment cue tokens — used to block number-word→digit rewrite near relative +1. */
+    private val RELATIVE_INCREMENT_CUE = Regex(
+        """\b(?:another|more|extra|altro|altra|ancora|in\s+pi[uù])\b""",
+        RegexOption.IGNORE_CASE
     )
     /** Different duty/shift/turno — never treat as +1 sector on the current plan. */
     private val ANOTHER_DUTY = Regex(
@@ -3239,10 +3325,14 @@ object AletheiaOfflineNativeGuards {
      * Matches "no, 5 sectors", "correggi a 2 settori", "correction: 4 legs", "correzione: inizio 07:30".
      */
     private val CORRECTION_FIELD_INTRO = Regex(
-        """\b(?:no|correggi(?:\s+a)?|correction|correzione|sono)\b\s*[,:]?\s*(?=""" +
-            """\d+\s*(?:sectors?|legs?|settori|tratte)\b|""" +
-            """(?:inizio|start|report)\b.{0,16}\d|""" +
-            """(?:sectors?|legs?|settori|tratte)\s*\d)""",
+        // R16-4: "no wait,", "no aspetta,", "ora siamo a" before a clear field.
+        """\b(?:no\s*[,\s]+)?(?:wait|aspetta)\b\s*[,:]?\s*(?=\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b)""" +
+            """|\b(?:no|correggi(?:\s+a)?|correction|correzione|sono)\b\s*[,:]?\s*(?=""" +
+            """\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b|""" +
+            """(?:inizio|start|report|presentazione|presentation)\b.{0,16}\d|""" +
+            """(?:make\s+it|cambia\s+a|porta(?:\s+i)?\s+settori\s+a|switch|set)\b)""" +
+            """|\bora\s+siamo\s+a\b\s*(?=\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b)""" +
+            """|\b(?:no\s*[,\s]+)?(?:make\s+it|cambia\s+a|porta(?:\s+i)?\s+(?:i\s+)?settori\s+a)\b""",
         RegexOption.IGNORE_CASE
     )
     /**
@@ -3267,7 +3357,7 @@ object AletheiaOfflineNativeGuards {
             // Request / ownership verbs + R8.3 courtesy / request category (IT+EN inflections)
             """my|mio|mia|check|checking|calculate|calculating|calcola|calcolare|calcolami|calcola?te|""" +
             """controlla|controllare|controllami|controlli|controllo|""" +
-            """ck|want|voglio|compute|run|make|change|cambia|switch|imposta|metti|porta|portalo|""" +
+            """ck|want|voglio|compute|run|make|set|change|cambia|switch|imposta|metti|porta|portalo|""" +
             """end|ends|ending|termina|maximum|max|massimo|massima|periodo|""" +
             """another|new|different|nuovo|nuova|altro|altra|un|una|one|single|singolo|singola|""" +
             // note: bare Italian «o» is NOT a vocab word (too common); or-alts use regexes.
@@ -3305,14 +3395,19 @@ object AletheiaOfflineNativeGuards {
         """^(?:riscrivo|rewrite)\s*:\s*""",
         RegexOption.IGNORE_CASE
     )
-    /** R7.6 / R8.2 / R8.5 / R9.5 / R14-5: open-summary sector / start corrections. */
+    /** R7.6 / R8.2 / R8.5 / R9.5 / R14-5 / R16-4/6: open-summary sector / start corrections. */
     private val SECTOR_CORRECTION = Regex(
         """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|fai|porta(?:lo)?\s+a|cambia\s+a|ora\s+siamo\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
             """|\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte|flights|voli)\s+total(?:e|i)?\b""" +
-            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa|wait|aspetta)[,.]?.{0,40}\b\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
-            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b(?:report|inizio|start)\b.{0,12}\d""" +
+            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa|wait|aspetta|no\s+wait)[,.]?.{0,40}\b\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
+            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b(?:report|inizio|start|presentazione)\b.{0,12}\d""" +
             """|\b(?:no|correggi(?:\s+a)?|correction|correzione|sono)\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
-            """|\b(?:correggi(?:\s+a)?|correction|correzione)\s*[,:]?\s*(?:inizio|start|report)\b.{0,16}\d""",
+            """|\b(?:correggi(?:\s+a)?|correction|correzione)\s*[,:]?\s*(?:inizio|start|report|presentazione)\b.{0,16}\d""" +
+            // R16-6: switch/set/porta sectors to N (digit or number-word already rewritten).
+            """|\b(?:switch|set)\s+(?:(?:the\s+)?(?:sectors?|legs?|settori|tratte)\s+)?(?:to\s+)?\d+\b""" +
+            """|\b(?:switch|set)\s+(?:sectors?|legs?)\s+to\s+\d+\b""" +
+            """|\bporta\s+i\s+settori\s+(?:a\s+)?\d+\b""" +
+            """|\bno\s*[,.]?\s*(?:make\s+it|cambia\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\b""",
         RegexOption.IGNORE_CASE
     )
     /** R7.5: only these single-letter tokens may be silently dropped. */
@@ -3473,8 +3568,9 @@ object AletheiaOfflineNativeGuards {
             val afterEarly = low.substring(range.last + 1)
             val numberEarly = token.toIntOrNull()
             val isSectorAfterEarly =
-                Regex("""\b$DUTY_SECTOR_LABEL\b\s*(?:(?:are|is|total|totali|totatl)\s+)?[:=]?\s*$""")
-                    .containsMatchIn(beforeEarly)
+                Regex(
+                    """\b$DUTY_SECTOR_LABEL\b\s*(?:(?:are|is|total|totali|totatl|to|a|ad)\s+)?[:=]?\s*$"""
+                ).containsMatchIn(beforeEarly)
             val isSectorBeforeEarly =
                 Regex("""^[ \t]*$DUTY_SECTOR_LABEL\b""").containsMatchIn(afterEarly)
             // R10-S4: sector-adjacent digits (including 0) are never flight identifiers.

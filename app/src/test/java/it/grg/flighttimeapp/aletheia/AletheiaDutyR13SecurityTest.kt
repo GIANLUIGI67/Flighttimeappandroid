@@ -57,8 +57,17 @@ class AletheiaDutyR13SecurityTest {
                 duty.text.contains("5") ||
                 session.priorUnusedMessages.any { it.contains("5") }
         )
-        // Soft unused (weather + digit) unlocks by whole-message citation once fields are complete.
-        assertTrue("soft prior cited → confirmable:\n${duty.text}", duty.awaitingConfirm)
+        // R16-3 (named): a prior that links a duty field (legs/sectors) to a digit is no longer
+        // a soft other-topic unlock — citation alone must not confirm; rewrite after cite.
+        assertFalse(
+            "R16-3: digit+sector prior must not unlock by citation alone:\n${duty.text}",
+            duty.awaitingConfirm
+        )
+        assertTrue(
+            "must keep rewrite exit after citing digit+sector prior:\n${duty.text}",
+            duty.text.contains("rewrite", ignoreCase = true) ||
+                duty.text.contains("riscrivi", ignoreCase = true)
+        )
     }
 
     @Test
