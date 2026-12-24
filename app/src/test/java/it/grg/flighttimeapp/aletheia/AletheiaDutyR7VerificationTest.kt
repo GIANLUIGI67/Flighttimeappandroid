@@ -152,6 +152,8 @@ class AletheiaDutyR7VerificationTest {
 
     @Test
     fun r7_1_noClearsPendingBlocking() = runBlocking {
+        // R17-A4: plain «no» rejects the open summary but must NOT wipe pending factors.
+        // Cancel/annulla closes the turn; «no» is not a turn boundary.
         val id = "r7-1-no"
         val e = env()
         e.repo.sendOffline(
@@ -160,7 +162,10 @@ class AletheiaDutyR7VerificationTest {
         )
         assertFalse(AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank())
         e.repo.sendOffline("no", conversationId = id)
-        assertTrue(AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank())
+        assertFalse(
+            "R17: «no» must keep pending blocking factors",
+            AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank()
+        )
     }
 
     @Test

@@ -216,12 +216,16 @@ class AletheiaDutyR8VerificationTest {
 
     @Test
     fun r8_4_noClearsPending() = runBlocking {
+        // R17-A4: plain «no» rejects the summary but keeps pending factors (cancel closes the turn).
         val id = "r8-no"
         val e = env()
         e.repo.sendOffline("augmented crew", conversationId = id)
         assertFalse(AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank())
         e.repo.sendOffline("no", conversationId = id)
-        assertTrue(AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank())
+        assertFalse(
+            "R17: «no» must keep pending blocking factors",
+            AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank()
+        )
     }
 
     @Test

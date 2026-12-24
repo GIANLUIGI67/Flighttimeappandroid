@@ -202,6 +202,9 @@ class AletheiaDutySession {
      * Tests may use [ClearReason.TEST_ONLY]. Holdover / religion / safety replies must not clear.
      */
     enum class ClearReason {
+        /** Whole-message cancel/annulla/cancella — closes the duty turn. */
+        CANCEL,
+        /** @deprecated R17: plain «no» no longer clears; kept for older call sites/tests. */
         PURE_REJECT,
         NEW_DUTY,
         CALCULATED,
@@ -213,8 +216,9 @@ class AletheiaDutySession {
         pending = null
         wordsAckFingerprint = null
         wordsAckSummary = null
-        // R16-5: cancel closes the turn — do not rebuild pre-cancel history into the next plan.
-        ignorePriorDutyHistory = reason == ClearReason.PURE_REJECT
+        // R17: turn boundary is history-derived (last cancel), never ignorePriorDutyHistory
+        // from «no»/cancel. clearDutyData (emergency mix) may still set the flag.
+        ignorePriorDutyHistory = false
         unansweredAsideNote = null
         priorUnassignedNote = null
         priorUnassignedCited = false
@@ -552,6 +556,10 @@ class AletheiaDutySession {
         lastAskedField = field
     }
 
+    /**
+     * Clear [ignorePriorDutyHistory] after a **complete** post-refuse plan on the current
+     * message alone (emergency [clearDutyData] path). Must not be called for partial turns.
+     */
     fun acknowledgeHistoryReuse() {
         ignorePriorDutyHistory = false
     }
