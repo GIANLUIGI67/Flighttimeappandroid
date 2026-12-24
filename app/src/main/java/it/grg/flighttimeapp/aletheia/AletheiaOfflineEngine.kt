@@ -73,53 +73,72 @@ class AletheiaOfflineEngine(
             )
         }
 
-        // Peek recognized non-duty answers before deciding R7.1 isolated blocking.
+        // Peek recognized non-duty answers before R8.1 isolated pending-blocking.
         val manualsHit = AletheiaManuals.lookup(trimmed)
         val safetyHit = AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)
-        val recognizedOtherTopic = manualsHit != null ||
-            (safetyHit != null && safetyHit.route in setOf(
-                AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL,
-                AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP,
-                AletheiaOfflineSafetyGuards.ROUTE_CRITICAL,
-                AletheiaOfflineSafetyGuards.ROUTE_LIMITS,
-                AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER,
-                AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE,
-                AletheiaOfflineSafetyGuards.ROUTE_OFF_TOPIC
-            ))
-        val factorCue = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
-        val isolatedWords = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
-            ?: trimmed.take(80)
-        // R7.1: isolated crew/rest/… factor prose always blocks (even if Safety would refuse).
-        // Non-factor messages keep manuals / safety / needsNetwork paths (do not steal jokes,
-        // definitions, or app-help into the duty pending-blocking cite).
-        if (factorCue) {
+        val route = safetyHit?.route
+        val clearlyNonOperationalAsk = AletheiaOfflineSafetyGuards.isClearlyNonOperationalAsk(trimmed)
+        val hardSituation = AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)
+
+        // 1) Verified manuals card
+        manualsHit?.let { (text, source) ->
+            session.rememberUnansweredAside(trimmed)
+            return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+        }
+        // 2) Greeting / thanks / app-use
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL ||
+            route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP
+        ) {
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // 3) Holdover / hard emergency-procedure refuses (keep operational refuse path)
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER ||
+            (hardSituation && (
+                route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
+                    route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
+                ))
+        ) {
+            session.rememberUnansweredAside(trimmed)
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // 4) FTL-shaped incomplete → ask for fields
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE) {
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // 5) Clear off-topic QUESTIONS (IT → needs network / offDomain). Short gibberish and
+        //    soft factor words are NOT complete other-topic answers — they pending-block (R8.1).
+        // Off-topic questions (incl. IT "spiegami la fotosintesi") stay on offDomain/needsNetwork.
+        // Only real duty-factor cues steal that path into pending — not arbitrary unrecognized GK.
+        val offTopicQuestion = route == AletheiaOfflineSafetyGuards.ROUTE_OFF_TOPIC &&
+            AletheiaOfflineSafetyGuards.looksLikeOffTopicQuestion(trimmed) &&
+            !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+        if (offTopicQuestion) {
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // Soft CRITICAL/LIMITS without a hard emergency (e.g. "augmented crew", "three pilots")
+        // also fall through to pending rather than aircraft-ops refuse.
+        // 6) Clearly non-operational (food / GK / entertainment) → needsNetwork below
+        // 7) R8.1 invert: everything else isolated enters pending
+        if (!clearlyNonOperationalAsk) {
+            val isolatedWords = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
+                ?: trimmed.trim().take(120)
             session.rememberPendingBlocking(isolatedWords)
             session.markPendingBlockingCited()
             val lang = promptLangEarly
             val cite = if (lang == "it") {
-                "Ho preso nota di \"$isolatedWords\", ma offline non lo uso nel calcolo. " +
+                "Ho preso nota di \"$isolatedWords\", ma offline quel caso non è coperto e non lo uso nel calcolo. " +
                     "Il riepilogo non è confermabile finché restano parole in sospeso. " +
-                    "Se non cambiano il duty, riscrivi solo normativa, ora di inizio e settori."
+                    "Uscite che funzionano: riscrivi solo normativa, ora di inizio e settori (senza quel fattore); " +
+                    "oppure scrivi solo \"no\"; oppure \"nuovo turno\" / un nuovo duty pulito."
             } else {
-                "I noted \"$isolatedWords\", but offline I do not use it in the calculation. " +
+                "I noted \"$isolatedWords\", but offline that case is not covered and I do not use it in the calculation. " +
                     "The summary cannot be confirmed while those words stay pending. " +
-                    "If they do not change the duty, rewrite only regulation, start time and sectors."
+                    "Exits that work: rewrite only regulation, start time and sectors (without that factor); " +
+                    "or write only \"no\"; or \"new duty\" / another clean duty."
             }
             return@withContext fixed(cite)
         }
-        if (recognizedOtherTopic &&
-            (manualsHit != null ||
-                safetyHit?.route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
-                safetyHit?.route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS)
-        ) {
-            // R7.1/R7.7: scheda / rifiuto operativo → unanswered aside only (does not block).
-            session.rememberUnansweredAside(trimmed)
-        }
-
-        manualsHit?.let { (text, source) ->
-            return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
-        }
-
+        // Fall through: clearly non-operational → needsNetwork (or residual safety)
         safetyHit?.let { hit ->
             return@withContext fixed(hit.text)
         }

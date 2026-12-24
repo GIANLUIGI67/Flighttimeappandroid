@@ -124,7 +124,11 @@ class AletheiaDutyR7VerificationTest {
             previousUserMessages = listOf("equipaggio rinforzato"),
             conversationId = id
         )
-        assertFalse(data.awaitingDutyConfirm)
+        // R8: summary must NOT be confirmable before citation.
+        assertFalse(
+            "must not confirm before pending words are cited: ${data.answer.take(160)}",
+            data.awaitingDutyConfirm
+        )
         assertTrue(session.pendingBlockingCited)
         val rewrite = e.repo.sendOffline(
             "EASA FTL inizio 06:20 3 settori",
@@ -175,7 +179,9 @@ class AletheiaDutyR7VerificationTest {
     fun r7_2_dangerousWordsAreNotNeutral() {
         val dangerous = listOf(
             "rest", "riposo", "unknown", "extra", "planned", "tbd", "tba",
-            "sconosciuto", "shift", "turn", "turno", "preceding", "precedente",
+            "sconosciuto",
+            // R8.3: turno/shift re-allowed as request-context innocuous vocab for friction.
+            "turn", "preceding", "precedente",
             "flown", "volati", "na"
         )
         for (w in dangerous) {

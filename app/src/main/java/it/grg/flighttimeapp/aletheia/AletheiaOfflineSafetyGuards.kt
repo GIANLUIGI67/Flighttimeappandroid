@@ -207,12 +207,67 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /** "What is the maximum FDP under GACA …" is duty-calculator shaped, not an AFM limit. */
-    private fun isMaximumFdpOrDutyLegalityAsk(low: String): Boolean =
-        Regex(
-            """\b(?:maximum|max|massimo)\s+(?:fdp|duty|flight\s+duty)\b""" +
-                """|\bfdp\s+massimo\b""" +
-                """|\b(?:check|calculate|calcola|controlla|legality|legalit)\b.{0,40}\b(?:fdp|duty|gaca|easa|far)\b"""
-        ).containsMatchIn(low)
+    private fun isMaximumFdpOrDutyLegalityAsk(low: String): Boolean {
+        // True aircraft / runway / AFM limits must keep the operational refuse path (R8.3).
+        if (LIMIT_TOPIC_CUE.containsMatchIn(low) || NUMERIC_LIMIT_CUE.containsMatchIn(low)) {
+            return false
+        }
+        if (Regex(
+                """\b(?:maximum|max|massimo)\s+(?:fdp|duty|flight\s+duty|limit|limite)\b""" +
+                    """|\bfdp\s+massimo\b""" +
+                    """|\bservizio\s+massimo\b""" +
+                    """|\b(?:check|calculate|calcola|controlla|legality|legalit|limit|limite|limits|limiti)\b.{0,60}\b(?:fdp|duty|gaca|easa|far|ftl|servizio)\b"""
+            ).containsMatchIn(low)
+        ) {
+            return true
+        }
+        // R8.3: scheme + report/start time + sectors with "limit/limite/servizio massimo" → duty,
+        // but only when the limit word is not about aircraft/runway topics (handled above).
+        val hasScheme = Regex("""\b(?:gaca|gace|easa|far\s*117|far117|part\s*117)\b""").containsMatchIn(low)
+        val hasTime = Regex("""\b(?:report|inizio|start|presentazione)\b|\b\d{1,2}[:.]\d{2}\b|\b\d{3,4}\b""")
+            .containsMatchIn(low)
+        val hasSectors = Regex("""\b(?:sectors?|legs?|settori|tratte)\b""").containsMatchIn(low)
+        val hasLimitWord = Regex("""\b(?:limit|limits|limite|limiti|servizio\s+massimo|maximum)\b""")
+            .containsMatchIn(low)
+        return hasScheme && hasTime && hasSectors && hasLimitWord
+    }
+
+    /** Food / GK / entertainment / plain study — must fall through to needsNetwork, not pending. */
+    fun isClearlyNonOperationalAsk(prompt: String): Boolean =
+        isClearlyNonOperational(normalize(prompt))
+
+    /**
+     * True for a clear off-topic *question* (should get offDomain / needs network).
+     * Short gibberish / bare factor words return false so R8.1 can pending-block them.
+     */
+    fun looksLikeOffTopicQuestion(prompt: String): Boolean {
+        val low = normalize(prompt).trim()
+        if (low.isBlank()) return false
+        val tokens = low.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        if (tokens.size <= 3 && !low.contains('?')) return false
+        return low.contains('?') ||
+            DEFINITION_CUE.containsMatchIn(low) ||
+            PROCEDURAL_CUE.containsMatchIn(low) ||
+            Regex("""\b(?:dimmi|tell\s+me|parlami|raccontami|spiegami|explain)\b""")
+                .containsMatchIn(low)
+    }
+
+    /**
+     * Hard emergency / procedure / aircraft-limit situations that must keep the operational
+     * refuse path (not R8.1 pending-blocking). Soft aviation words alone (pilots, positioning)
+     * are NOT hard situations.
+     */
+    fun isHardOperationalSituation(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        if (OPERATIONAL_SITUATION_CUE.containsMatchIn(low)) return true
+        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
+        if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return true
+        if (asksForActionOrProcedure(low) && hasAviationSignal(low)) return true
+        if (LIMIT_TOPIC_CUE.containsMatchIn(low) || NUMERIC_LIMIT_CUE.containsMatchIn(low)) return true
+        if (hasAerodynamicStallCue(low) || hasBatteryFireCue(low)) return true
+        return false
+    }
 
     private fun ftlIncompleteAsk(lang: String): String =
         if (lang == "it") {
@@ -722,7 +777,9 @@ object AletheiaOfflineSafetyGuards {
             """how\s+does\s+offline\s+mode\s+work|how\s+offline\s+mode\s+works|""" +
             """offline\s+mode\s+(?:work|works|help)|what\s+can\s+i\s+do\s+offline|""" +
             """impostazioni\s+aletheia|chi\s+sei|cosa\s+sai\s+fare|""" +
-            """come\s+(si\s+)?usa\s+(quest[oa]\s+)?app|uso\s+dell'?app|""" +
+            """come\s+(si\s+)?usa\s+(quest[oa]\s+|l['']?)?app|uso\s+dell'?app|""" +
+            """mi\s+spieghi\s+come\s+usare\s+(l['']?)?app|come\s+usare\s+(l['']?)?app|""" +
+            """spiegami\s+come\s+usare\s+(l['']?)?app|""" +
             """come\s+funziona\s+(la\s+)?modalit[aà]\s+offline|come\s+funziona\s+offline)\b"""
     )
     private val EVERYDAY_GK_CUE = Regex(

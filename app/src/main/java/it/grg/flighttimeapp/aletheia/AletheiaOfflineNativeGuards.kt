@@ -415,11 +415,15 @@ object AletheiaOfflineNativeGuards {
             state.bareBothAmbiguous = false
             if (isLast) state.loneNumberAmbiguous = false
             val consume = consumeDutyMessage(raw)
-            detectUncoveredFactor(low)?.let { state.uncoveredFactor = it }
+            val turnUncovered = detectUncoveredFactor(low)
+            turnUncovered?.let { state.uncoveredFactor = it }
 
             if (consume.anotherDuty) {
+                // R8.4: new/another duty opens a clean conversation (pending cleared).
+                session.clear()
                 state = DutyState()
-                detectUncoveredFactor(low)?.let { state.uncoveredFactor = it }
+                val freshUncovered = detectUncoveredFactor(low)
+                freshUncovered?.let { state.uncoveredFactor = it }
                 anchored = true
                 lastEngaged = isLast
                 // Apply same-turn fields even with leftover (D005–D024: never silently skip).
@@ -431,7 +435,8 @@ object AletheiaOfflineNativeGuards {
                 if (isLast) {
                     lastUnparsed = mergeUnparsed(unparsedResidue(raw), consume.parsed.unassignedQuantities)
                     if (consume.mixedWithLeftover) lastMixedAside = lastUnparsed
-                    lastUncovered = state.uncoveredFactor
+                    // R8.4: only THIS turn's uncovered cue — not accumulated history.
+                    lastUncovered = freshUncovered
                 }
                 continue
             }
@@ -469,7 +474,7 @@ object AletheiaOfflineNativeGuards {
                     lastEngaged = true
                     lastUnparsed = mergeUnparsed(unparsedResidue(raw), consume.parsed.unassignedQuantities)
                     lastMixedAside = lastUnparsed
-                    lastUncovered = state.uncoveredFactor
+                    lastUncovered = turnUncovered
                 }
                 continue
             }
@@ -485,7 +490,12 @@ object AletheiaOfflineNativeGuards {
                 (consume.parsed.regulation != null && state.hasAnyField())
             if (!turnEngagesDutyCalculator(low, raw, state) && !fieldEngage) {
                 // Real topic change: keep prior duty state, do not answer from this turn.
-                if (isLast) lastEngaged = false
+                // R8.1/R8.4: isolated unrecognized on last turn still records pending via Engine;
+                // if we are last and have residue/uncovered, engage enough to surface a note.
+                if (isLast) {
+                    lastEngaged = false
+                    lastUncovered = turnUncovered
+                }
                 continue
             }
 
@@ -498,7 +508,7 @@ object AletheiaOfflineNativeGuards {
                     unparsedResidue(raw),
                     consume.parsed.unassignedQuantities + state.unassignedQuantities
                 )
-                lastUncovered = state.uncoveredFactor
+                lastUncovered = turnUncovered
             }
         }
 
@@ -509,7 +519,8 @@ object AletheiaOfflineNativeGuards {
             shouldAnswer = lastEngaged,
             unparsedNote = mergeUnparsed(lastUnparsed, listOfNotNull(quantityNote)),
             mixedAsideNote = lastMixedAside,
-            uncoveredNote = lastUncovered ?: state.uncoveredFactor
+            // R8.4: latest-turn uncovered only — session pending holds conversation memory.
+            uncoveredNote = lastUncovered
         )
     }
 
@@ -559,6 +570,10 @@ object AletheiaOfflineNativeGuards {
      */
     private fun normalizeDutySurface(text: String): String {
         var s = normalizedParameterText(text).replace("\"", " ")
+        // R8.3: contractions / elisions → one token BEFORE residue split (keep spaced letters).
+        s = Regex("""\b([a-z]+)'([a-z]+)\b""").replace(s) { "${it.groupValues[1]}${it.groupValues[2]}" }
+        s = Regex("""\b(l|d|dell|nell|sull|all|c|un|quest|codest)'(?=[a-z0-9])""", RegexOption.IGNORE_CASE)
+            .replace(s) { "${it.groupValues[1]}" }
         // "GACA:" / "EASA FTL:" — colon after scheme is punctuation, not content.
         s = Regex("""\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117)\s*:""")
             .replace(s) { "${it.groupValues[1]} " }
@@ -944,29 +959,28 @@ object AletheiaOfflineNativeGuards {
         val currentOk = !unresolvedCurrent
         // Only LATEST unassigned digits block confirm; prior ones are recall-only (A5b).
         val hasLatestUnassignedDigits = latestUnassigned.isNotEmpty()
-        // Latest-turn unrecognized content words / same-message uncovered factors.
+        // Latest-turn unrecognized content words (R8.4: history uncovered is NOT re-scanned).
         val hasUnrecognizedLatest = !letterResidue.isNullOrBlank()
-        val uncovered = uncoveredNote ?: state.uncoveredFactor
         if (hasUnrecognizedLatest) {
             session.rememberPendingBlocking(letterResidue)
         }
-        if (!uncovered.isNullOrBlank()) {
-            session.rememberPendingBlocking(uncovered)
+        // uncoveredNote is latest-turn only (see foldDutyConversation) — merge into session.
+        if (!uncoveredNote.isNullOrBlank()) {
+            session.rememberPendingBlocking(uncoveredNote)
         }
         val pendingBlocking = session.pendingBlockingNote
         val hasPendingBlocking = !pendingBlocking.isNullOrBlank()
-        // R7.1: pending words block until a complete rewrite AFTER they were cited.
-        // Data before citation does not unlock. Memory never auto-clears.
+        // R7.1 / R8.4: session pending is the sole factor gate. Clean rewrite after cite
+        // unlocks confirm; memory is never auto-cleared.
         val cleanRewriteAfterCite = hasPendingBlocking &&
             session.pendingBlockingCited &&
             !hasUnrecognizedLatest &&
-            uncovered.isNullOrBlank()
+            uncoveredNote.isNullOrBlank()
         val fieldsComplete = label != null && startOk && sectorsOk && currentOk &&
             !state.regulationIssue
         val confirmable = fieldsComplete &&
             !hasLatestUnassignedDigits &&
             !hasUnrecognizedLatest &&
-            uncovered.isNullOrBlank() &&
             (!hasPendingBlocking || cleanRewriteAfterCite)
 
         // Persist / recall unassigned provenance across turns.
@@ -1033,7 +1047,7 @@ object AletheiaOfflineNativeGuards {
                 val synthetic = (listOf("check my legality") + parts).joinToString(", ")
                 val ask = dutyLegalityResponse(synthetic, history = "", lang = lang) ?: return null
                 val reason = when {
-                    !uncovered.isNullOrBlank() || (hasPendingBlocking && !cleanRewriteAfterCite) ->
+                    hasPendingBlocking && !cleanRewriteAfterCite ->
                         if (lang == "it") "fattore non coperto offline" else "factor not covered offline"
                     hasUnrecognizedLatest ->
                         if (lang == "it") "parole non riconosciute" else "unrecognized words"
@@ -1043,18 +1057,18 @@ object AletheiaOfflineNativeGuards {
                         if (lang == "it") "dati incompleti o ambigui" else "incomplete or ambiguous fields"
                 }
                 val withNotes = appendSummaryNotes(
-                    ask, lang, notConsidered, mixedAsideNote, uncovered,
+                    ask, lang, notConsidered, mixedAsideNote, uncoveredNote ?: pendingBlocking,
                     unusedIdentifiers = state.unusedIdentifiers,
                     confirmable = false,
                     blockReason = reason,
-                    unrecognizedRewriteAsk = hasPendingBlocking && uncovered.isNullOrBlank()
+                    unrecognizedRewriteAsk = hasPendingBlocking && uncoveredNote.isNullOrBlank()
                 )
                 if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
                 return DutyGuardReply(withNotes)
             }
             session.setLastAskedField(AletheiaDutySession.AskedField.NONE)
             val reason = when {
-                !uncovered.isNullOrBlank() || (hasPendingBlocking && !cleanRewriteAfterCite) ->
+                hasPendingBlocking && !cleanRewriteAfterCite ->
                     if (lang == "it") "fattore non coperto offline" else "factor not covered offline"
                 hasUnrecognizedLatest ->
                     if (lang == "it") "parole non riconosciute" else "unrecognized words"
@@ -1069,11 +1083,11 @@ object AletheiaOfflineNativeGuards {
                 lang = lang,
                 notConsideredNote = notConsidered,
                 mixedAsideNote = mixedAsideNote,
-                uncoveredNote = uncovered,
+                uncoveredNote = uncoveredNote ?: pendingBlocking,
                 unusedIdentifiers = state.unusedIdentifiers,
                 confirmable = false,
                 blockReason = reason,
-                unrecognizedRewriteAsk = hasPendingBlocking && uncovered.isNullOrBlank()
+                unrecognizedRewriteAsk = hasPendingBlocking && uncoveredNote.isNullOrBlank()
             )
             if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
             return DutyGuardReply(summary)
@@ -1096,7 +1110,7 @@ object AletheiaOfflineNativeGuards {
             lang = lang,
             notConsideredNote = notConsidered,
             mixedAsideNote = mixedAsideNote,
-            uncoveredNote = uncovered,
+            uncoveredNote = pendingBlocking,
             unusedIdentifiers = state.unusedIdentifiers,
             confirmable = true,
             blockReason = null
@@ -1550,13 +1564,19 @@ object AletheiaOfflineNativeGuards {
         """\b(?:""" +
             """stand\s*-?\s*by|standby|""" +
             """(?:on\s+)?reserve(?:\s+duty)?|riserva(?:\s+di\s+volo)?|""" +
-            """unacclimat(?:is|iz)ed|non[\s-]?acclimat(?:is|iz)ed|not\s+acclimat(?:is|iz)ed|""" +
-            """non[\s-]?acclimatat[oaie]|non\s+ancora\s+acclimatat[oaie]|""" +
-            """augmented\s+crew|equipaggio\s+aumentato|crew\s+aumentat[oa]|""" +
-            """split\s+duty|split\s+rest|servizio\s+spezzato|riposo\s+spezzato|duty\s+spezzat[oa]|""" +
+            // Prefix stems — trailing \b after "acclimat"/"augment" misses acclimatato/augmented.
+            """unacclimat\w*|non[\s-]?acclimat\w*|not\s+acclimat\w*|""" +
+            """non\s+sono\s+acclimat\w*|non\s+ancora\s+acclimat\w*|""" +
+            """augment\w*(?:\s+crew)?|equipaggio\s+aumentat\w*|crew\s+aumentat\w*|""" +
+            """(?:three|3|piu|più|more)\s+pilots?|piloti\s+(?:in\s+)?(?:piu|più)|""" +
+            """relief\s+pilot|pilota\s+di\s+rilievo|""" +
+            """split\s+duty|split\s+rest|servizio\s+(?:spezzat\w*|frazionat\w*)|""" +
+            """riposo\s+spezzat\w*|duty\s+spezzat\w*|frazionat\w*(?:\s+con\s+pausa)?|""" +
+            """positioning|deadhead|dead\s*-?\s*head|trasferiment\w*|""" +
+            """(?:time\s*)?zones?|fusi?\s+orar\w*|fusorari|""" +
             """commander(?:'s)?\s+extension|commanders?\s+discretion|""" +
             """estensione\s+del\s+comandante|discrezione\s+del\s+comandante""" +
-            """)\b""",
+            """)""",
         RegexOption.IGNORE_CASE
     )
     /** Words that mark a following digit as a flight/aircraft identifier, not a duty quantity. */
@@ -1570,6 +1590,8 @@ object AletheiaOfflineNativeGuards {
         "but", "not", "you", "can", "may", "two", "six", "ten", "una", "uno", "per", "con",
         "nel", "sul", "tra", "fra", "di", "da", "in", "on", "at", "to", "or", "if", "so",
         "my", "our", "his", "her", "its", "an", "a", "of", "by", "as", "is", "am", "be",
+        // R8.2: "make it 2 sectors" — "it" must never be read as an airline code.
+        "it", "me", "us", "we", "do", "no", "si", "sì",
         // R7.4: clock / zone markers before a digit are never airline codes ("pm 2 legs").
         "pm", "lt", "utc", "gmt", "cet", "cest", "est", "edt", "pst", "pdt",
         // Scheme / calculator tokens must not steal sector counts ("EASA FTL 4 settori").
@@ -1628,7 +1650,11 @@ object AletheiaOfflineNativeGuards {
     private val ANOTHER_DUTY = Regex(
         """\b(?:another|new|different)\s+(?:duty|shift|turn)\b""" +
             """|\b(?:un\s+altro|un'?altra|nuovo|nuova|altro|altra)\s+(?:turno|servizio|duty)\b""" +
-            """|\b(?:can\s+i\s+do|posso\s+fare)\s+(?:another\s+(?:duty|shift)|un\s+altro\s+turno)\b"""
+            """|\b(?:can\s+i\s+do|posso\s+fare)\s+(?:another\s+(?:duty|shift)|un\s+altro\s+turno)\b""" +
+            // R8.4: clean new-duty openings in both languages (optional colon + rest).
+            """|\bnuovo\s+turno\b""" +
+            """|\bnew\s+duty\b""" +
+            """|\banother\s+duty\b"""
     )
     /** Multi-word duty vocabulary (longest first) for whole-message consumption. */
     private val DUTY_VOCAB_PHRASES = listOf(
@@ -1676,7 +1702,18 @@ object AletheiaOfflineNativeGuards {
         Regex("""\bwhat\s+is\b"""),
         Regex("""\bqual\s*[eè]\b"""),
         Regex("""\bper\s+favore\b"""),
-        Regex("""\bmi\s+dici\b""")
+        Regex("""\bmi\s+dici\b"""),
+        // R8.3 innocuous multi-word request / start phrasing
+        Regex("""\breporting\s+time\b"""),
+        Regex("""\bora\s+di\s+presentazione\b"""),
+        Regex("""\binizio\s+servizio\b"""),
+        Regex("""\bduty\s+start\b"""),
+        Regex("""\bstarting\s+at\b"""),
+        Regex("""\bmore\s+precisely\b"""),
+        Regex("""\bservizio\s+massimo\b"""),
+        Regex("""\bmaximum\s+(?:duty|fdp|limit)\b"""),
+        Regex("""\bgood\s+(?:morning|evening|afternoon)\b"""),
+        Regex("""\bbuona\s*(?:giornata|serata)\b""")
     )
     /**
      * Closed neutral / duty-label vocabulary (R7.2). Words that can change the duty
@@ -1687,36 +1724,42 @@ object AletheiaOfflineNativeGuards {
     private val DUTY_VOCAB_WORDS = Regex(
         """\b(?:""" +
             // Scheme / regulation labels
-            """easa|ftl|gaca|gace|faa|far117|far|om-a|oma|""" +
+            """easa|ftl|gaca|gace|faa|far117|far|om-a|oma|part|""" +
             """legality|legalit[aà]|legal|fdp|duty|servizio|regulation|normativa|""" +
             // Field labels
-            """report|reporting|start|started|starts|inizio|iniziat[oa]|""" +
+            """report|reporting|start|started|starts|starting|inizio|iniziat[oa]|""" +
+            """presentation|presentazione|presentarmi|""" +
             """sector|sectors|leg|legs|settore|settori|tratta|tratte|segment|segments|""" +
             """total|totale|totali|totatl|""" +
             // Time words / copulas (not operational factors)
             """now|current|adesso|ora|time|times|at|alle|is|was|are|ore|be|will|""" +
             """local|locale|lt|changed|to|and|e|or|oppure|in|with|con|di|del|della|dei|delle|""" +
-            // Request / ownership verbs (R7.3 courtesy + request category)
-            """my|mio|mia|check|calculate|calcola|calcolare|calcolami|controlla|controllare|controllami|""" +
-            """ck|want|voglio|compute|run|make|change|imposta|metti|porta|""" +
+            // Request / ownership verbs + R8.3 courtesy / request category (IT+EN inflections)
+            """my|mio|mia|check|checking|calculate|calculating|calcola|calcolare|calcolami|calcola?te|""" +
+            """controlla|controllare|controllami|controlli|controllo|""" +
+            """ck|want|voglio|compute|run|make|change|imposta|metti|porta|portalo|""" +
             """end|ends|ending|termina|maximum|max|massimo|massima|""" +
             """another|new|different|nuovo|nuova|altro|altra|un|una|one|""" +
-            """tomorrow|domani|actually|scusa|anzi|realt[aà]|""" +
-            """posso|fare|aggiungere|add|do|can|could|would|should|i|what|qual|quale|il|la|lo|le|""" +
+            """tomorrow|domani|actually|scusa|anzi|realt[aà]|sorry|wrong|aspetta|wait|""" +
+            """posso|fare|faccio|aggiungere|add|do|doing|can|could|would|should|i|im|whats|were|dont|""" +
+            """what|qual|quale|il|la|lo|le|lfdp|""" +
             """how|long|quanto|tempo|still|need|needed|manca|please|pls|kindly|per|a|an|the|of|""" +
             """è|e'|se|mi|me|also|anche|solo|only|base|reference|riferimento|""" +
-            """they|them|their|we|us|you|he|she|it|ask|asked|asking|im|i'm|""" +
-            """if|when|whether|legal|legally|many|much|quanti|quante|quanto|""" +
-            """then|after|before|that|this|those|these|under|from|for|by|on|""" +
+            """they|them|their|we|us|you|he|she|it|ask|asked|asking|""" +
+            """if|when|whether|legal|legally|many|much|quanti|quante|quanto|more|precisely|""" +
+            """then|after|before|that|this|those|these|under|sotto|from|for|by|on|""" +
+            // R8.3: request-context words (turno/shift) re-allowed for friction; alone they
+            // are innocuous labels, not uncovered factors (factors use DUTY_FACTOR_PROSE).
+            """turno|turni|shift|shifts|aletheia|""" +
             // Planned finish labels (ignored clocks) — not "planned duty" factors
             """finish|finished|landing|arrival|arrivo|fine|termine|""" +
             """today|oggi|hello|hi|hey|ciao|buongiorno|buonasera|morning|evening|afternoon|""" +
-            """mattina|pomeriggio|sera|good|""" +
+            """mattina|pomeriggio|sera|good|evening|""" +
             """tell|dimmi|dici|say|says|vorrei|puoi|serve|servono|aiuto|help|about|regarding|""" +
             """riguardo|concerning|info|information|informazioni|details|dettagli|""" +
             """thanks|thank|thx|grazie|prego|favore|allowed|allow|permesso|limite|limit|limits|limiti|""" +
             """following|seguente|here|ecco|below|above|just|consider|considering|""" +
-            """ok|okay|rewrite|riscrivo|""" +
+            """ok|okay|rewrite|riscrivo|get|got|run|runs|kindly|pls|please|""" +
             // Clock suffixes only (am/pm as timezone markers — never flight codes, R7.4)
             """am|pm|utc|gmt|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|minutes?|minuti|h""" +
             """)\b"""
@@ -1726,20 +1769,25 @@ object AletheiaOfflineNativeGuards {
         """^(?:riscrivo|rewrite)\s*:\s*""",
         RegexOption.IGNORE_CASE
     )
-    /** R7.6: open-summary sector corrections. */
+    /** R7.6 / R8.2 / R8.5: open-summary sector corrections (incl. portalo / no aspetta). */
     private val SECTOR_CORRECTION = Regex(
         """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|porta(?:lo)?\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\b""" +
-            """|\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\s+total(?:e|i)?\b""",
+            """|\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\s+total(?:e|i)?\b""" +
+            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b\d+\s*(?:sectors?|legs?|settori|tratte)\b""" +
+            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b(?:report|inizio|start)\b.{0,12}\d""",
         RegexOption.IGNORE_CASE
     )
     /** R7.5: only these single-letter tokens may be silently dropped. */
     private val SINGLE_LETTER_OK = setOf("a", "e", "i", "o", "y", "è")
     /** Duty-factor prose that blocks when sent alone (R7.1). */
     private val DUTY_FACTOR_PROSE = Regex(
+        // Prefix stems (no trailing \b after roots) so augmented/acclimatato match (R8.1).
         """\b(?:equipaggio|crew|riposo|rest|stand\s*-?\s*by|standby|reserve|riserva|""" +
-            """acclimat|aumentat|augment|spezzat|split|estensione|extension|discrezione|""" +
-            """discretion|rinforzat|comandante|commander|unknown|tbd|tba|extra|planned|""" +
-            """pianificat|sconosciut|shift|turno)\b""",
+            """acclimat\w*|aumentat\w*|augment\w*|spezzat\w*|frazionat\w*|split|""" +
+            """estensione|extension|discrezione|discretion|rinforzat\w*|comandante|commander|""" +
+            """unknown|tbd|tba|extra|planned|pianificat\w*|sconosciut\w*|""" +
+            """positioning|deadhead|dead\s*-?\s*head|fusi?\s+orar\w*|fusorari|""" +
+            """relief\s+pilot|pilota\s+di\s+rilievo|(?:three|3)\s+pilots?)""",
         RegexOption.IGNORE_CASE
     )
     /** Explicitly cumulative vs a restatement of the same one-extra scenario. */
