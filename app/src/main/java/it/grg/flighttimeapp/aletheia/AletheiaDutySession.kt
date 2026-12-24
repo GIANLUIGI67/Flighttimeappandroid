@@ -105,6 +105,28 @@ class AletheiaDutySession {
         private set
 
     /**
+     * R11: whole user messages that received a non-duty reply (from last clean duty / clear).
+     * Cited in every subsequent summary until [clear] / new duty. Pure greeting/thanks /
+     * confirm / «no» / new-duty alone are never stored.
+     */
+    @Volatile
+    var priorUnusedMessages: List<String> = emptyList()
+        private set
+
+    /** True after a summary cited [priorUnusedMessages]. */
+    @Volatile
+    var priorUnusedCited: Boolean = false
+        private set
+
+    /**
+     * R11 / D89: words-ack dismissed unrecognized pending for confirmability, but the
+     * cited word memory in [pendingBlockingNote] must remain until clear / new duty.
+     */
+    @Volatile
+    var pendingBlockingWordsAcked: Boolean = false
+        private set
+
+    /**
      * Field the immediately preceding reply asked for (B2). A lone number/clock may fill
      * a field only when this matches that field.
      */
@@ -149,6 +171,9 @@ class AletheiaDutySession {
         pendingBlockingNote = null
         pendingBlockingCited = false
         pendingBlockingIsRecognizedFactor = false
+        pendingBlockingWordsAcked = false
+        priorUnusedMessages = emptyList()
+        priorUnusedCited = false
         lastAskedField = AskedField.NONE
         lastEmittedDutyFingerprint = null
         lastClearReason = reason
@@ -203,7 +228,7 @@ class AletheiaDutySession {
         ignorePriorDutyHistory = true
         priorUnassignedNote = null
         lastAskedField = AskedField.NONE
-        // unansweredAsideNote / pendingBlockingNote intentionally kept
+        // unansweredAsideNote / pendingBlockingNote / priorUnusedMessages intentionally kept
     }
 
     fun arm(summary: PendingSummary) {
@@ -273,12 +298,29 @@ class AletheiaDutySession {
         if (pendingBlockingCited) {
             pendingBlockingCited = false
         }
+        // New unrecognized content after a words-ack requires another ack.
+        if (!recognizedFactor) {
+            pendingBlockingWordsAcked = false
+        }
         // A new blocking note cancels any prior words-ack offer.
         if (phase == Phase.WORDS_ACK_PENDING) {
             wordsAckFingerprint = null
             wordsAckSummary = null
             phase = Phase.IDLE
         }
+    }
+
+    /** Store a whole prior user message that received a non-duty reply (R11). */
+    fun rememberPriorUnusedMessage(message: String?) {
+        val trimmed = message?.trim().orEmpty()
+        if (trimmed.isEmpty()) return
+        if (priorUnusedMessages.any { it.equals(trimmed, ignoreCase = true) }) return
+        priorUnusedMessages = priorUnusedMessages + trimmed
+        priorUnusedCited = false
+    }
+
+    fun markPriorUnusedCited() {
+        if (priorUnusedMessages.isNotEmpty()) priorUnusedCited = true
     }
 
     fun markPendingBlockingCited() {
@@ -289,11 +331,13 @@ class AletheiaDutySession {
         pendingBlockingNote = null
         pendingBlockingCited = false
         pendingBlockingIsRecognizedFactor = false
+        pendingBlockingWordsAcked = false
     }
 
     /**
-     * Consume a matching words-ack tap: returns the confirm snapshot and clears the ack arm
-     * plus unrecognized pending. No-op when fingerprint/conversation/word list do not match.
+     * Consume a matching words-ack tap: returns the confirm snapshot and clears the ack arm.
+     * R11/D89: unrecognized word **memory stays** in [pendingBlockingNote] for later citations;
+     * only confirmability is unlocked via [pendingBlockingWordsAcked].
      * Recognized uncovered factors are never cleared by words-ack (R10.6).
      */
     fun takeWordsAck(ackFingerprint: String?): PendingSummary? {
@@ -303,8 +347,8 @@ class AletheiaDutySession {
         val summary = wordsAckSummary ?: return null
         wordsAckFingerprint = null
         wordsAckSummary = null
-        // Unrecognized-only exit — never wipe a recognized uncovered factor.
-        clearPendingBlocking()
+        pendingBlockingWordsAcked = true
+        // Keep pendingBlockingNote / cited flags — memory must survive rewrite (D89).
         phase = Phase.IDLE
         lastEmittedDutyFingerprint = null
         return summary

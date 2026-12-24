@@ -64,7 +64,11 @@ class AletheiaOfflineEngine(
             AletheiaOfflineNativeGuards.mixedAsideResidue(trimmed)?.let {
                 session.rememberUnansweredAside(it)
             }
+            if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
+                session.rememberPriorUnusedMessage(trimmed)
+            }
             session.clearDutyData()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
         }
 
@@ -80,6 +84,13 @@ class AletheiaOfflineEngine(
             )
         }
 
+        // Non-duty reply: remember the whole user message (R11.1) unless exempt.
+        fun rememberPriorUnusedIfNeeded() {
+            if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
+                session.rememberPriorUnusedMessage(trimmed)
+            }
+        }
+
         // Peek recognized non-duty answers before R8.1 isolated pending-blocking.
         val manualsHit = AletheiaManuals.lookup(trimmed)
         val safetyHit = AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)
@@ -89,6 +100,7 @@ class AletheiaOfflineEngine(
 
         // 1) Verified manuals card (complete topic questions only — R9.2 gate is inside lookup)
         manualsHit?.let { (text, source) ->
+            rememberPriorUnusedIfNeeded()
             session.rememberUnansweredAside(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
@@ -97,6 +109,7 @@ class AletheiaOfflineEngine(
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL ||
             route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP
         ) {
+            rememberPriorUnusedIfNeeded()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
@@ -108,6 +121,7 @@ class AletheiaOfflineEngine(
                     route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
                 ))
         ) {
+            rememberPriorUnusedIfNeeded()
             session.rememberUnansweredAside(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
@@ -124,6 +138,7 @@ class AletheiaOfflineEngine(
             AletheiaOfflineSafetyGuards.looksLikeOffTopicQuestion(trimmed) &&
             !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
         if (offTopicQuestion) {
+            rememberPriorUnusedIfNeeded()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
@@ -132,6 +147,7 @@ class AletheiaOfflineEngine(
         // 6) Clearly non-operational (food / GK / entertainment) → needsNetwork below
         // 7) R8.1 invert: everything else isolated enters pending
         if (!clearlyNonOperationalAsk) {
+            rememberPriorUnusedIfNeeded()
             val isolatedWords = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
                 ?: trimmed.trim().take(120)
             val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
@@ -154,6 +170,7 @@ class AletheiaOfflineEngine(
         }
         // Fall through: clearly non-operational → needsNetwork (factors already ingested stay).
         safetyHit?.let { hit ->
+            rememberPriorUnusedIfNeeded()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(hit.text)
         }
@@ -168,11 +185,15 @@ class AletheiaOfflineEngine(
         )
 
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
+            rememberPriorUnusedIfNeeded()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(AletheiaOfflineTexts.offDomain(promptLang))
         }
 
         // Single switch: keep download/import/files, never show GGUF text while off.
         if (!ALETHEIA_LOCAL_MODEL_TEXT_ENABLED) {
+            rememberPriorUnusedIfNeeded()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(AletheiaOfflineTexts.needsNetwork(promptLang))
         }
 

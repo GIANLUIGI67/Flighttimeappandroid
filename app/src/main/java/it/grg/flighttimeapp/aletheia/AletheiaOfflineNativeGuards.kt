@@ -60,19 +60,26 @@ object AletheiaOfflineNativeGuards {
             "far117" -> "FAR 117"
             else -> summary.regulation.uppercase()
         }
+        // D89: keep unrecognized memory in the confirmable summary after the tap.
+        val memoryNote = mergeUnparsed(
+            summary.unparsedNote,
+            listOfNotNull(session.pendingBlockingNote, session.priorUnassignedNote)
+        )
         val text = formatDutySummary(
             label = label,
             startMinutes = summary.startMinutes,
             sectors = summary.sectors,
             currentMinutes = summary.currentMinutes,
             lang = replyLang,
-            notConsideredNote = summary.unparsedNote,
+            notConsideredNote = memoryNote,
             mixedAsideNote = summary.mixedAsideNote,
             uncoveredNote = null,
             unusedIdentifiers = emptyList(),
             confirmable = true,
-            blockReason = null
+            blockReason = null,
+            priorUnusedMessages = session.priorUnusedMessages
         )
+        if (session.priorUnusedMessages.isNotEmpty()) session.markPriorUnusedCited()
         session.arm(summary)
         return DutyGuardReply(
             text = text,
@@ -688,8 +695,34 @@ object AletheiaOfflineNativeGuards {
         val low = normalizedParameterText(prompt)
         if (DUTY_FACTOR_PROSE.containsMatchIn(low) || detectUncoveredFactor(low) != null) return true
         if (FACTOR_ABBREV_CUE.containsMatchIn(low)) return true
-        return (hasFtlSchemeOrDutyFields(low) || DUTY_INTENT.containsMatchIn(low)) &&
-            AMBIGUOUS_FACTOR_ABBREV_CUE.containsMatchIn(low)
+        if (!AMBIGUOUS_FACTOR_ABBREV_CUE.containsMatchIn(low)) return false
+        return hasFtlSchemeOrDutyFields(low) || DUTY_INTENT.containsMatchIn(low) ||
+            isAloneAmbiguousFactorAbbrevs(low)
+    }
+
+    /** R11.4: message is only dh/res/rst/wcl (punctuation allowed). */
+    fun isAloneAmbiguousFactorAbbrevs(prompt: String): Boolean {
+        val low = normalizedParameterText(prompt)
+        if (low.isBlank() || !AMBIGUOUS_FACTOR_ABBREV_CUE.containsMatchIn(low)) return false
+        val stripped = AMBIGUOUS_FACTOR_ABBREV_CUE.replace(low, " ")
+            .replace(Regex("""[\s,;:!?./\\+\-_'\"()]+"""), " ")
+            .trim()
+        return stripped.isEmpty()
+    }
+
+    /**
+     * R11.1: store whole message as prior-unused unless it is pure greeting/thanks,
+     * confirm, «no», or bare new-duty.
+     */
+    fun shouldRememberPriorUnused(prompt: String): Boolean {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) return false
+        val low = normalizedParameterText(trimmed)
+        if (isPureConfirm(low) || isPureReject(low)) return false
+        if (AletheiaOfflineSafetyGuards.isPureGreetingOrThanks(trimmed)) return false
+        val consume = consumeDutyMessage(trimmed)
+        if (consume.anotherDuty && !consume.hasApplyableFields && !consume.anotherSector) return false
+        return true
     }
 
     /**
@@ -711,8 +744,12 @@ object AletheiaOfflineNativeGuards {
         for (m in FACTOR_ABBREV_CUE.findAll(low)) {
             factorParts += m.value.lowercase()
         }
-        // Ambiguous abbrevs (dh/res/rst/wcl) only in duty-shaped messages — not manuals "DH vs MDA".
-        if (hasFtlSchemeOrDutyFields(low) || DUTY_INTENT.containsMatchIn(low)) {
+        // R11.4: dh/res/rst/wcl alone OR in a duty-shaped message = recognized factors.
+        // Other-topic mixes (e.g. "DH vs MDA", "how does this app work res?") stay point-1
+        // whole-message prior-unused, not factor pending.
+        if (hasFtlSchemeOrDutyFields(low) || DUTY_INTENT.containsMatchIn(low) ||
+            isAloneAmbiguousFactorAbbrevs(low)
+        ) {
             for (m in AMBIGUOUS_FACTOR_ABBREV_CUE.findAll(low)) {
                 factorParts += m.value.lowercase()
             }
@@ -1200,7 +1237,7 @@ object AletheiaOfflineNativeGuards {
         val hasRecognizedUncovered = session.pendingBlockingIsRecognizedFactor ||
             !uncoveredNote.isNullOrBlank()
         // R10.6: recognized uncovered factor — unlock only by clean rewrite after cite.
-        // R10.3: unrecognized words — never unlock by rewrite alone; words-ack tap required.
+        // R10.3: unrecognized words in a duty message — words-ack tap required (memory stays, D89).
         val cleanRewriteAfterCiteForFactor = hasPendingBlocking &&
             session.pendingBlockingCited &&
             hasRecognizedUncovered &&
@@ -1208,13 +1245,18 @@ object AletheiaOfflineNativeGuards {
             uncoveredNote.isNullOrBlank()
         val fieldsComplete = label != null && startOk && sectorsOk && currentOk &&
             !state.regulationIssue
-        val unrecognizedPending = hasPendingBlocking && !hasRecognizedUncovered
+        val unrecognizedPending = hasPendingBlocking && !hasRecognizedUncovered &&
+            !session.pendingBlockingWordsAcked
+        // R11.3: soft prior-unused (no factor / unassigned / duty fields) are cited in this
+        // summary and that citation alone unlocks confirmability in the same reply.
+        val priorUnused = session.priorUnusedMessages
         val confirmable = fieldsComplete &&
             !hasLatestUnassignedDigits &&
             !hasUnrecognizedLatest &&
             when {
                 !hasPendingBlocking -> true
                 cleanRewriteAfterCiteForFactor -> true
+                session.pendingBlockingWordsAcked && !hasRecognizedUncovered -> true
                 unrecognizedPending -> false
                 else -> false
             }
@@ -1224,20 +1266,17 @@ object AletheiaOfflineNativeGuards {
             hasRecognizedUncoveredFactor = hasRecognizedUncovered,
             hasUnrecognizedWords = unrecognizedPending
         )
-        // Persist / recall unassigned provenance across turns.
+        // Persist unassigned provenance across turns — keep citing until clear / new duty (R11).
         val priorRecall: String? = when {
             hasLatestUnassignedDigits -> {
                 val merged = mergeUnparsed(priorUnassignedNote, listOfNotNull(latestUnassignedNote))
                 session.rememberPriorUnassigned(merged)
                 null // latest listed via notConsidered; do not double prior
             }
-            !priorUnassignedNote.isNullOrBlank() -> {
-                session.clearPriorUnassigned()
-                priorUnassignedNote
-            }
+            !priorUnassignedNote.isNullOrBlank() -> priorUnassignedNote
             else -> null
         }
-        // Always surface pending blocking words while they exist (R7.1).
+        // Always surface pending blocking words while they exist (R7.1 / D89).
         val notConsidered = mergeUnparsed(
             mergeUnparsed(letterResidue, listOfNotNull(pendingBlocking)),
             listOfNotNull(if (hasLatestUnassignedDigits) latestUnassignedNote else null, priorRecall)
@@ -1248,6 +1287,9 @@ object AletheiaOfflineNativeGuards {
             // R7.1: citing pending blocking words in this reply unlocks a later clean rewrite.
             if (hasPendingBlocking) {
                 session.markPendingBlockingCited()
+            }
+            if (priorUnused.isNotEmpty()) {
+                session.markPriorUnusedCited()
             }
             if (!fieldsComplete) {
                 val needStart = unresolvedStart || state.startMinutes == null
@@ -1306,7 +1348,8 @@ object AletheiaOfflineNativeGuards {
                     confirmable = false,
                     blockReason = reason,
                     // Never invite a words-ack tap when fields are incomplete (button not offered).
-                    unrecognizedRewriteAsk = false
+                    unrecognizedRewriteAsk = false,
+                    priorUnusedMessages = priorUnused
                 )
                 if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
                 return DutyGuardReply(withNotes)
@@ -1334,7 +1377,8 @@ object AletheiaOfflineNativeGuards {
                 unusedIdentifiers = state.unusedIdentifiers,
                 confirmable = false,
                 blockReason = reason,
-                unrecognizedRewriteAsk = wordsAckEligible
+                unrecognizedRewriteAsk = wordsAckEligible,
+                priorUnusedMessages = priorUnused
             )
             if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
             if (wordsAckEligible && !pendingBlocking.isNullOrBlank()) {
@@ -1393,8 +1437,10 @@ object AletheiaOfflineNativeGuards {
             uncoveredNote = null,
             unusedIdentifiers = state.unusedIdentifiers,
             confirmable = true,
-            blockReason = null
+            blockReason = null,
+            priorUnusedMessages = priorUnused
         )
+        if (priorUnused.isNotEmpty()) session.markPriorUnusedCited()
         session.arm(
             AletheiaDutySession.PendingSummary(
                 fingerprint = fingerprint,
@@ -1426,6 +1472,15 @@ object AletheiaOfflineNativeGuards {
                 "no standby/reserve; no augmented crew; no split duty/rest; no commander extension."
         }
 
+    /** R11.3: prior-unused messages with factor / unassigned / duty fields stay under strict rules. */
+    private fun priorUnusedRequiresStrictRules(message: String): Boolean {
+        val low = normalizedParameterText(message)
+        if (hasBlockingDutyFactorCue(message)) return true
+        if (parseDutyInput(low).unassignedQuantities.isNotEmpty()) return true
+        if (hasFtlSchemeOrDutyFields(low)) return true
+        return false
+    }
+
     private fun formatDutySummary(
         label: String,
         startMinutes: Int,
@@ -1438,7 +1493,8 @@ object AletheiaOfflineNativeGuards {
         unusedIdentifiers: List<String> = emptyList(),
         confirmable: Boolean,
         blockReason: String?,
-        unrecognizedRewriteAsk: Boolean = false
+        unrecognizedRewriteAsk: Boolean = false,
+        priorUnusedMessages: List<String> = emptyList()
     ): String {
         val startText = "%02d:%02d".format(startMinutes / 60, startMinutes % 60)
         val body = if (lang == "it") {
@@ -1485,7 +1541,8 @@ object AletheiaOfflineNativeGuards {
             unusedIdentifiers = unusedIdentifiers,
             confirmable = confirmable,
             blockReason = blockReason,
-            unrecognizedRewriteAsk = unrecognizedRewriteAsk
+            unrecognizedRewriteAsk = unrecognizedRewriteAsk,
+            priorUnusedMessages = priorUnusedMessages
         )
     }
 
@@ -1498,9 +1555,20 @@ object AletheiaOfflineNativeGuards {
         unusedIdentifiers: List<String> = emptyList(),
         confirmable: Boolean,
         blockReason: String? = null,
-        unrecognizedRewriteAsk: Boolean = false
+        unrecognizedRewriteAsk: Boolean = false,
+        priorUnusedMessages: List<String> = emptyList()
     ): String = buildString {
         append(body)
+        // R11.2: whole prior-unused messages — never truncated; in the confirmable summary body.
+        if (priorUnusedMessages.isNotEmpty()) {
+            if (lang == "it") {
+                val joined = priorUnusedMessages.joinToString("; ") { "«$it»" }
+                append("\n\nMessaggi precedenti non usati nel calcolo: $joined.")
+            } else {
+                val joined = priorUnusedMessages.joinToString("; ") { "\"$it\"" }
+                append("\n\nEarlier messages not used in the calculation: $joined.")
+            }
+        }
         val unparsed = notConsideredNote?.takeIf { it.isNotBlank() }
         if (unparsed != null) {
             if (lang == "it") {
@@ -2094,7 +2162,7 @@ object AletheiaOfflineNativeGuards {
             """end|ends|ending|termina|maximum|max|massimo|massima|periodo|""" +
             """another|new|different|nuovo|nuova|altro|altra|un|una|one|""" +
             """tomorrow|domani|actually|scusa|anzi|realt[aà]|sorry|wrong|aspetta|wait|""" +
-            """posso|fare|faccio|aggiungere|add|do|doing|can|could|would|should|i|im|whats|were|dont|""" +
+            """posso|fare|faccio|fai|aggiungere|add|do|doing|can|could|would|should|i|im|whats|were|dont|""" +
             """what|qual|quale|il|la|lo|le|lfdp|""" +
             """how|long|quanto|tempo|still|need|needed|manca|please|pls|kindly|per|a|an|the|of|""" +
             """è|e'|se|mi|me|also|anche|solo|only|base|reference|riferimento|""" +
@@ -2128,7 +2196,7 @@ object AletheiaOfflineNativeGuards {
     )
     /** R7.6 / R8.2 / R8.5 / R9.5: open-summary sector / start corrections. */
     private val SECTOR_CORRECTION = Regex(
-        """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|porta(?:lo)?\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\b""" +
+        """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|fai|porta(?:lo)?\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\b""" +
             """|\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte)\s+total(?:e|i)?\b""" +
             """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b\d+\s*(?:sectors?|legs?|settori|tratte)\b""" +
             """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b(?:report|inizio|start)\b.{0,12}\d""" +

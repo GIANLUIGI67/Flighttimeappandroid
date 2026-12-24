@@ -246,6 +246,15 @@ object AletheiaOfflineSafetyGuards {
         return LIMIT_TOPIC_CUE.containsMatchIn(low) || NUMERIC_LIMIT_CUE.containsMatchIn(low)
     }
 
+    /** R11: pure greeting or thanks alone — never stored as prior-unused. */
+    fun isPureGreetingOrThanks(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return true
+        if (isThanksOnly(low)) return true
+        if (isGreetingOrSmallTalk(low) && !APP_HELP_CUE.containsMatchIn(low)) return true
+        return false
+    }
+
     /**
      * R10.3: whole message is only a pure greeting/thanks, app-help alone, or a complete
      * recognized other-topic ask — then unrecognized residue is not conversation-pending.
