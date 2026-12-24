@@ -146,20 +146,28 @@ class AletheiaDutyR8VerificationTest {
             conversationId = id
         )
         assertFalse(AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank())
-        if (data.awaitingDutyConfirm) {
-            // Only allowed after cite + clean fields; memory must remain.
-            assertFalse(AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank())
-        }
-        val rewrite = e.repo.sendOffline(
-            "EASA FTL inizio 06:20 3 settori",
-            previousUserMessages = listOf(
-                "EASA FTL",
-                "xyzzy glorp",
-                "EASA FTL inizio 06:20 3 settori"
-            ),
-            conversationId = id
+        // R10.3: unrecognized words need the words-ack tap — rewrite alone must not unlock.
+        assertFalse(
+            "unrecognized must not confirm by rewrite alone:\n${data.answer.take(200)}",
+            data.awaitingDutyConfirm
         )
-        assertTrue(rewrite.awaitingDutyConfirm)
+        val session = AletheiaDutySessions.forConversation(id)
+        val detailed = AletheiaOfflineNativeGuards.replyDetailed(
+            "EASA FTL inizio 06:20 3 settori",
+            "it",
+            listOf("EASA FTL", "xyzzy glorp"),
+            session
+        )
+        assertTrue(
+            "must offer words-ack for unrecognized:\n${detailed?.text}",
+            detailed?.awaitingWordsAck == true
+        )
+        val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+            "it",
+            detailed!!.fingerprint,
+            session
+        )
+        assertTrue(ack.awaitingConfirm)
     }
 
     // ---- R8.2 make it sectors ----

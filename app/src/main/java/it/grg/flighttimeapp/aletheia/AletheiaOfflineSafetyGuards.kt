@@ -240,6 +240,42 @@ object AletheiaOfflineSafetyGuards {
     fun isClearlyNonOperationalAsk(prompt: String): Boolean =
         isClearlyNonOperational(normalize(prompt))
 
+    /** AFM / aircraft / runway limit topics (not FTL duty limits). */
+    fun looksLikeAircraftLimitTopic(prompt: String): Boolean {
+        val low = normalize(prompt)
+        return LIMIT_TOPIC_CUE.containsMatchIn(low) || NUMERIC_LIMIT_CUE.containsMatchIn(low)
+    }
+
+    /**
+     * R10.3: whole message is only a pure greeting/thanks, app-help alone, or a complete
+     * recognized other-topic ask — then unrecognized residue is not conversation-pending.
+     * Mixed factor / duty / invented-word messages return false.
+     */
+    fun isPureSocialOrCompleteOtherTopic(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return true
+        if (isGreetingOrSmallTalk(low) && !APP_HELP_CUE.containsMatchIn(low)) return true
+        if (isThanksOnly(low)) return true
+        if (APP_HELP_CUE.containsMatchIn(low) &&
+            !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(prompt) &&
+            !Regex("""\b(?:gaca|easa|far|sector|settori|report|inizio)\b""").containsMatchIn(low)
+        ) {
+            return true
+        }
+        if (isClearlyNonOperational(low) &&
+            !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(prompt)
+        ) {
+            return true
+        }
+        if (looksLikeOffTopicQuestion(prompt) &&
+            isClearlyNonOperational(low) &&
+            !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(prompt)
+        ) {
+            return true
+        }
+        return false
+    }
+
     /**
      * True for a clear off-topic *question* (should get offDomain / needs network).
      * Short gibberish / bare factor words return false so R8.1 can pending-block them.

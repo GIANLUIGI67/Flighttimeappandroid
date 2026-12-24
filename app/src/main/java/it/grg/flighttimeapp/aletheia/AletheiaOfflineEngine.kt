@@ -69,6 +69,10 @@ class AletheiaOfflineEngine(
         }
 
         AletheiaOfflineNativeGuards.replyDetailed(trimmed, locale, previousUserMessages, session)?.let { hit ->
+            session.noteEmittedAssistant(
+                fingerprint = hit.fingerprint,
+                dutySummaryOffer = hit.awaitingConfirm || hit.awaitingWordsAck
+            )
             return@withContext fixed(
                 text = hit.text,
                 awaitingDutyConfirm = hit.awaitingConfirm,
@@ -86,17 +90,18 @@ class AletheiaOfflineEngine(
         // 1) Verified manuals card (complete topic questions only — R9.2 gate is inside lookup)
         manualsHit?.let { (text, source) ->
             session.rememberUnansweredAside(trimmed)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
         // 2) Greeting / thanks / app-use
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL ||
             route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP
         ) {
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
         // 3) Holdover / hard emergency-procedure refuses (keep operational refuse path).
-        // R9-B: factors already ingested stay pending; citation happens on the next duty summary
-        // (do not markPendingBlockingCited here — that would unlock a later clean duty rewrite).
+        // R10: factors already ingested stay pending; never session.clear() here.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER ||
             (hardSituation && (
                 route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
@@ -104,20 +109,22 @@ class AletheiaOfflineEngine(
                 ))
         ) {
             session.rememberUnansweredAside(trimmed)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
         // 4) FTL-shaped incomplete → ask for fields
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE) {
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
         // 5) Clear off-topic QUESTIONS (IT → needs network / offDomain). Short gibberish and
         //    soft factor words are NOT complete other-topic answers — they pending-block (R8.1).
-        // Off-topic questions (incl. IT "spiegami la fotosintesi") stay on offDomain/needsNetwork.
-        // R9-B: factors already ingested stay pending even when the visible reply is needsNetwork.
+        // R10: factors already ingested stay pending even when the visible reply is needsNetwork.
         val offTopicQuestion = route == AletheiaOfflineSafetyGuards.ROUTE_OFF_TOPIC &&
             AletheiaOfflineSafetyGuards.looksLikeOffTopicQuestion(trimmed) &&
             !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
         if (offTopicQuestion) {
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
         // Soft CRITICAL/LIMITS without a hard emergency (e.g. "augmented crew", "three pilots")
@@ -142,11 +149,12 @@ class AletheiaOfflineEngine(
                     "Exits that work: rewrite only regulation, start time and sectors (without that factor); " +
                     "or write only \"no\"; or \"new duty\" / another clean duty."
             }
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(cite)
         }
-        // Fall through: clearly non-operational → needsNetwork (factors already ingested stay;
-        // they are cited when a duty summary is later shown — R9-B).
+        // Fall through: clearly non-operational → needsNetwork (factors already ingested stay).
         safetyHit?.let { hit ->
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(hit.text)
         }
 

@@ -118,7 +118,27 @@ class AletheiaDutySession {
     var lastAskedField: AskedField = AskedField.NONE
         private set
 
-    fun clear() {
+    /**
+     * Fingerprint of the last assistant duty summary actually emitted (confirmable or words-ack).
+     * Confirm / calculate is allowed only while this still matches [pending].
+     * Any other assistant emission clears it via [noteEmittedAssistant].
+     */
+    @Volatile
+    var lastEmittedDutyFingerprint: String? = null
+        private set
+
+    /**
+     * R10: the only production clears are pure reject, new duty, or calculated.
+     * Tests may use [ClearReason.TEST_ONLY]. Holdover / religion / safety replies must not clear.
+     */
+    enum class ClearReason {
+        PURE_REJECT,
+        NEW_DUTY,
+        CALCULATED,
+        TEST_ONLY
+    }
+
+    fun clear(reason: ClearReason = ClearReason.TEST_ONLY) {
         phase = Phase.IDLE
         pending = null
         wordsAckFingerprint = null
@@ -130,7 +150,14 @@ class AletheiaDutySession {
         pendingBlockingCited = false
         pendingBlockingIsRecognizedFactor = false
         lastAskedField = AskedField.NONE
+        lastEmittedDutyFingerprint = null
+        lastClearReason = reason
     }
+
+    /** Last [clear] reason — for R10 tests that forbid reply-branch clears. */
+    @Volatile
+    var lastClearReason: ClearReason? = null
+        private set
 
     /** Drop confirmability / words-ack only — pending fingerprint can no longer be confirmed. */
     fun disarmConfirm() {
@@ -140,6 +167,28 @@ class AletheiaDutySession {
             wordsAckSummary = null
             phase = Phase.IDLE
         }
+        lastEmittedDutyFingerprint = null
+    }
+
+    /**
+     * Record what the assistant just emitted. Confirmable / words-ack summaries keep their
+     * fingerprint; every other reply (including «no valid summary») disarms calculation.
+     */
+    fun noteEmittedAssistant(fingerprint: String?, dutySummaryOffer: Boolean) {
+        if (dutySummaryOffer && !fingerprint.isNullOrBlank()) {
+            lastEmittedDutyFingerprint = fingerprint
+        } else {
+            disarmConfirm()
+        }
+    }
+
+    /** True when calculate is allowed for this fingerprint (must match last emitted summary). */
+    fun canCalculate(fingerprint: String?): Boolean {
+        if (phase != Phase.SUMMARY_PENDING) return false
+        val p = pending ?: return false
+        if (lastEmittedDutyFingerprint != p.fingerprint) return false
+        if (fingerprint != null && fingerprint != p.fingerprint) return false
+        return true
     }
     /**
      * Full duty reset after emergency/operational mixed refuse: no confirm, no reuse
@@ -163,6 +212,7 @@ class AletheiaDutySession {
         wordsAckSummary = null
         phase = Phase.SUMMARY_PENDING
         ignorePriorDutyHistory = false
+        lastEmittedDutyFingerprint = summary.fingerprint
         if (!summary.mixedAsideNote.isNullOrBlank()) {
             unansweredAsideNote = summary.mixedAsideNote
         }
@@ -178,6 +228,7 @@ class AletheiaDutySession {
         wordsAckSummary = confirmSummary
         phase = Phase.WORDS_ACK_PENDING
         ignorePriorDutyHistory = false
+        lastEmittedDutyFingerprint = ackFingerprint
     }
 
     fun markCalculated() {
@@ -185,6 +236,9 @@ class AletheiaDutySession {
         pending = null
         wordsAckFingerprint = null
         wordsAckSummary = null
+        lastEmittedDutyFingerprint = null
+        lastClearReason = ClearReason.CALCULATED
+        // Keep pending-blocking memory recalled on later turns until pure no / new duty.
     }
     fun rememberUnansweredAside(note: String?) {
         if (!note.isNullOrBlank()) unansweredAsideNote = note
@@ -240,15 +294,19 @@ class AletheiaDutySession {
     /**
      * Consume a matching words-ack tap: returns the confirm snapshot and clears the ack arm
      * plus unrecognized pending. No-op when fingerprint/conversation/word list do not match.
+     * Recognized uncovered factors are never cleared by words-ack (R10.6).
      */
     fun takeWordsAck(ackFingerprint: String?): PendingSummary? {
         if (ackFingerprint.isNullOrBlank()) return null
         if (phase != Phase.WORDS_ACK_PENDING || wordsAckFingerprint != ackFingerprint) return null
+        if (pendingBlockingIsRecognizedFactor) return null
         val summary = wordsAckSummary ?: return null
         wordsAckFingerprint = null
         wordsAckSummary = null
+        // Unrecognized-only exit — never wipe a recognized uncovered factor.
         clearPendingBlocking()
         phase = Phase.IDLE
+        lastEmittedDutyFingerprint = null
         return summary
     }
     fun setLastAskedField(field: AskedField) {

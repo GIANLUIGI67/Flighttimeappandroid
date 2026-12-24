@@ -116,7 +116,8 @@ class AletheiaDutyR7VerificationTest {
         val id = "r7-1-uncited-data"
         val session = AletheiaDutySessions.forConversation(id)
         // Simulate factor remembered but not yet cited (engine always cites; exercise state API).
-        session.rememberPendingBlocking("equipaggio rinforzato")
+        // R10.6: recognized uncovered factor (not unrecognized words).
+        session.rememberPendingBlocking("equipaggio rinforzato", recognizedFactor = true)
         assertFalse(session.pendingBlockingCited)
         val e = env()
         val data = e.repo.sendOffline(
