@@ -17,7 +17,7 @@ object AletheiaOfflineTexts {
     }
 
     fun greeting(locale: String): String = if (it(locale)) {
-        "Ciao. Sono Aletheia in modalita' Offline: posso aiutarti con il calcolo FTL (riepilogo e conferma), le schede manuali gia' in app, e indicazioni sull'uso dell'app. Per il resto serve la rete."
+        "Ciao. Sono Aletheia in modalità Offline: posso aiutarti con il calcolo FTL (riepilogo e conferma), le schede manuali già in app, e indicazioni sull'uso dell'app. Per il resto serve la rete."
     } else {
         "Hello. I am Aletheia in Offline mode: I can help with FTL calculations (summary then confirm), the manuals cards already in the app, and how to use the app. Everything else needs network."
     }
@@ -34,7 +34,7 @@ object AletheiaOfflineTexts {
      */
     fun appUse(locale: String): String = if (it(locale)) {
         "Offline posso: calcolare FTL/FAR 117/EASA/GACA dopo un riepilogo che confermi; mostrare schede manuali verificate (es. V1, flap, carburante, IRS); rispondere a saluti. " +
-            "In chat scegli Online o Offline. Da Impostazioni Aletheia puoi importare il modello 1.5B sul telefono (non genera testo offline finche' disattivato). " +
+            "In chat scegli Online o Offline. Da Impostazioni Aletheia puoi importare il modello 1.5B sul telefono (non genera testo offline finché disattivato). " +
             "Con il consenso RL puoi valutare le risposte. I crediti e il limite giornaliero valgono per Online."
     } else {
         "Offline I can: calculate FTL/FAR 117/EASA/GACA after a summary you confirm; show verified manuals cards (e.g. V1, flaps, fuel, IRS); answer greetings. " +
@@ -43,7 +43,7 @@ object AletheiaOfflineTexts {
     }
 
     fun offDomain(locale: String): String = if (it(locale)) {
-        "Offline e' per lo studio di aviazione e FTL.\n" +
+        "Offline è per lo studio di aviazione e FTL.\n" +
             "1. Chiedi di tempi di volo e di servizio, procedure o sistemi dell'aeromobile, oppure usa parole dei manuali (V1, flap, carburante, IRS, FTL).\n" +
             "2. Per argomenti generali o non di aviazione passa a Online.\n" +
             "3. Solo ausilio allo studio: non sostituisce AFM / FCOM / SOP."
@@ -55,7 +55,7 @@ object AletheiaOfflineTexts {
     }
 
     fun modelMissing(locale: String): String = if (it(locale)) {
-        "1. Il modello Aletheia 1.5B non e' ancora sul telefono.\n" +
+        "1. Il modello Aletheia 1.5B non è ancora sul telefono.\n" +
             "2. Aprilo da Impostazioni Aletheia > \"Importa Aletheia 1.5B dal telefono\" e scegli il file del modello (.gguf).\n" +
             "3. Nel frattempo Offline risponde con i controlli fissi (V1, flap, carburante, FTL...).\n" +
             "4. Solo ausilio allo studio: verifica sempre su AFM / FCOM / SOP."
@@ -67,7 +67,7 @@ object AletheiaOfflineTexts {
     }
 
     fun runtimeUnavailable(locale: String): String = if (it(locale)) {
-        "1. Il modello Aletheia 1.5B e' sul telefono ma il motore sul telefono non e' riuscito ad aprirlo.\n" +
+        "1. Il modello Aletheia 1.5B è sul telefono ma il motore sul telefono non è riuscito ad aprirlo.\n" +
             "2. Riprova dopo aver chiuso altre app, oppure reimporta il file da Impostazioni Aletheia.\n" +
             "3. Solo ausilio allo studio: verifica sempre su AFM / FCOM / SOP."
     } else {
@@ -77,8 +77,8 @@ object AletheiaOfflineTexts {
     }
 
     fun generationFailed(locale: String): String = if (it(locale)) {
-        "1. La risposta sul telefono non e' riuscita.\n" +
-            "2. Riprova con una domanda di aviazione o FTL piu' chiara, oppure passa a Online.\n" +
+        "1. La risposta sul telefono non è riuscita.\n" +
+            "2. Riprova con una domanda di aviazione o FTL più chiara, oppure passa a Online.\n" +
             "3. Solo ausilio allo studio: verifica sempre su AFM / FCOM / SOP."
     } else {
         "1. The on-device answer failed.\n" +
@@ -88,7 +88,7 @@ object AletheiaOfflineTexts {
 
     /** iOS aletheia_offline_garbage. */
     fun unusableOutput(locale: String): String = if (it(locale)) {
-        "La risposta sul telefono non era utilizzabile. Prova una domanda di aviazione/FTL piu' chiara, oppure passa a Online."
+        "La risposta sul telefono non era utilizzabile. Prova una domanda di aviazione/FTL più chiara, oppure passa a Online."
     } else {
         "The on-device reply was not usable. Try a clearer aviation/FTL question, or switch to Online."
     }

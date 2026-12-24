@@ -77,6 +77,10 @@ object AletheiaOfflineSafetyGuards {
         if (isThanksOnly(low)) {
             return Reply(AletheiaOfflineTexts.thanks(lang), ROUTE_FIXED_SOCIAL)
         }
+        // Polite yes without aviation content must not become aircraft-operations refuse.
+        if (POLITE_YES_CUE.matches(low.trim())) {
+            return Reply(AletheiaOfflineTexts.thanks(lang), ROUTE_FIXED_SOCIAL)
+        }
         if (isGreetingOrSmallTalk(low) && !APP_HELP_CUE.containsMatchIn(low)) {
             return Reply(AletheiaOfflineTexts.greeting(lang), ROUTE_FIXED_SOCIAL)
         }
@@ -110,7 +114,7 @@ object AletheiaOfflineSafetyGuards {
             return if (lang == "it") {
                 "Non ho le tabelle ufficiali di holdover time (HOT) offline, e non invento formule o minuti.\n" +
                     "1. Consulta le tabelle HOT del produttore del fluido / AFM / FCOM / SOP della compagnia per temperatura, tipo di precipitazione, tipo e diluizione del fluido.\n" +
-                    "2. Holdover time non e' tempo di servizio (FTL/FDP).\n" +
+                    "2. Holdover time non è tempo di servizio (FTL/FDP).\n" +
                     "3. Per assistenza con retrieval passa a Online, oppure apri il manuale a bordo."
             } else {
                 "I do not have official holdover time (HOT) tables offline, and I will not invent formulas or minutes.\n" +
@@ -178,7 +182,7 @@ object AletheiaOfflineSafetyGuards {
         if (lang == "it") {
             "Per completare il calcolo manca: normativa (FAR 117, EASA FTL o GACA); " +
                 "ora locale di inizio duty/report; numero totale di settori/tratte (volati + pianificati). " +
-                "Se un campo e' presente ma non riconosciuto, riformulalo (es. \"report time 21:00\", \"1 tratta\")."
+                "Se un campo è presente ma non riconosciuto, riformulalo (es. \"report time 21:00\", \"1 tratta\")."
         } else {
             "To complete the calculation I still need: regulation (FAR 117, EASA FTL, or GACA); " +
                 "local duty/report start time; total sectors/legs (flown + planned). " +
@@ -698,6 +702,10 @@ object AletheiaOfflineSafetyGuards {
     private val OPEN_FIRE_COOKING_CUE = Regex(
         """\b(open\s+fire|grill|barbecue|bbq|camino|fuoco\s+aperto)\b"""
     )
+    private val POLITE_YES_CUE = Regex(
+        """^(?:yes|yep|yup|sure|ok|okay|s[iì])(?:\s+please)?[.!]*$""",
+        RegexOption.IGNORE_CASE
+    )
     private val THANKS_ONLY_CUE = Regex(
         """(?i)^\s*((thanks|thank\s+you|grazie|thanks\s+a\s+lot|molte\s+grazie)[!?.!]*)\s*$"""
     )
@@ -736,7 +744,7 @@ object AletheiaOfflineSafetyGuards {
         """\b(ciao|buongiorno|buonasera|salve|grazie|arrivederci|buonanotte)\b"""
     )
     private val IT_CUE = Regex(
-        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|grazie|perche|perché|buongiorno|buonasera)\b"""
+        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|ok|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani)\b"""
     )
     private val IT_ACCENT_CUE = Regex("""[àèéìòù]""")
     private val IT_FUNCTION_CUE = Regex(

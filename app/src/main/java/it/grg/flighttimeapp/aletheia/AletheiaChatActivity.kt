@@ -41,6 +41,7 @@ class AletheiaChatActivity : AppCompatActivity() {
     private lateinit var modeOffline: MaterialButton
 
     private val messages = mutableListOf<AletheiaChatMessage>()
+    private var conversationId = UUID.randomUUID().toString()
     private var sendJob: Job? = null
     private var thinkingAnimator: ObjectAnimator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -71,7 +72,8 @@ class AletheiaChatActivity : AppCompatActivity() {
 
         adapter = AletheiaMessageAdapter(
             onFeedback = { msg, rating -> promptFeedback(msg, rating) },
-            onDutyConfirm = { msg -> sendDutyConfirm(msg) }
+            onDutyConfirm = { msg -> sendDutyConfirm(msg) },
+            isDutyArmed = { dutySession().isArmedFingerprint(it) }
         )
         adapter.feedbackRequired = repo.prefs.trainingConsentGranted
         recycler.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
@@ -110,8 +112,11 @@ class AletheiaChatActivity : AppCompatActivity() {
         }
     }
 
+    private fun dutySession() = AletheiaDutySessions.forConversation(conversationId)
+
     private fun setOnlineMode(online: Boolean) {
         repo.prefs.preferredModeOnline = online
+        dutySession().disarmConfirm()
         modeOnline.alpha = if (online) 1f else 0.55f
         modeOffline.alpha = if (online) 0.55f else 1f
         updateSubtitle()
@@ -213,7 +218,7 @@ class AletheiaChatActivity : AppCompatActivity() {
         scheduleThinkingIndicator()
         sendJob = lifecycleScope.launch {
             try {
-                val result = repo.confirmDutyOffline(fingerprint)
+                val result = repo.confirmDutyOffline(fingerprint, conversationId)
                 messages.add(
                     AletheiaChatMessage(
                         id = result.messageId,
@@ -285,16 +290,16 @@ class AletheiaChatActivity : AppCompatActivity() {
         // even if preferred mode is Online and the network returned.
         val forceLocalDutyConfirm =
             AletheiaOfflineNativeGuards.isPureConfirm(text) &&
-                AletheiaDutySession.phase == AletheiaDutySession.Phase.SUMMARY_PENDING &&
-                AletheiaDutySession.pending != null
+                dutySession().phase == AletheiaDutySession.Phase.SUMMARY_PENDING &&
+                dutySession().pending != null
 
         scheduleThinkingIndicator()
         sendJob = lifecycleScope.launch {
             try {
                 val result = when {
                     forceLocalDutyConfirm -> {
-                        val fp = AletheiaDutySession.pending!!.fingerprint
-                        repo.confirmDutyOffline(fp)
+                        val fp = dutySession().pending!!.fingerprint
+                        repo.confirmDutyOffline(fp, conversationId)
                     }
                     repo.prefs.preferredModeOnline -> {
                         if (!repo.hasNetwork()) {
@@ -303,12 +308,13 @@ class AletheiaChatActivity : AppCompatActivity() {
                                 R.string.aletheia_offline_fallback,
                                 Toast.LENGTH_SHORT
                             ).show()
-                            repo.sendOffline(text, priorUserPrompts)
+                            repo.sendOffline(text, priorUserPrompts, conversationId)
                         } else {
+                            dutySession().disarmConfirm()
                             repo.sendOnline(text, history)
                         }
                     }
-                    else -> repo.sendOffline(text, priorUserPrompts)
+                    else -> repo.sendOffline(text, priorUserPrompts, conversationId)
                 }
                 messages.add(
                     AletheiaChatMessage(
@@ -491,7 +497,7 @@ class AletheiaChatActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         hideThinking()
-        AletheiaDutySession.clear()
+        AletheiaDutySessions.clearConversation(conversationId)
         networkCallback?.let { callback ->
             val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             runCatching { cm.unregisterNetworkCallback(callback) }

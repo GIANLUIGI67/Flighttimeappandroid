@@ -38,6 +38,13 @@ class AletheiaRepository(
      * that fails afterwards must not re-queue and overwrite a newer choice.
      */
     private val lastOnlineFeedbackStartedAtMs = ConcurrentHashMap<String, Long>()
+    /**
+     * Last Firebase UID seen for a duty turn. A change vs the previous value clears every
+     * conversation's pending summary so account switches cannot confirm another user's plan.
+     */
+    @Volatile private var lastDutyUid: String? = null
+    @Volatile private var hasSeenDutyUid = false
+    private val dutyUidLock = Any()
 
     enum class FeedbackOutcome { SENT, QUEUED }
 
@@ -169,12 +176,19 @@ class AletheiaRepository(
 
     suspend fun sendOffline(
         prompt: String,
-        previousUserMessages: List<String> = emptyList()
+        previousUserMessages: List<String> = emptyList(),
+        conversationId: String = "default"
     ): AletheiaChatResult {
         if (!prefs.consentAnswered) throw AletheiaError.ConsentRequired()
+        ensureDutyClearedOnAccountChange()
         val clearGen = dataClearGeneration
         val locale = locale()
-        val reply = offline.answer(prompt, locale, previousUserMessages)
+        val reply = offline.answer(
+            prompt,
+            locale,
+            previousUserMessages,
+            session = AletheiaDutySessions.forConversation(conversationId)
+        )
         val messageId = newId()
         if (clearGen == dataClearGeneration) {
             queueTurn(messageId, prompt, reply.text, reply.source.logMode, locale, reply.engine)
@@ -208,12 +222,20 @@ class AletheiaRepository(
      * Local duty confirm by fingerprint. Never routes to Online chat even if the network
      * returned — Confirm UI and pure-confirm text with an armed summary stay offline.
      */
-    suspend fun confirmDutyOffline(fingerprint: String): AletheiaChatResult {
+    suspend fun confirmDutyOffline(
+        fingerprint: String,
+        conversationId: String = "default"
+    ): AletheiaChatResult {
         if (!prefs.consentAnswered) throw AletheiaError.ConsentRequired()
+        ensureDutyClearedOnAccountChange()
         val clearGen = dataClearGeneration
         val locale = locale()
         val token = AletheiaOfflineNativeGuards.confirmToken(locale)
-        val hit = AletheiaOfflineNativeGuards.confirmArmedSummary(locale, fingerprint)
+        val hit = AletheiaOfflineNativeGuards.confirmArmedSummary(
+            locale,
+            fingerprint,
+            session = AletheiaDutySessions.forConversation(conversationId)
+        )
         val reply = AletheiaEngineReply(
             text = hit.text,
             source = AletheiaSource.OFFLINE,
@@ -343,22 +365,41 @@ class AletheiaRepository(
      * and resumes syncing.
      */
     suspend fun deleteMyData(source: String = SOURCE_DELETE): AletheiaDeleteResult {
-        if (!hasNetwork()) throw AletheiaError.Network("offline")
-        outbox.pauseDispatch()
-        val result = try {
-            backend.deleteMyData(source)
-        } catch (e: Exception) {
+        try {
+            if (!hasNetwork()) throw AletheiaError.Network("offline")
+            outbox.pauseDispatch()
+            val result = try {
+                backend.deleteMyData(source)
+            } catch (e: Exception) {
+                outbox.resumeDispatch()
+                throw e
+            }
+            dataClearGeneration++
+            outbox.clearStorage()
             outbox.resumeDispatch()
-            throw e
+            prefs.clearPendingOnline()
+            prefs.consentAnswered = true
+            prefs.trainingConsentGranted = false
+            prefs.consentSyncPending = false
+            return result
+        } finally {
+            AletheiaDutySessions.clearAll()
         }
-        dataClearGeneration++
-        outbox.clearStorage()
-        outbox.resumeDispatch()
-        prefs.clearPendingOnline()
-        prefs.consentAnswered = true
-        prefs.trainingConsentGranted = false
-        prefs.consentSyncPending = false
-        return result
+    }
+
+    /**
+     * Drop every conversation's duty state when the signed-in UID changes (logout,
+     * account switch). First observation of a UID is not a change.
+     */
+    private fun ensureDutyClearedOnAccountChange() {
+        val uid = currentUid()
+        synchronized(dutyUidLock) {
+            if (hasSeenDutyUid && uid != lastDutyUid) {
+                AletheiaDutySessions.clearAll()
+            }
+            lastDutyUid = uid
+            hasSeenDutyUid = true
+        }
     }
 
     private fun queueTurn(

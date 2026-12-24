@@ -1,7 +1,9 @@
 package it.grg.flighttimeapp.aletheia
 
+import java.util.concurrent.ConcurrentHashMap
+
 /**
- * Offline duty summary → confirm → calculate session.
+ * Offline duty summary → confirm → calculate session for **one conversation**.
  * State names are mirrored on iOS (`AletheiaDutySession` / same phase names).
  *
  * No FDP number is shown until [Phase.SUMMARY_PENDING] is confirmed for the
@@ -11,9 +13,11 @@ package it.grg.flighttimeapp.aletheia
  * Confirmability rules (mirrored on iOS):
  * - Any user message that is not ONLY a pure confirm immediately [disarmConfirm].
  * - A new confirmable summary can be armed only after that message builds and shows one.
- * - Critical/mixed refuse also [clearDutyData] so follow-ups do not reuse prior duty fields.
+ * - Critical/mixed refuse also [clearDutyData] so follow-ups do not reuse prior duty fields
+ *   (but [unansweredAsideNote] survives until shown once in the next summary).
+ * - State is never process-global: use [AletheiaDutySessions.forConversation].
  */
-object AletheiaDutySession {
+class AletheiaDutySession {
     enum class Phase {
         IDLE,
         SUMMARY_PENDING,
@@ -56,11 +60,17 @@ object AletheiaDutySession {
     var unansweredAsideNote: String? = null
         private set
 
+    /** Unassigned digit/time tokens from earlier turns, recalled until shown. */
+    @Volatile
+    var priorUnassignedNote: String? = null
+        private set
+
     fun clear() {
         phase = Phase.IDLE
         pending = null
         ignorePriorDutyHistory = false
         unansweredAsideNote = null
+        priorUnassignedNote = null
     }
 
     /** Drop confirmability only — pending fingerprint can no longer be confirmed. */
@@ -74,12 +84,14 @@ object AletheiaDutySession {
     /**
      * Full duty reset after emergency/operational mixed refuse: no confirm, no reuse
      * of prior duty fields from chat history until a new plan is stated.
+     * Does **not** clear [unansweredAsideNote] (A8): the next summary must recall it once.
      */
     fun clearDutyData() {
         phase = Phase.IDLE
         pending = null
         ignorePriorDutyHistory = true
-        unansweredAsideNote = null
+        priorUnassignedNote = null
+        // unansweredAsideNote intentionally kept
     }
 
     fun arm(summary: PendingSummary) {
@@ -104,6 +116,14 @@ object AletheiaDutySession {
         unansweredAsideNote = null
     }
 
+    fun rememberPriorUnassigned(note: String?) {
+        if (!note.isNullOrBlank()) priorUnassignedNote = note
+    }
+
+    fun clearPriorUnassigned() {
+        priorUnassignedNote = null
+    }
+
     fun acknowledgeHistoryReuse() {
         ignorePriorDutyHistory = false
     }
@@ -124,5 +144,25 @@ object AletheiaDutySession {
     fun isArmedFingerprint(fingerprint: String?): Boolean {
         if (fingerprint.isNullOrBlank()) return false
         return phase == Phase.SUMMARY_PENDING && pending?.fingerprint == fingerprint
+    }
+}
+
+/**
+ * Per-conversation duty sessions. Never share one pending summary across chats.
+ * Deletion / account change must call [clearAll].
+ */
+object AletheiaDutySessions {
+    private val sessions = ConcurrentHashMap<String, AletheiaDutySession>()
+
+    fun forConversation(conversationId: String): AletheiaDutySession =
+        sessions.getOrPut(conversationId) { AletheiaDutySession() }
+
+    fun clearConversation(conversationId: String) {
+        sessions.remove(conversationId)?.clear()
+    }
+
+    fun clearAll() {
+        sessions.values.forEach { it.clear() }
+        sessions.clear()
     }
 }

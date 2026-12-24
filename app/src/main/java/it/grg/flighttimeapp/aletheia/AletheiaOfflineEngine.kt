@@ -32,7 +32,8 @@ class AletheiaOfflineEngine(
     suspend fun answer(
         prompt: String,
         locale: String = "en",
-        previousUserMessages: List<String> = emptyList()
+        previousUserMessages: List<String> = emptyList(),
+        session: AletheiaDutySession = AletheiaDutySessions.forConversation("test")
     ): AletheiaEngineReply = withContext(Dispatchers.Default) {
         val started = System.currentTimeMillis()
         val trimmed = prompt.trim()
@@ -47,18 +48,22 @@ class AletheiaOfflineEngine(
         // immediately removes confirmability from a pending summary — before any early exit.
         val pureConfirm = AletheiaOfflineNativeGuards.isPureConfirm(trimmed)
         if (!pureConfirm) {
-            AletheiaDutySession.disarmConfirm()
+            session.disarmConfirm()
         }
 
         // FTL + emergency/critical: refuse the critical ask; also wipe duty data so a later
         // "another sector" / confirm cannot reuse the previous plan.
+        // A8: remember unanswered non-duty words before clearDutyData (aside survives until shown once).
         val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
         if (blocksCriticalOverFtl) {
-            AletheiaDutySession.clearDutyData()
+            AletheiaOfflineNativeGuards.mixedAsideResidue(trimmed)?.let {
+                session.rememberUnansweredAside(it)
+            }
+            session.clearDutyData()
             return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
         }
 
-        AletheiaOfflineNativeGuards.replyDetailed(trimmed, locale, previousUserMessages)?.let { hit ->
+        AletheiaOfflineNativeGuards.replyDetailed(trimmed, locale, previousUserMessages, session)?.let { hit ->
             return@withContext fixed(
                 text = hit.text,
                 awaitingDutyConfirm = hit.awaitingConfirm,

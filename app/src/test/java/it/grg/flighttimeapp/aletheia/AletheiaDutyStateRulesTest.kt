@@ -14,9 +14,11 @@ import org.junit.Test
  */
 class AletheiaDutyStateRulesTest {
 
+    private fun session() = AletheiaDutySessions.forConversation("test")
+
     @Before
     fun clearSession() {
-        AletheiaDutySession.clear()
+        AletheiaDutySessions.clearAll()
     }
 
     @Test
@@ -37,7 +39,7 @@ class AletheiaDutyStateRulesTest {
             listOf(plan)
         )
         assertFalse(mixed.awaitingDutyConfirm)
-        assertTrue(AletheiaDutySession.ignorePriorDutyHistory || AletheiaDutySession.pending == null)
+        assertTrue(session().ignorePriorDutyHistory || session().pending == null)
 
         val confirm = eng.answer("confirm", "en", listOf(plan, mixed.text))
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(confirm.text))
@@ -88,7 +90,7 @@ class AletheiaDutyStateRulesTest {
                 low.contains("not considered") || low.contains("non considerato") ||
                 low.contains("missing") || low.contains("manca") || low.contains("sector")
         )
-        assertEquals(AletheiaDutySession.Phase.IDLE, AletheiaDutySession.phase)
+        assertEquals(AletheiaDutySession.Phase.IDLE, session().phase)
     }
 
     @Test
@@ -99,8 +101,8 @@ class AletheiaDutyStateRulesTest {
         val s2 = AletheiaOfflineNativeGuards.reply("inizio 14:00", "it", listOf(first))!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(s2))
         assertFalse(
-            AletheiaDutySession.phase == AletheiaDutySession.Phase.SUMMARY_PENDING &&
-                AletheiaDutySession.pending?.sectors == 7
+            session().phase == AletheiaDutySession.Phase.SUMMARY_PENDING &&
+                session().pending?.sectors == 7
         )
     }
 
@@ -123,7 +125,7 @@ class AletheiaDutyStateRulesTest {
         for (base in bases) {
             for (extra in extras) {
                 for (place in positions) {
-                    AletheiaDutySession.clear()
+                    session().clear()
                     val prompt = place(base, extra)
                     val reply = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en") ?: continue
                     checked++
@@ -174,7 +176,7 @@ class AletheiaDutyStateRulesTest {
         val followUps = listOf("12", "7", "11:00", "total 4 sectors 9")
         for (root in roots) {
             for (follow in followUps) {
-                AletheiaDutySession.clear()
+                session().clear()
                 AletheiaOfflineNativeGuards.reply(root, "en")
                 val second = AletheiaOfflineNativeGuards.replyDetailed(follow, "en", listOf(root))
                     ?: continue
@@ -200,7 +202,7 @@ class AletheiaDutyStateRulesTest {
         )!!
         assertTrue(hit.awaitingConfirm)
         val fp = hit.fingerprint!!
-        AletheiaDutySession.disarmConfirm()
+        session().disarmConfirm()
         val late = AletheiaOfflineNativeGuards.confirmArmedSummary("en", fp)
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(late.text))
         assertTrue(late.text.lowercase().contains("no valid summary") || late.text.lowercase().contains("riepilogo"))
@@ -244,7 +246,7 @@ class AletheiaDutyStateRulesTest {
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(no))
         assertTrue(no.lowercase().contains("correct") || no.lowercase().contains("correggere"))
         assertFalse(no.lowercase().contains("qrh") || no.lowercase().contains("verified offline content"))
-        assertEquals(AletheiaDutySession.Phase.IDLE, AletheiaDutySession.phase)
+        assertEquals(AletheiaDutySession.Phase.IDLE, session().phase)
     }
 
     @Test
@@ -354,10 +356,10 @@ class AletheiaDutyStateRulesTest {
             runtime = FakeRuntime()
         )
         eng.answer("GACA report time 06:00, 2 sectors", "en")
-        assertEquals(AletheiaDutySession.Phase.SUMMARY_PENDING, AletheiaDutySession.phase)
+        assertEquals(AletheiaDutySession.Phase.SUMMARY_PENDING, session().phase)
         // Non-confirm message that does not rebuild a summary.
         eng.answer("hello", "en", listOf("GACA report time 06:00, 2 sectors"))
-        assertFalse(AletheiaDutySession.phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
+        assertFalse(session().phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
         val yes = eng.answer("yes", "en")
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
     }

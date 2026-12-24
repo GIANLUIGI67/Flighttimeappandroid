@@ -16,7 +16,7 @@ class AletheiaOfflineFixedPathTest {
 
     @Before
     fun setUp() {
-        AletheiaDutySession.clear()
+        AletheiaDutySessions.clearAll()
         runtime = FakeRuntime(output = "SECRET_GGUF_SHOULD_NOT_APPEAR")
         engine = AletheiaOfflineEngine(
             store = AletheiaLocalModelStore(Files.createTempDirectory("aletheia-fixed").toFile()),

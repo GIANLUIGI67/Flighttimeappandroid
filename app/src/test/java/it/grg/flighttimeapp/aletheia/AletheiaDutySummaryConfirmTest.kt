@@ -15,9 +15,11 @@ import org.junit.Test
  */
 class AletheiaDutySummaryConfirmTest {
 
+    private fun session() = AletheiaDutySessions.forConversation("test")
+
     @Before
     fun clearSession() {
-        AletheiaDutySession.clear()
+        AletheiaDutySessions.clearAll()
     }
 
     @Test
@@ -33,7 +35,7 @@ class AletheiaDutySummaryConfirmTest {
         assertTrue(a.contains("06:00"))
         assertTrue(a.contains("GACA"))
         assertTrue(a.contains("2"))
-        assertEquals(AletheiaDutySession.Phase.SUMMARY_PENDING, AletheiaDutySession.phase)
+        assertEquals(AletheiaDutySession.Phase.SUMMARY_PENDING, session().phase)
     }
 
     @Test
@@ -48,7 +50,7 @@ class AletheiaDutySummaryConfirmTest {
         assertTrue(calc.contains("EASA FTL"))
         assertTrue(calc.contains("08:00"))
         assertTrue(calc.contains("3"))
-        assertEquals(AletheiaDutySession.Phase.CALCULATED, AletheiaDutySession.phase)
+        assertEquals(AletheiaDutySession.Phase.CALCULATED, session().phase)
     }
 
     @Test
@@ -67,7 +69,7 @@ class AletheiaDutySummaryConfirmTest {
                 dirty.contains("07:00")
         )
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(dirty))
-        if (AletheiaDutySession.phase == AletheiaDutySession.Phase.SUMMARY_PENDING) {
+        if (session().phase == AletheiaDutySession.Phase.SUMMARY_PENDING) {
             assertTrue(dirty.contains("07:00"))
         }
     }
@@ -75,8 +77,8 @@ class AletheiaDutySummaryConfirmTest {
     @Test
     fun incompleteSummaryNotConfirmable() {
         val ask = AletheiaOfflineNativeGuards.reply("What is my legality?", "en")!!
-        assertFalse(AletheiaOfflineNativeGuards.isDutySummary(ask) && AletheiaDutySession.phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
-        assertEquals(AletheiaDutySession.Phase.IDLE, AletheiaDutySession.phase)
+        assertFalse(AletheiaOfflineNativeGuards.isDutySummary(ask) && session().phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
+        assertEquals(AletheiaDutySession.Phase.IDLE, session().phase)
         val bare = AletheiaOfflineNativeGuards.reply("confirm", "en", listOf("What is my legality?"))!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bare))
         assertTrue(
@@ -89,8 +91,8 @@ class AletheiaDutySummaryConfirmTest {
     @Test
     fun topicChangeClearsPending_laterYesDoesNotCalculate() {
         AletheiaOfflineNativeGuards.reply("GACA report time 06:00, 2 sectors", "en")
-        assertEquals(AletheiaDutySession.Phase.SUMMARY_PENDING, AletheiaDutySession.phase)
-        AletheiaDutySession.disarmConfirm()
+        assertEquals(AletheiaDutySession.Phase.SUMMARY_PENDING, session().phase)
+        session().disarmConfirm()
         val topic = AletheiaOfflineNativeGuards.reply(
             "What is photosynthesis?",
             "en",
@@ -98,8 +100,8 @@ class AletheiaDutySummaryConfirmTest {
         )
         assertNull(topic)
         assertTrue(
-            AletheiaDutySession.phase == AletheiaDutySession.Phase.IDLE ||
-                AletheiaDutySession.pending == null
+            session().phase == AletheiaDutySession.Phase.IDLE ||
+                session().pending == null
         )
         val yes = AletheiaOfflineNativeGuards.reply(
             "yes",

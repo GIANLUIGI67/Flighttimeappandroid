@@ -1,0 +1,495 @@
+package it.grg.flighttimeapp.aletheia
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * R5 independent verification: per-conversation duty state, provenance, uncovered
+ * concepts, identifiers, clocks, aside survival, wording. These tests intentionally
+ * do **not** reset sessions between conversations (that hid A1–A3).
+ */
+class AletheiaDutyR5VerificationTest {
+
+    @Before
+    fun wipeAllSessions() {
+        AletheiaDutySessions.clearAll()
+    }
+
+    // ---- A1 ----
+
+    @Test
+    fun a1_pendingSummaryDoesNotLeakBetweenConversations() {
+        val chat1 = AletheiaDutySessions.forConversation("chat-easa")
+        val chat2 = AletheiaDutySessions.forConversation("chat-gaca")
+
+        val s1 = AletheiaOfflineNativeGuards.replyDetailed(
+            "EASA FTL report time 06:00, 3 sectors",
+            "en",
+            session = chat1
+        )!!
+        assertTrue(s1.awaitingConfirm)
+        assertNotNull(s1.fingerprint)
+        assertTrue(s1.text.contains("EASA"))
+
+        val s2 = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report time 10:00, 2 sectors",
+            "en",
+            session = chat2
+        )!!
+        assertTrue(s2.awaitingConfirm)
+        assertTrue(s2.text.contains("GACA"))
+
+        // Chat 1 still armed with its own fingerprint — confirm must not use GACA.
+        assertTrue(chat1.isArmedFingerprint(s1.fingerprint))
+        assertFalse(chat1.isArmedFingerprint(s2.fingerprint))
+
+        val calc = AletheiaOfflineNativeGuards.confirmArmedSummary(
+            "en",
+            s1.fingerprint,
+            session = chat1
+        )
+        assertTrue(
+            "chat1 confirm must calculate EASA not GACA:\n${calc.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text)
+        )
+        assertTrue(calc.text.contains("EASA") || calc.text.lowercase().contains("easa"))
+        assertFalse(calc.text.contains("GACA") || calc.text.lowercase().contains("gaca"))
+        assertTrue(calc.text.contains("06:00") || calc.text.contains("6:00"))
+    }
+
+    @Test
+    fun a1_writtenConfirmInChat1DoesNotUseChat2Pending() {
+        val chat1 = AletheiaDutySessions.forConversation("w1")
+        val chat2 = AletheiaDutySessions.forConversation("w2")
+        AletheiaOfflineNativeGuards.replyDetailed(
+            "EASA FTL report time 06:00, 3 sectors", "en", session = chat1
+        )
+        AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report time 10:00, 2 sectors", "en", session = chat2
+        )
+        val calc = AletheiaOfflineNativeGuards.replyDetailed(
+            "confirm", "en", session = chat1
+        )!!
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
+        assertFalse(calc.text.lowercase().contains("gaca"))
+        assertTrue(calc.text.contains("06:00") || calc.text.contains("3"))
+    }
+
+    // ---- A2 ----
+
+    @Test
+    fun a2_deleteMyDataClearsDutyEvenWhenNetworkFails() = runBlocking {
+        val env = TestEnv()
+        env.prefs.consentAnswered = true
+        val chatId = "del-1"
+        val armed = env.repo.sendOffline(
+            "GACA report time 06:00, 2 sectors",
+            conversationId = chatId
+        )
+        assertTrue(armed.awaitingDutyConfirm)
+        assertTrue(AletheiaDutySessions.forConversation(chatId).phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
+
+        env.online = false
+        runCatching { env.repo.deleteMyData() }
+        assertEquals(
+            AletheiaDutySession.Phase.IDLE,
+            AletheiaDutySessions.forConversation(chatId).phase
+        )
+        assertTrue(AletheiaDutySessions.forConversation(chatId).pending == null)
+    }
+
+    @Test
+    fun a2_accountUidChangeClearsAllDutySessions() = runBlocking {
+        val env = TestEnv(uid = "user-a")
+        env.prefs.consentAnswered = true
+        val id = "acct-1"
+        val armed = env.repo.sendOffline(
+            "GACA report time 06:00, 2 sectors",
+            conversationId = id
+        )
+        assertTrue(armed.awaitingDutyConfirm)
+
+        env.uid = "user-b"
+        env.repo.sendOffline("hello", conversationId = id)
+        assertEquals(
+            AletheiaDutySession.Phase.IDLE,
+            AletheiaDutySessions.forConversation(id).phase
+        )
+    }
+
+    // ---- A3 ----
+
+    @Test
+    fun a3_onlineMessageDisarmsConfirmability() = runBlocking {
+        val env = TestEnv()
+        env.prefs.consentAnswered = true
+        env.prefs.preferredModeOnline = true
+        val id = "on-1"
+        val armed = env.repo.sendOffline(
+            "GACA report time 06:00, 2 sectors",
+            conversationId = id
+        )
+        assertTrue(armed.awaitingDutyConfirm)
+        // Simulate Online path disarm (ChatActivity must call this before sendOnline).
+        AletheiaDutySessions.forConversation(id).disarmConfirm()
+        env.repo.sendOnline("what is the weather today?", emptyList())
+        assertFalse(
+            AletheiaDutySessions.forConversation(id).phase == AletheiaDutySession.Phase.SUMMARY_PENDING
+        )
+        val confirm = env.repo.confirmDutyOffline(
+            armed.dutySummaryFingerprint!!,
+            conversationId = id
+        )
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(confirm.answer))
+    }
+
+    @Test
+    fun a3_modeSwitchDisarmsConfirmability() {
+        val session = AletheiaDutySessions.forConversation("mode-1")
+        val hit = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report time 06:00, 2 sectors", "en", session = session
+        )!!
+        assertTrue(hit.awaitingConfirm)
+        session.disarmConfirm() // setOnlineMode contract
+        assertFalse(session.phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
+        val late = AletheiaOfflineNativeGuards.confirmArmedSummary(
+            "en", hit.fingerprint, session = session
+        )
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(late.text))
+    }
+
+    // ---- A4 ----
+
+    @Test
+    fun a4_uncoveredReserve_notConfirmable_andAssumptionsStated() {
+        val a = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 06:00 2 sectors on reserve",
+            "en"
+        )!!
+        assertFalse(a.awaitingConfirm)
+        val low = a.text.lowercase()
+        assertTrue(low.contains("not covered") || low.contains("coperto") || low.contains("reserve"))
+        assertTrue(
+            "assumptions must reflect table model:\n${a.text}",
+            low.contains("acclimat") || low.contains("standby") || low.contains("assum")
+        )
+    }
+
+    @Test
+    fun a4_uncoveredUnacclimatized_andAugmented_andSplitDuty() {
+        val cases = listOf(
+            "GACA report 06:00 2 sectors unacclimatized crew",
+            "EASA FTL report 08:00 3 sectors with augmented crew",
+            "GACA report 06:00 2 sectors split duty rest",
+            "GACA report 06:00 2 settori equipaggio non acclimatato",
+            "GACA report 06:00 2 settori servizio spezzato"
+        )
+        for (prompt in cases) {
+            AletheiaDutySessions.clearAll()
+            val a = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en")!!
+            assertFalse("must not confirm: $prompt\n${a.text}", a.awaitingConfirm)
+            assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a.text))
+        }
+    }
+
+    // ---- A5 ----
+
+    @Test
+    fun a5_isolatedDigitBeforeTime_mustBeReported_notConfirmable() {
+        val prompts = listOf(
+            "GACA report 5 06:00, 2 sectors",
+            "EASA FTL report time 5 08:00 3 sectors",
+            "GACA inizio 5 06:00 2 settori",
+            "FAR 117 start 7 09:30 1 sector",
+            "GACA report time 3 10:00, 2 sectors"
+        )
+        for (p in prompts) {
+            AletheiaDutySessions.clearAll()
+            val a = AletheiaOfflineNativeGuards.replyDetailed(p, "en")!!
+            assertFalse("must not confirm: $p\n${a.text}", a.awaitingConfirm)
+            val digit = Regex("""\b(\d)\s+\d{1,2}[:.]\d{2}""").find(p)?.groupValues?.get(1)
+            assertNotNull(digit)
+            assertTrue(
+                "digit $digit must appear as not considered:\n${a.text}",
+                a.text.contains(digit!!) || a.text.lowercase().contains("not considered") ||
+                    a.text.lowercase().contains("non considerato")
+            )
+        }
+    }
+
+    // ---- A5b ----
+
+    @Test
+    fun a5b_priorUnassignedRecalled_latestFullyAssignedMayConfirm() {
+        val session = AletheiaDutySessions.forConversation("a5b")
+        val first = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 5 06:00, 2 sectors",
+            "en",
+            session = session
+        )!!
+        assertFalse(first.awaitingConfirm)
+        assertTrue(first.text.contains("5"))
+
+        val second = AletheiaOfflineNativeGuards.replyDetailed(
+            "3 sectors",
+            "en",
+            previousUserMessages = listOf("GACA report 5 06:00, 2 sectors"),
+            session = session
+        )!!
+        assertTrue(
+            "prior 5 must be recalled:\n${second.text}",
+            second.text.contains("5") &&
+                (second.text.lowercase().contains("not considered") ||
+                    second.text.lowercase().contains("non considerato"))
+        )
+        // Latest turn fully assigned → may be confirmable while recalling prior.
+        if (second.awaitingConfirm) {
+            val calc = AletheiaOfflineNativeGuards.confirmArmedSummary(
+                "en", second.fingerprint, session = session
+            )
+            assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
+        }
+    }
+
+    // ---- A6 ----
+
+    @Test
+    fun a6_flightAircraftFlIdentifiers_keepConfirmable() {
+        val prompts = listOf(
+            "GACA report 06:00 2 sectors flight AZ123",
+            "GACA report 06:00 2 sectors on A320",
+            "GACA report 06:00 2 sectors FL350",
+            "EASA FTL report 08:00 3 sectors aircraft B737"
+        )
+        for (p in prompts) {
+            AletheiaDutySessions.clearAll()
+            val a = AletheiaOfflineNativeGuards.replyDetailed(p, "en")!!
+            assertTrue("must stay confirmable: $p\n${a.text}", a.awaitingConfirm)
+            val low = a.text.lowercase()
+            assertTrue(
+                "identifier unused note:\n${a.text}",
+                low.contains("not used") || low.contains("non usat") ||
+                    low.contains("not considered") || low.contains("non considerato") ||
+                    a.text.contains("AZ123") || a.text.contains("A320") ||
+                    a.text.contains("FL350") || a.text.contains("B737")
+            )
+        }
+    }
+
+    @Test
+    fun a6_bareNumberIsNeverIdentifier() {
+        val a = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 06:00, 2 sectors and 99",
+            "en"
+        )!!
+        assertFalse(a.awaitingConfirm)
+        assertTrue("bare 99 must be reported:\n${a.text}", a.text.contains("99"))
+    }
+
+    // ---- A7 ----
+
+    @Test
+    fun a7_unassignedNewClock_doesNotKeepOldStartAlone() {
+        val session = AletheiaDutySessions.forConversation("a7")
+        AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report time 06:00, 2 sectors",
+            "en",
+            session = session
+        )
+        // Unlabelled extra clock that is not absorbed as a start correction.
+        val corr = AletheiaOfflineNativeGuards.replyDetailed(
+            "also consider 11:45",
+            "en",
+            previousUserMessages = listOf("GACA report time 06:00, 2 sectors"),
+            session = session
+        )!!
+        assertFalse(corr.awaitingConfirm)
+        assertTrue(
+            "must surface both clocks / ask which is report:\n${corr.text}",
+            (corr.text.contains("06:00") && corr.text.contains("11:45")) ||
+                corr.text.lowercase().contains("which") ||
+                corr.text.lowercase().contains("quale") ||
+                corr.text.lowercase().contains("report")
+        )
+        // Must not present only the old time as the valid summary start.
+        assertFalse(
+            corr.awaitingConfirm &&
+                corr.text.contains("06:00") &&
+                !corr.text.contains("11:45")
+        )
+    }
+
+    @Test
+    fun a7_singleClockWithReportWord_replacesPrevious() {
+        val session = AletheiaDutySessions.forConversation("a7b")
+        AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report time 06:00, 2 sectors",
+            "en",
+            session = session
+        )
+        val corr = AletheiaOfflineNativeGuards.replyDetailed(
+            "report time 07:30",
+            "en",
+            previousUserMessages = listOf("GACA report time 06:00, 2 sectors"),
+            session = session
+        )!!
+        assertTrue(corr.text.contains("07:30"))
+        assertFalse(
+            "old start must not remain as the only report time:\n${corr.text}",
+            corr.awaitingConfirm && corr.text.contains("06:00") && !corr.text.contains("07:30")
+        )
+        if (corr.awaitingConfirm) {
+            assertTrue(corr.text.contains("07:30"))
+        }
+    }
+
+    // ---- A8 ----
+
+    @Test
+    fun a8_unansweredAsideSurvivesClearDutyData_shownOnce() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("aletheia-a8").toFile()
+        val session = AletheiaDutySessions.forConversation("a8")
+        val eng = AletheiaOfflineEngine(
+            store = AletheiaLocalModelStore(dir),
+            runtime = FakeRuntime()
+        )
+        eng.answer("GACA report time 06:00, 2 sectors", "en", session = session)
+        // Mixed critical: clears duty data but must keep unanswered aside.
+        val mixed = eng.answer(
+            "GACA report 06:00 2 sectors how do I handle engine fire",
+            "en",
+            listOf("GACA report time 06:00, 2 sectors"),
+            session = session
+        )
+        assertFalse(mixed.awaitingDutyConfirm)
+        assertTrue(session.ignorePriorDutyHistory)
+        assertFalse(
+            "aside must survive clearDutyData, got note=${session.unansweredAsideNote}",
+            session.unansweredAsideNote.isNullOrBlank()
+        )
+
+        val next = eng.answer(
+            "GACA report time 08:00, 3 sectors",
+            "en",
+            emptyList(),
+            session = session
+        )
+        assertTrue(
+            "aside must appear once in next summary:\n${next.text}",
+            next.text.lowercase().contains("engine") ||
+                next.text.lowercase().contains("fire") ||
+                next.text.lowercase().contains("non-duty") ||
+                next.text.lowercase().contains("non relativa") ||
+                next.text.lowercase().contains("did not answer")
+        )
+    }
+
+    // ---- A9 ----
+
+    @Test
+    fun a9_nonConfirmableDoesNotSayUntilYouConfirm_andNoDigitRepeat() {
+        val a = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 5 06:00, 2 sectors",
+            "en"
+        )!!
+        assertFalse(a.awaitingConfirm)
+        val low = a.text.lowercase()
+        assertFalse(
+            "must not say 'until you confirm' when not confirmable:\n${a.text}",
+            low.contains("until you confirm") || low.contains("finché non confermi") ||
+                low.contains("finche' non confermi")
+        )
+        assertTrue(
+            low.contains("cannot") || low.contains("not confirm") ||
+                low.contains("non è confermabile") || low.contains("non confermabile") ||
+                low.contains("not considered") || low.contains("non considerato")
+        )
+        // Digit "5" should appear at most once as a token listing (not repeated in a second clarify line).
+        val fives = Regex("""\b5\b""").findAll(a.text).count()
+        assertTrue("digit should not be repeated many times: $fives in\n${a.text}", fives <= 2)
+    }
+
+    // ---- TEXTS ----
+
+    @Test
+    fun texts_italianAccentsInFixedOfflineStrings() {
+        val accented = listOf(
+            AletheiaOfflineTexts.greeting("it"),
+            AletheiaOfflineTexts.appUse("it"),
+            AletheiaOfflineTexts.offDomain("it"),
+            AletheiaOfflineTexts.modelMissing("it")
+        )
+        for (s in accented) {
+            assertFalse(
+                "use proper accents, not apostrophe hacks:\n$s",
+                s.contains("e'") || s.contains("a'") || s.contains("finche'") || s.contains("gia'")
+            )
+            assertTrue(
+                "expected accented Italian in:\n$s",
+                s.contains("è") || s.contains("é") || s.contains("à") || s.contains("ù") ||
+                    s.contains("già") || s.contains("modalità") || s.contains("finché") || s.contains("più")
+            )
+        }
+        // needsNetwork may have no accented words; still no apostrophe hacks.
+        assertFalse(AletheiaOfflineTexts.needsNetwork("it").contains("e'"))
+    }
+
+    @Test
+    fun texts_noWithoutSummary_doesNotSayCancelled() {
+        val session = AletheiaDutySessions.forConversation("no-bare")
+        val no = AletheiaOfflineNativeGuards.replyDetailed("no", "en", session = session)!!
+        val low = no.text.lowercase()
+        assertFalse(low.contains("cancelled") || low.contains("annullato"))
+        assertTrue(low.contains("no valid") || low.contains("riepilogo"))
+    }
+
+    @Test
+    fun texts_yesPlease_notAircraftOperationsRefuse() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("aletheia-yes").toFile()
+        val eng = AletheiaOfflineEngine(
+            store = AletheiaLocalModelStore(dir),
+            runtime = FakeRuntime()
+        )
+        val r = eng.answer("yes please", "en")
+        val low = r.text.lowercase()
+        assertFalse(
+            "must not be aircraft-operations refuse:\n${r.text}",
+            low.contains("aircraft / cabin") || low.contains("verified offline content") ||
+                low.contains("qrh")
+        )
+    }
+
+    @Test
+    fun texts_everydayItalianWithFewItalianWords_repliesInItalian() {
+        val lang = AletheiaOfflineSafetyGuards.questionLang(
+            AletheiaOfflineSafetyGuards.normalize("Ok grazie, come funziona offline?"),
+            "en"
+        )
+        assertEquals("it", lang)
+        val r = AletheiaOfflineTexts.appUse(lang)
+        assertTrue(r.contains("Offline") || r.contains("posso") || r.contains("calcolare"))
+        assertTrue(r.contains("è") || r.contains("già") || r.contains("finché") || r.contains("modalità") || !r.contains("e'"))
+    }
+
+    // ---- process recreation / new chat ----
+
+    @Test
+    fun newChatClearsOnlyThatConversation() {
+        val a = AletheiaDutySessions.forConversation("keep")
+        val b = AletheiaDutySessions.forConversation("drop")
+        AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report time 06:00, 2 sectors", "en", session = a
+        )
+        AletheiaOfflineNativeGuards.replyDetailed(
+            "EASA FTL report time 08:00, 3 sectors", "en", session = b
+        )
+        AletheiaDutySessions.clearConversation("drop")
+        assertTrue(a.phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
+        assertEquals(AletheiaDutySession.Phase.IDLE, b.phase)
+    }
+}

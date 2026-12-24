@@ -13,7 +13,8 @@ import it.grg.flighttimeapp.R
 
 class AletheiaMessageAdapter(
     private val onFeedback: (AletheiaChatMessage, AletheiaFeedbackRating) -> Unit,
-    private val onDutyConfirm: ((AletheiaChatMessage) -> Unit)? = null
+    private val onDutyConfirm: ((AletheiaChatMessage) -> Unit)? = null,
+    private val isDutyArmed: (String?) -> Boolean = { false }
 ) : RecyclerView.Adapter<AletheiaMessageAdapter.VH>() {
 
     private val items = mutableListOf<AletheiaChatMessage>()
@@ -109,7 +110,7 @@ class AletheiaMessageAdapter(
             val showConfirm = !isUser &&
                 msg.awaitingDutyConfirm &&
                 !msg.dutySummaryFingerprint.isNullOrBlank() &&
-                AletheiaDutySession.isArmedFingerprint(msg.dutySummaryFingerprint) &&
+                isDutyArmed(msg.dutySummaryFingerprint) &&
                 onDutyConfirm != null
             dutyConfirm.visibility = if (showConfirm) View.VISIBLE else View.GONE
             dutyConfirm.setOnClickListener {

@@ -17,7 +17,7 @@ class AletheiaOfflineEngineTest {
 
     @Before
     fun clearDuty() {
-        AletheiaDutySession.clear()
+        AletheiaDutySessions.clearAll()
     }
 
     private fun engine(env: TestEnv, powerSave: Boolean = false, lowRam: Boolean = false) =
