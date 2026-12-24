@@ -280,30 +280,34 @@ class AletheiaDutyR12SecurityTest {
         assertTrue(citesWhole(corr!!.text, "fai 5 settori? no") || corr.text.contains("5"))
     }
 
-    // ---- Rule 6: words-ack when not offered must not change state ----
+    // ---- R14: never-offered words-ack disarms confirm; reply says how to recover ----
 
     @Test
-    fun wordsAckWhenNotOffered_doesNotDisarmConfirm() {
+    fun wordsAckWhenNotOffered_disarmsConfirm_andExplainsRecovery() {
         val session = AletheiaDutySessions.forConversation("r12-acknoop")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 07:10 2 sectors", "en", emptyList(), session
         )
         assertTrue(first!!.awaitingConfirm)
         val fp = first.fingerprint!!
-        val phaseBefore = session.phase
-        val armedBefore = session.canCalculate(fp)
-        AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty("en", "never-offered", session)
-        assertEquals(
-            "phase must stay SUMMARY_PENDING when words-ack was never offered",
-            AletheiaDutySession.Phase.SUMMARY_PENDING,
-            session.phase
+        assertTrue(session.canCalculate(fp))
+        val bogus = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+            "en", "never-offered", session
         )
-        assertTrue(
-            "confirm must still be armed after bogus words-ack",
+        assertFalse(
+            "never-offered words-ack must disarm confirm (R13/R14)",
             session.canCalculate(fp)
         )
-        assertTrue(armedBefore)
-        assertEquals(phaseBefore, session.phase)
+        assertTrue(
+            bogus.text.contains("no valid summary", ignoreCase = true) ||
+                bogus.text.contains("rewrite", ignoreCase = true) ||
+                bogus.text.contains("new summary", ignoreCase = true)
+        )
+        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
+        assertFalse(
+            "yes must not calculate after never-offered words-ack",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
+        )
     }
 
     // ---- Property: numbers, day words, replacements ----

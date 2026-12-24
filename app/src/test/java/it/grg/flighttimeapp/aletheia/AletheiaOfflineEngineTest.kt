@@ -160,7 +160,11 @@ class AletheiaOfflineEngineTest {
         assertEquals(AletheiaEngine.DETERMINISTIC, second.engine)
         assertFalse(second.awaitingDutyConfirm)
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(second.text))
-        assertTrue(second.text.contains("1") || second.text.contains("Sectors/legs: 1"))
+        // R14: require the sectors line, not a loose «1».
+        assertTrue(
+            second.text.contains("Sectors/legs: 1") ||
+                second.text.contains("Sectors/legs planned: 1")
+        )
         assertTrue(second.text.contains(q) || second.text.contains("another sector"))
         assertFalse(second.text.contains("Sectors/legs: 2") && second.awaitingDutyConfirm)
         assertTrue(env.runtime.prompts.isEmpty())

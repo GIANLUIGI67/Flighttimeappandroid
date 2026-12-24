@@ -93,9 +93,11 @@ class AletheiaDutyStateWalkerTest {
         val a = dutyReply(q, "it", history)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
         assertTrue(a.contains("07:00"))
+        // R14: assert the sectors line, not a loose digit / always-true OR.
         assertTrue(
-            a.contains("Numero di settori/tratte: 2") || a.contains("2 settori") ||
-                a.contains("settori: 2") || a.contains("Settori/tratte pianificati: 2").not()
+            "sectors must stay 2:\n$a",
+            a.contains("Numero di settori/tratte: 2") ||
+                a.contains("Settori/tratte pianificati: 2")
         )
         assertTrue(
             "question must be cited whole:\n$a",

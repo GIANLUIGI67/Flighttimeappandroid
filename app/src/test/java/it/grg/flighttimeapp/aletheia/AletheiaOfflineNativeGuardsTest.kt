@@ -199,7 +199,10 @@ class AletheiaOfflineNativeGuardsTest {
         val historyRoot = "Gaca, report time 16:40 local, total 2 sectors"
         val firstAsk = "What if I add another sector?"
         val first = dutyReply(firstAsk, "en", listOf(historyRoot))!!
-        assertTrue(first.contains("Sectors/legs: 2") || first.contains("2"))
+        // R14: require the sectors line, not a loose «2».
+        assertTrue(
+            first.contains("Sectors/legs: 2") || first.contains("Sectors/legs planned: 2")
+        )
         assertTrue(first.contains(firstAsk) || first.contains("another sector"))
         assertFalse(first.contains("Sectors/legs planned: 3"))
         val secondAsk = "can I do another sector?"
@@ -209,6 +212,9 @@ class AletheiaOfflineNativeGuardsTest {
             listOf(historyRoot, firstAsk)
         )!!
         assertTrue(second.contains(secondAsk) || second.contains("another sector"))
+        assertTrue(
+            second.contains("Sectors/legs: 2") || second.contains("Sectors/legs planned: 2")
+        )
         assertFalse(second.contains("Sectors/legs planned: 4"))
         assertFalse(second.contains("Sectors/legs: 4"))
     }
@@ -252,7 +258,10 @@ class AletheiaOfflineNativeGuardsTest {
         val q = "If they ask me to do another sector can I do it?"
         val a = dutyReply(q, "en", history)!!
         assertTrue(a.contains("16:40"))
-        assertTrue(a.contains("Sectors/legs: 2") || a.contains("2"))
+        // R14: require the sectors line, not a loose «2».
+        assertTrue(
+            a.contains("Sectors/legs: 2") || a.contains("Sectors/legs planned: 2")
+        )
         assertTrue(a.contains(q) || a.contains("another sector"))
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
         assertFalse(a.contains("Sectors/legs planned: 3"))

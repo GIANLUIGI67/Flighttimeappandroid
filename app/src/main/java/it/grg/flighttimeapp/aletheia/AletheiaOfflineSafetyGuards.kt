@@ -228,7 +228,8 @@ object AletheiaOfflineSafetyGuards {
         val hasScheme = Regex("""\b(?:gaca|gace|easa|far\s*117|far117|part\s*117)\b""").containsMatchIn(low)
         val hasTime = Regex("""\b(?:report|inizio|start|presentazione)\b|\b\d{1,2}[:.]\d{2}\b|\b\d{3,4}\b""")
             .containsMatchIn(low)
-        val hasSectors = Regex("""\b(?:sectors?|legs?|settori|tratte)\b""").containsMatchIn(low)
+        // R14-6: singular «settore» / «tratta» count like «settori» for duty legality asks.
+        val hasSectors = Regex("""\b(?:sectors?|legs?|settor[ei]|tratt[ae])\b""").containsMatchIn(low)
         val hasLimitWord = Regex(
             """\b(?:limit|limits|limite|limiti|servizio\s+massimo|maximum|massimo|""" +
                 """periodo\s+massimo\s+di\s+servizio(?:\s+di\s+volo)?)\b"""
@@ -267,7 +268,7 @@ object AletheiaOfflineSafetyGuards {
         if (isThanksOnly(low)) return true
         if (APP_HELP_CUE.containsMatchIn(low) &&
             !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(prompt) &&
-            !Regex("""\b(?:gaca|easa|far|sector|settori|report|inizio)\b""").containsMatchIn(low)
+            !Regex("""\b(?:gaca|easa|far|sectors?|settor[ei]|report|inizio)\b""").containsMatchIn(low)
         ) {
             return true
         }

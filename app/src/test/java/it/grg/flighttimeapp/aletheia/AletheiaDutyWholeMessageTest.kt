@@ -174,7 +174,12 @@ class AletheiaDutyWholeMessageTest {
         val history = listOf("EASA FTL, report time 06:00, 2 sectors")
         val first = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", history, session)!!
         assertTrue(first.text.contains("08:00"))
-        assertTrue(first.text.contains("4") && first.text.contains("FAR 117"))
+        // R14: require the sectors line, not a loose «4».
+        assertTrue(
+            first.text.contains("Sectors/legs: 4") ||
+                first.text.contains("Sectors/legs planned: 4")
+        )
+        assertTrue(first.text.contains("FAR 117"))
         assertTrue(
             first.text.contains("tomorrow", ignoreCase = true) ||
                 first.awaitingWordsAck
@@ -200,9 +205,11 @@ class AletheiaDutyWholeMessageTest {
         val history = listOf("EASA FTL, report time 06:00, 2 sectors")
         val a = dutyReply(q, "it", history)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
+        // R14: assert the sectors line, not a loose digit / always-true OR.
         assertTrue(
-            a.contains("Numero di settori/tratte: 2") || a.contains("2 settori") ||
-                a.contains("Settori/tratte pianificati: 2").not()
+            "sectors must stay 2:\n$a",
+            a.contains("Numero di settori/tratte: 2") ||
+                a.contains("Settori/tratte pianificati: 2")
         )
         assertTrue(a.contains(q) || a.contains("posso aggiungere"))
         assertFalse(a.contains("Numero di settori/tratte: 3"))

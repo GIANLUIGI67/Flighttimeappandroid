@@ -458,7 +458,11 @@ class AletheiaDutySession {
 
     fun markPilotMessageReplaced(message: String?) {
         recordPilotMessage(message, MessageUseOutcome.REPLACED)
+        // Keep an earlier citation of other unused messages (e.g. a sector question already
+        // cited) — adding a replaced plan must not reset priorUnusedCited and re-block.
+        val wasCited = priorUnusedCited
         rememberPriorUnusedMessage(message)
+        if (wasCited) priorUnusedCited = true
     }
 
     fun recordSectorCorrection(from: Int, to: Int) {

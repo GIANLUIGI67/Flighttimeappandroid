@@ -26,8 +26,9 @@ class AletheiaR3FtlFormatterFixesTest {
         val q = "can I do another sector?"
         val asked = dutyReply(q, "en", history)!!
         assertTrue(asked.contains(q) || asked.contains("another sector"))
+        // R14: require the sectors line, not a loose «5».
         assertTrue(
-            asked.contains("Sectors/legs: 5") || asked.contains("5")
+            asked.contains("Sectors/legs: 5") || asked.contains("Sectors/legs planned: 5")
         )
         assertFalse(asked.contains("Sectors/legs planned: 6"))
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(asked))
@@ -92,7 +93,10 @@ class AletheiaR3FtlFormatterFixesTest {
         val q = "can I do another sector?"
         val a = dutyReply(q, "en", history)!!
         assertTrue(a.contains(q) || a.contains("another sector"))
-        assertTrue(a.contains("5"))
+        // R14: require the sectors line, not a loose «5».
+        assertTrue(
+            a.contains("Sectors/legs: 5") || a.contains("Sectors/legs planned: 5")
+        )
         assertFalse(a.contains("Sectors/legs planned: 7"))
         assertFalse(a.contains("Sectors/legs: 7"))
     }
@@ -110,7 +114,10 @@ class AletheiaR3FtlFormatterFixesTest {
         val asked = dutyReply(q, "en", history)!!
         assertTrue(asked.contains("08:00"))
         assertTrue(asked.contains(q) || asked.contains("another sector"))
-        assertTrue(asked.contains("Sectors/legs: 3") || asked.contains("3"))
+        // R14: require the sectors line, not a loose «3».
+        assertTrue(
+            asked.contains("Sectors/legs: 3") || asked.contains("Sectors/legs planned: 3")
+        )
         assertFalse(asked.contains("Sectors/legs planned: 4"))
         val a = dutyReply("another sector", "en", history + q)!!
         assertTrue(

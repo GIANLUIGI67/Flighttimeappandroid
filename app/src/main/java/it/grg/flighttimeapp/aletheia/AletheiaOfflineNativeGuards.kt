@@ -73,6 +73,58 @@ object AletheiaOfflineNativeGuards {
             summary.unparsedNote,
             listOfNotNull(session.pendingBlockingNote, session.priorUnassignedNote)
         )
+        val citeMessages = session.messagesRequiredInSummary()
+            .ifEmpty { session.priorUnusedMessages }
+        // R14-5: a non-applied sector/time correction must not become confirmable via
+        // words-ack — only a clean rewrite unlocks. Soft leftover words without a
+        // sector/time digit correction still unlock as before (D89).
+        fun isNonAppliedDigitCorrection(msg: String): Boolean {
+            if (!Regex("""\d""").containsMatchIn(msg)) return false
+            if (!priorUnusedRequiresStrictRules(msg)) return false
+            val pl = normalizedParameterText(msg)
+            return SECTOR_CORRECTION.containsMatchIn(pl) ||
+                CONVERSATIONAL_REPORT_CUE.containsMatchIn(pl) ||
+                WAIT_SECTOR_CORRECTION.containsMatchIn(pl) ||
+                Regex(
+                    """\b(?:sectors?|legs?|settor[ei]|tratt[ae]|report|inizio|start)\b""",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(pl)
+        }
+        val digitBearingBlock =
+            !session.priorUnassignedNote.isNullOrBlank() ||
+                citeMessages.any { isNonAppliedDigitCorrection(it) } ||
+                session.priorUnusedMessages.any { isNonAppliedDigitCorrection(it) }
+        if (digitBearingBlock) {
+            session.disarmConfirm()
+            if (citeMessages.isNotEmpty() || session.priorUnusedMessages.isNotEmpty()) {
+                session.markPriorUnusedCited()
+            }
+            if (!session.priorUnassignedNote.isNullOrBlank()) {
+                session.markPriorUnassignedCited()
+            }
+            val blocked = formatDutySummary(
+                label = label,
+                startMinutes = summary.startMinutes,
+                sectors = summary.sectors,
+                currentMinutes = summary.currentMinutes,
+                lang = replyLang,
+                notConsideredNote = memoryNote,
+                mixedAsideNote = summary.mixedAsideNote,
+                uncoveredNote = null,
+                unusedIdentifiers = emptyList(),
+                confirmable = false,
+                blockReason = if (replyLang == "it") {
+                    "correzione con cifra non applicata — serve riscrittura"
+                } else {
+                    "non-applied digit correction — rewrite required"
+                },
+                unassignedRewriteExit = true,
+                priorUnusedMessages = citeMessages.ifEmpty { session.priorUnusedMessages },
+                fieldCorrectionLines = formatFieldCorrections(session.fieldCorrections, replyLang)
+            )
+            session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
+            return DutyGuardReply(text = blocked, awaitingConfirm = false)
+        }
         val text = formatDutySummary(
             label = label,
             startMinutes = summary.startMinutes,
@@ -85,8 +137,7 @@ object AletheiaOfflineNativeGuards {
             unusedIdentifiers = emptyList(),
             confirmable = true,
             blockReason = null,
-            priorUnusedMessages = session.messagesRequiredInSummary()
-                .ifEmpty { session.priorUnusedMessages },
+            priorUnusedMessages = citeMessages,
             fieldCorrectionLines = formatFieldCorrections(session.fieldCorrections, replyLang)
         )
         if (session.priorUnusedMessages.isNotEmpty()) session.markPriorUnusedCited()
@@ -223,7 +274,8 @@ object AletheiaOfflineNativeGuards {
             mixedAsideNote = asideRecall,
             uncoveredNote = fold.uncoveredNote,
             priorUnassignedNote = session.priorUnassignedNote,
-            clearAsideAfterShow = asideFromMemory
+            clearAsideAfterShow = asideFromMemory,
+            lastRaw = fold.lastRaw
         )
     }
 
@@ -462,7 +514,9 @@ object AletheiaOfflineNativeGuards {
         /** Non-duty aside in a mixed turn (answered only for the duty part). */
         val mixedAsideNote: String? = null,
         /** Offline-uncovered factor cue (standby, non-acclimatised, commander extension). */
-        val uncoveredNote: String? = null
+        val uncoveredNote: String? = null,
+        /** Latest user turn text (for same-fold rewrite gates). */
+        val lastRaw: String = ""
     )
 
     /** "Another duty/shift/turno" is a new duty — ask for its fields; never invent or bump sectors. */
@@ -653,7 +707,8 @@ object AletheiaOfflineNativeGuards {
             unparsedNote = mergeUnparsed(lastUnparsed, listOfNotNull(quantityNote)),
             mixedAsideNote = lastMixedAside,
             // R8.4: latest-turn uncovered only — session pending holds conversation memory.
-            uncoveredNote = lastUncovered
+            uncoveredNote = lastUncovered,
+            lastRaw = turns.last()
         )
     }
 
@@ -782,16 +837,17 @@ object AletheiaOfflineNativeGuards {
         // Hyphens / slashes used as separators between clauses (not inside HH:MM).
         s = Regex("""\s+[-–—]\s+""").replace(s, " ")
         s = Regex("""\s+/\s+""").replace(s, " ")
-        // R9.4: number-words next to sector labels → digits ("three sectors", "tre settori").
+        // R9.4 / R14-7: number-words next to sector labels → digits
+        // ("three sectors", "tre settori", "single sector", "un settore", "una tratta").
         s = Regex(
-            """\b($NUMBER_WORD_ALT)\s+(?=(?:sectors?|legs?|settori|tratte)\b)""",
+            """\b($NUMBER_WORD_ALT)\s+(?=(?:sectors?|legs?|settor[ei]|tratt[ae])\b)""",
             RegexOption.IGNORE_CASE
         ).replace(s) { m ->
             val n = NUMBER_WORDS[m.groupValues[1].lowercase()] ?: return@replace m.value
             "$n "
         }
         s = Regex(
-            """\b(?:sectors?|legs?|settori|tratte)\s+($NUMBER_WORD_ALT)\b""",
+            """\b(?:sectors?|legs?|settor[ei]|tratt[ae])\s+($NUMBER_WORD_ALT)\b""",
             RegexOption.IGNORE_CASE
         ).replace(s) { m ->
             val n = NUMBER_WORDS[m.groupValues[1].lowercase()] ?: return@replace m.value
@@ -833,26 +889,81 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * R13-D2/D6: a message is a duty instruction when it is a full plan, a field correction,
-     * a complete relative sector bump, or another-duty with fields — not an other-topic
-     * sentence that merely embeds a clock or sector digit.
+     * R14 single entry: a value may change state only when the **whole message** is a duty
+     * instruction (data, correction, or confirm). Questions, declared uncertainty, and
+     * other-topic sentences only cite — never apply — even if they embed report/inizio/sectors.
      */
     private fun isPrimarilyDutyInstruction(low: String, consume: DutyConsumeResult): Boolean {
+        if (hasDeclaredUncertainty(low)) return false
+        if (isDutyQuestionNotCourtesyPlan(low, consume)) return false
         if (consume.anotherDuty) return true
         if (SECTOR_CORRECTION.containsMatchIn(low)) return true
         if (CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low)) return true
-        if (ANOTHER_SECTOR.containsMatchIn(low)) return true
+        // «wait, 3 sectors» / «aspetta, 3 settori» are valid corrections (R14).
+        if (WAIT_SECTOR_CORRECTION.containsMatchIn(low)) return true
+        if (ANOTHER_SECTOR.containsMatchIn(low) && !low.contains('?')) return true
         val p = consume.parsed
-        if (p.regulation != null && p.startMinutes != null && p.sectors != null) return true
-        if (p.regulation != null && (p.startMinutes != null || p.sectors != null)) return true
-        if (DUTY_INTENT.containsMatchIn(low) && p.regulation != null) return true
-        // Start/report corrections apply even with short leftover («no, report 08:10»).
-        if (CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) && p.startMinutes != null) {
+        // Complete plan: always apply recognised fields; leftover prose is noted (D89),
+        // not a reason to skip the duty instruction itself.
+        if (p.regulation != null && p.startMinutes != null && p.sectors != null) {
             return true
         }
+        // Regulation + sectors (start may be TBD/missing) is still a duty turn even with
+        // leftover aside words («planned finish …»); values apply, residue is noted.
+        if (p.regulation != null && p.sectors != null) {
+            return true
+        }
+        // Or-alternatives / ambiguous labelled fields («Duty start 09:00 or 10:00»,
+        // «inizio 07:10 o 08:10») are duty instructions even when startMinutes is null.
+        if (!consume.leftoverContent &&
+            ("start" in p.issues || "current" in p.issues || "num_sectors" in p.issues)
+        ) {
+            val labeledField =
+                CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) ||
+                    Regex(
+                        """\b(?:$REPORT_CLOCK_CUE|report|start|inizio|duty\s+start|""" +
+                            """now|current|adesso|sectors?|legs?|settor[ei]|tratt[ae])\b"""
+                    ).containsMatchIn(low) ||
+                    p.regulation != null
+            if (labeledField) return true
+        }
+        if (p.regulation != null && (p.startMinutes != null || p.sectors != null)) {
+            return !consume.leftoverContent
+        }
+        // Regulation-only clarification («EASA» after an FAA plan) with no leftover.
+        if (p.regulation != null && !consume.leftoverContent) {
+            return true
+        }
+        if (DUTY_INTENT.containsMatchIn(low) && p.regulation != null && !consume.leftoverContent) {
+            return true
+        }
+        // Start/report corrections only when the whole message is a short duty correction —
+        // never when leftover other-topic words remain («translate …, report 05:30»).
+        if (CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) && p.startMinutes != null) {
+            return !consume.leftoverContent || SHORT_DUTY_CORRECTION_OPENER.containsMatchIn(low)
+        }
+        // Labelled current-time follow-up («Now 11:00» / «ora 11:00»).
+        if (!consume.leftoverContent && p.currentMinutes != null) return true
         // Lone labelled start/sector restatement without leftover prose.
         if (!consume.leftoverContent && (p.startMinutes != null || p.sectors != null)) return true
         return false
+    }
+
+    /** maybe / forse / perhaps — declared uncertainty never applies a value (R14-2). */
+    private fun hasDeclaredUncertainty(low: String): Boolean =
+        UNCERTAINTY_CUE.containsMatchIn(low)
+
+    /**
+     * A «?» makes the message a question unless it is a complete plan with a trailing
+     * courtesy question (gaca_1640 style).
+     */
+    private fun isDutyQuestionNotCourtesyPlan(low: String, consume: DutyConsumeResult): Boolean {
+        if (!low.contains('?')) return false
+        val p = consume.parsed
+        val fullPlan = p.regulation != null && p.startMinutes != null && p.sectors != null
+        // Courtesy ask on a complete plan still applies fields (leftover prose is noted).
+        if (fullPlan) return false
+        return true
     }
 
     /** R11.4: message is only dh/res/rst/wcl (punctuation allowed). */
@@ -1076,6 +1187,45 @@ object AletheiaOfflineNativeGuards {
         isLast: Boolean
     ): SectorApplyResult {
         val p = consume.parsed
+        val asked = session.lastAskedField
+        val loneToken = Regex(
+            """^\s*(?:\d{1,2}[:.]\d{2}|\d{1,4})\s*$"""
+        ).matches(low.trim())
+        val loneDigit = low.trim().toIntOrNull()?.takeIf { it in 1..12 }
+        // R14: single apply gate — bare answers to an asked field are the only exception.
+        val bareFieldAnswer = isLast && loneToken && (
+            asked == AletheiaDutySession.AskedField.START ||
+                asked == AletheiaDutySession.AskedField.SECTORS ||
+                state.startIssue ||
+                state.currentIssue
+            )
+        if (!isPrimarilyDutyInstruction(low, consume) && !bareFieldAnswer) {
+            session.rememberPriorUnusedMessage(raw)
+            session.recordPilotMessage(raw, AletheiaDutySession.MessageUseOutcome.UNUSED)
+            // Non-applied correction that names a sector/time digit: words-ack alone must not
+            // re-confirm the old plan — keep a strict unused prior until rewrite (R14-5).
+            if (Regex("""\d""").containsMatchIn(raw)) {
+                // Questions: only true parse-unassigned tokens (not labelled sectors that
+                // must not apply). Avoid stuffing «3» / whole «3 settori?» into unassigned
+                // (that would mark cite on the incomplete ask and unlock the next plan too early).
+                val bits = p.unassignedQuantities.toMutableList()
+                if (!raw.contains('?') && !low.contains('?')) {
+                    p.startMinutes?.let { bits += "%02d:%02d".format(it / 60, it % 60) }
+                    p.sectors?.let { bits += it.toString() }
+                    if (bits.isEmpty()) bits += raw.trim()
+                }
+                if (bits.isNotEmpty()) {
+                    session.rememberPriorUnassigned(bits.distinct().joinToString(" "))
+                }
+            }
+            // Keep parse unassigned on state so A7 / latest-unassigned gates still see clocks
+            // from non-applied turns («also consider 11:45»).
+            if (isLast && p.unassignedQuantities.isNotEmpty()) {
+                state.unassignedQuantities.clear()
+                state.unassignedQuantities.addAll(p.unassignedQuantities)
+            }
+            return SectorApplyResult(changed = false, relativeIncrement = false)
+        }
         val labeledStart = Regex("""\b(?:$REPORT_CLOCK_CUE|report|start|inizio|duty\s+start)\b""")
             .containsMatchIn(low) ||
             CONVERSATIONAL_REPORT_CUE.containsMatchIn(low)
@@ -1089,11 +1239,6 @@ object AletheiaOfflineNativeGuards {
         val trustStart = "start" !in p.issues
         val trustCurrent = "current" !in p.issues
         val trustSectors = "num_sectors" !in p.issues
-        val asked = session.lastAskedField
-        val loneToken = Regex(
-            """^\s*(?:\d{1,2}[:.]\d{2}|\d{1,4})\s*$"""
-        ).matches(low.trim())
-        val loneDigit = low.trim().toIntOrNull()?.takeIf { it in 1..12 }
         var sectorChanged = false
         var relativeIncrement = false
 
@@ -1160,6 +1305,9 @@ object AletheiaOfflineNativeGuards {
             labeledStart && "start" in p.issues -> {
                 state.startMinutes = null
                 state.startIssue = true
+                // Whole ambiguous start message must stay citable until a clean rewrite (R14-4).
+                session.rememberPriorUnusedMessage(raw)
+                session.recordPilotMessage(raw, AletheiaDutySession.MessageUseOutcome.UNUSED)
             }
             trustStart && p.startMinutes != null &&
                 (labeledStart || p.regulation != null || p.sectors != null ||
@@ -1174,6 +1322,8 @@ object AletheiaOfflineNativeGuards {
             "start" in p.issues && (DUTY_INTENT.containsMatchIn(low) || labeledStart) -> {
                 state.startMinutes = null
                 state.startIssue = true
+                session.rememberPriorUnusedMessage(raw)
+                session.recordPilotMessage(raw, AletheiaDutySession.MessageUseOutcome.UNUSED)
             }
         }
 
@@ -1322,7 +1472,8 @@ object AletheiaOfflineNativeGuards {
         mixedAsideNote: String? = null,
         uncoveredNote: String? = null,
         priorUnassignedNote: String? = null,
-        clearAsideAfterShow: Boolean = false
+        clearAsideAfterShow: Boolean = false,
+        lastRaw: String = ""
     ): DutyGuardReply? {
         val unresolvedStart = state.bareBothAmbiguous || state.startIssue
         val unresolvedCurrent = state.bareBothAmbiguous || state.currentIssue
@@ -1388,7 +1539,65 @@ object AletheiaOfflineNativeGuards {
             if (!looksLikeClockToken(tok)) return@mapNotNull null
             dutyClock(normalizedParameterText(tok))?.let { tok to it }
         }
-        if (unassignedClocks.isNotEmpty() && state.startMinutes != null && !state.startIssue) {
+        // R14-4: or-alternatives leave multiple start clocks and startIssue — ask which,
+        // cite them, and state the clean-rewrite exit (Italian «o» / «oppure» included).
+        // This ask is the cite turn when regulation+sectors are already known.
+        if (unassignedClocks.size >= 2 &&
+            (state.startMinutes == null || state.startIssue) &&
+            !state.currentIssue
+        ) {
+            session.disarmConfirm()
+            session.setLastAskedField(AletheiaDutySession.AskedField.START)
+            if (latestUnassignedNote != null) {
+                session.rememberPriorUnassigned(
+                    mergeUnparsed(priorUnassignedNote, listOf(latestUnassignedNote))
+                )
+            }
+            if (label != null && state.sectors != null) {
+                session.markPriorUnassignedCited()
+                if (session.priorUnusedMessages.isNotEmpty()) session.markPriorUnusedCited()
+            }
+            val texts = unassignedClocks.map { it.first }.distinct()
+            val planCtx = when {
+                label != null && state.sectors != null ->
+                    if (lang == "it") " (piano $label, ${state.sectors} settori)"
+                    else " (plan $label, ${state.sectors} sectors)"
+                label != null -> if (lang == "it") " (piano $label)" else " (plan $label)"
+                else -> ""
+            }
+            val ask = if (lang == "it") {
+                "Orari di inizio in alternativa: ${texts.joinToString(", ")}. " +
+                    "Quale è l'ora di inizio duty/report$planCtx? " +
+                    "Per sbloccare, dopo questa citazione riscrivi l'ora di inizio " +
+                    "scelta in un messaggio completo (la citazione resta visibile)."
+            } else {
+                "Alternative report start times: ${texts.joinToString(", ")}. " +
+                    "Which is the duty/report start$planCtx? " +
+                    "To unlock, after this citation rewrite the chosen start time " +
+                    "in a complete message (the citation stays visible)."
+            }
+            val withNotes = appendSummaryNotes(
+                ask,
+                lang,
+                notConsideredNote = mergeUnparsed(letterResidue, listOfNotNull(latestUnassignedNote)),
+                mixedAsideNote = mixedAsideNote,
+                uncoveredNote = uncoveredNote ?: state.uncoveredFactor,
+                unusedIdentifiers = state.unusedIdentifiers,
+                confirmable = false,
+                blockReason = if (lang == "it") "ora di report ambigua" else "ambiguous report time",
+                unassignedRewriteExit = true,
+                priorUnusedMessages = session.messagesRequiredInSummary()
+                    .ifEmpty { session.priorUnusedMessages }
+            )
+            if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
+            return DutyGuardReply(withNotes)
+        }
+        // Current-time or-alts must not be misread as a second report start (B2 / current alts).
+        if (unassignedClocks.isNotEmpty() &&
+            state.startMinutes != null &&
+            !state.startIssue &&
+            !state.currentIssue
+        ) {
             session.disarmConfirm()
             session.setLastAskedField(AletheiaDutySession.AskedField.START)
             if (latestUnassignedNote != null) {
@@ -1492,6 +1701,26 @@ object AletheiaOfflineNativeGuards {
         val hasDigitBearingPrior = priorUnused.any { msg ->
             Regex("""\d""").containsMatchIn(msg)
         } || session.messagesRequiredInSummary().any { Regex("""\d""").containsMatchIn(it) }
+        // Same-fold rewrite (dutyReply clears session between turns): an absolute field
+        // correction this fold after a strict question/rejected prior unlocks without a
+        // persisted cite flag — the question is already listed in citeMessages this turn.
+        // Use the actual last turn text — trackedPilotMessages order can leave an older
+        // fully-used plan at the end when a earlier question is only updated in place.
+        val lastIsQuestionOrRejected = lastRaw.isNotBlank() && run {
+            val pl = normalizedParameterText(lastRaw)
+            val lastConsume = consumeDutyMessage(lastRaw)
+            lastRaw.contains('?') ||
+                isDutyQuestionNotCourtesyPlan(pl, lastConsume) ||
+                sectorValueMustNotApply(lastRaw, pl)
+        }
+        val sameFoldAbsoluteAfterQuestion =
+            session.fieldCorrections.isNotEmpty() &&
+                !lastIsQuestionOrRejected &&
+                priorUnused.any { msg ->
+                    val pl = normalizedParameterText(msg)
+                    priorUnusedRequiresStrictRules(msg) &&
+                        (msg.contains('?') || sectorValueMustNotApply(msg, pl))
+                }
         val cleanRewriteAfterCiteForUnusedDigits =
             !hasLatestUnassignedDigits &&
                 !hasUnrecognizedLatest &&
@@ -1499,18 +1728,38 @@ object AletheiaOfflineNativeGuards {
                 fieldsComplete &&
                 (
                     (hasDigitBearingPrior && priorUnusedAlreadyCited) ||
-                        (hasPriorUnassigned && priorUnassignedAlreadyCited)
+                        (hasPriorUnassigned && priorUnassignedAlreadyCited) ||
+                        // R14-4: strict unused (questions, replaced plans) unlock after cite.
+                        (hasStrictPriorUnused && priorUnusedAlreadyCited) ||
+                        sameFoldAbsoluteAfterQuestion
                     )
+        // R14-5: words-ack unlocks unrecognized leftover words only — never a non-applied
+        // sector/time correction attempt (digit-bearing unused / prior unassigned).
+        val wordsAckUnlocksUnrecognized = session.pendingBlockingWordsAcked &&
+            !hasRecognizedUncovered &&
+            !hasPriorUnassigned &&
+            !hasDigitBearingPrior
+        val hasStrictQuestionOrRejectedPrior = priorUnused.any { msg ->
+            val pl = normalizedParameterText(msg)
+            priorUnusedRequiresStrictRules(msg) &&
+                (msg.contains('?') || sectorValueMustNotApply(msg, pl))
+        }
         val strictPriorGateOk = when {
             !hasStrictPriorUnused && !hasPriorUnassigned -> true
             session.incompleteRelativeSectorBlock -> false
             hasStrictFactorPrior && !cleanRewriteAfterCiteForFactor &&
-                !(session.pendingBlockingWordsAcked && !hasRecognizedUncovered) -> false
+                !wordsAckUnlocksUnrecognized -> false
+            // R14-3/8: a cited question / rejected correction never re-arms confirm just
+            // because an earlier field correction exists — need rewrite-after-cite.
+            hasStrictQuestionOrRejectedPrior &&
+                !cleanRewriteAfterCiteForFactor &&
+                !cleanRewriteAfterCiteForUnusedDigits &&
+                !wordsAckUnlocksUnrecognized -> false
             (hasStrictPriorUnused || hasPriorUnassigned) &&
                 session.fieldCorrections.isEmpty() &&
                 !cleanRewriteAfterCiteForFactor &&
                 !cleanRewriteAfterCiteForUnusedDigits &&
-                !(session.pendingBlockingWordsAcked && !hasRecognizedUncovered) -> false
+                !wordsAckUnlocksUnrecognized -> false
             else -> true
         }
         val confirmableCandidate = fieldsComplete &&
@@ -1550,13 +1799,15 @@ object AletheiaOfflineNativeGuards {
         val citeMessages = session.messagesRequiredInSummary().ifEmpty { priorUnused }
         val correctionLines = formatFieldCorrections(session.fieldCorrections, lang)
         // Build a provisional confirmable body to run the cite/digit gate against.
+        val startForProvisional = state.startMinutes
+        val sectorsForProvisional = state.sectors
         val provisionalConfirmableText = if (confirmableCandidate && label != null &&
-            state.startMinutes != null && state.sectors != null
+            startForProvisional != null && sectorsForProvisional != null
         ) {
             formatDutySummary(
                 label = label,
-                startMinutes = state.startMinutes!!,
-                sectors = state.sectors!!,
+                startMinutes = startForProvisional,
+                sectors = sectorsForProvisional,
                 currentMinutes = state.currentMinutes,
                 lang = lang,
                 notConsideredNote = notConsidered,
@@ -1581,15 +1832,25 @@ object AletheiaOfflineNativeGuards {
             if (hasPendingBlocking) {
                 session.markPendingBlockingCited()
             }
-            // R13-D5: only a summary that already has complete duty fields counts as the
-            // citation that unlocks a later clean rewrite — not the lone digit/question turn.
-            if (priorUnused.isNotEmpty() && fieldsComplete) {
-                session.markPriorUnusedCited()
-            }
-            if (fieldsComplete && (!priorRecall.isNullOrBlank() || hasLatestUnassignedDigits)) {
-                session.markPriorUnassignedCited()
-            }
             if (!fieldsComplete) {
+                // Cite turn for rewrite-after-cite when this reply lists unused/unassigned
+                // with a real unassigned digit (0-sectors) or a partial plan. Cold «3 settori?»
+                // alone (no unassigned tokens, no plan fields) is not the cite turn (R13-D5).
+                val citesBlocking =
+                    (priorUnused.isNotEmpty() || citeMessages.isNotEmpty()) &&
+                        (hasLatestUnassignedDigits || hasPriorUnassigned || state.sectorIssue ||
+                            (label != null && state.startMinutes != null))
+                if (citesBlocking) {
+                    if (priorUnused.isNotEmpty() || citeMessages.isNotEmpty()) {
+                        session.markPriorUnusedCited()
+                    }
+                    if (!priorRecall.isNullOrBlank() ||
+                        hasLatestUnassignedDigits ||
+                        hasPriorUnassigned
+                    ) {
+                        session.markPriorUnassignedCited()
+                    }
+                }
                 val needStart = unresolvedStart || state.startMinutes == null
                 val needSectors = state.sectorIssue || state.sectors == null
                 session.setLastAskedField(
@@ -1647,11 +1908,24 @@ object AletheiaOfflineNativeGuards {
                     blockReason = reason,
                     // Never invite a words-ack tap when fields are incomplete (button not offered).
                     unrecognizedRewriteAsk = false,
+                    // R14-4: every blocked summary states the clean-rewrite exit.
+                    unassignedRewriteExit = needsUnassignedRewriteExit ||
+                        hasLatestUnassignedDigits ||
+                        hasPriorUnassigned ||
+                        priorUnused.isNotEmpty(),
                     priorUnusedMessages = citeMessages,
                     fieldCorrectionLines = correctionLines
                 )
                 if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
                 return DutyGuardReply(withNotes)
+            }
+            // R14-4: fields-complete blocked summary that cites unused / unassigned is the
+            // citation turn (0-sectors / decimals / o-alts / sector questions).
+            if (priorUnused.isNotEmpty() || citeMessages.isNotEmpty()) {
+                session.markPriorUnusedCited()
+            }
+            if (!priorRecall.isNullOrBlank() || hasLatestUnassignedDigits || hasPriorUnassigned) {
+                session.markPriorUnassignedCited()
             }
             session.setLastAskedField(AletheiaDutySession.AskedField.NONE)
             val reason = when {
@@ -1661,8 +1935,12 @@ object AletheiaOfflineNativeGuards {
                     if (lang == "it") "parole non riconosciute" else "unrecognized words"
                 hasUnrecognizedLatest ->
                     if (lang == "it") "parole non riconosciute" else "unrecognized words"
-                else ->
+                hasLatestUnassignedDigits || hasPriorUnassigned ->
                     if (lang == "it") "cifre o orari non assegnati" else "unassigned digits or times"
+                hasStrictQuestionOrRejectedPrior || hasStrictPriorUnused ->
+                    if (lang == "it") "serve riscrittura dopo la citazione" else "rewrite required after citation"
+                else ->
+                    if (lang == "it") "non confermabile ancora" else "not confirmable yet"
             }
             val summary = formatDutySummary(
                 label = label!!,
@@ -1839,7 +2117,9 @@ object AletheiaOfflineNativeGuards {
         if (!fieldsComplete) return false
         if (state.startMinutes == null || state.startIssue) return false
         val low = normalizedParameterText(message)
-        if (!Regex("""\bor\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) return false
+        if (!Regex("""\b(?:or|o|oppure)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return false
+        }
         return Regex("""\d{1,2}[:.]\d{2}""").containsMatchIn(low)
     }
 
@@ -1879,11 +2159,26 @@ object AletheiaOfflineNativeGuards {
         if (parseDutyInput(low).unassignedQuantities.isNotEmpty()) return true
         if (hasFtlSchemeOrDutyFields(low)) return true
         if (DAY_OR_DATE_WORD.containsMatchIn(low) && ANOTHER_SECTOR.containsMatchIn(low)) return true
-        // R13-D5: sector questions / bare digit+sector asks need rewrite-after-cite.
+        // R13-D5 / R14-3/8: sector / another-sector questions need rewrite-after-cite
+        // (even without a digit — «posso fare un altro settore?»).
+        if (message.contains('?') && (
+                ANOTHER_SECTOR.containsMatchIn(low) ||
+                    Regex(
+                        """\b(?:sectors?|legs?|settor[ei]|tratt[ae])\b""",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(low) ||
+                    CONVERSATIONAL_REPORT_CUE.containsMatchIn(low)
+                )
+        ) {
+            return true
+        }
+        // Digit + sector asks (with or without «?») that must not apply.
         if (Regex("""\d""").containsMatchIn(low) &&
-            Regex("""\b(?:sectors?|legs?|settori|tratte)\b""", RegexOption.IGNORE_CASE)
-                .containsMatchIn(low) &&
-            (message.contains('?') || sectorValueMustNotApply(message, low))
+            Regex(
+                """\b(?:sectors?|legs?|settor[ei]|tratt[ae])\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low) &&
+            sectorValueMustNotApply(message, low)
         ) {
             return true
         }
@@ -2083,9 +2378,11 @@ object AletheiaOfflineNativeGuards {
 
     private fun noValidSummaryToConfirm(lang: String): String =
         if (lang == "it") {
-            "Non c'è un riepilogo valido da confermare. Scrivi i dati del turno per ottenere un nuovo riepilogo."
+            "Non c'è un riepilogo valido da confermare. Per riaverlo, riscrivi normativa, ora di inizio e settori " +
+                "(oppure tocca di nuovo «queste parole non cambiano il duty» solo se quel pulsante è offerto)."
         } else {
-            "There is no valid summary to confirm. Send the duty details to get a new summary."
+            "There is no valid summary to confirm. To get one again, rewrite regulation, start time and sectors " +
+                "(or tap «these words don't change the duty» again only when that button is offered)."
         }
 
     private fun rejectSummaryAsk(lang: String): String =
@@ -2183,7 +2480,7 @@ object AletheiaOfflineNativeGuards {
                 Regex("""^[ \t]*(?:local|locale)?[ \t]*$DUTY_START_LABEL\b""").containsMatchIn(after)
             val isNow = !isStart &&
                 Regex("""\b$DUTY_NOW_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before)
-            val isOrAlt = Regex("""\b(?:or|oppure|/)\s*$""").containsMatchIn(before)
+            val isOrAlt = Regex("""\b(?:or|o|oppure|/)\s*$""").containsMatchIn(before)
             when {
                 isSector || isFinish || isStart || isNow || isOrAlt -> Unit
                 dutyClock(token) != null || token.matches(Regex("""^\d+$""")) -> {
@@ -2313,7 +2610,7 @@ object AletheiaOfflineNativeGuards {
     )
     private val DUTY_FILLER = Regex(
         """\b(?:$DUTY_START_LABEL|$DUTY_NOW_LABEL|$DUTY_SECTOR_LABEL|time|at|alle|is|was|are|ore|""" +
-            """total|totale|totali|totatl|actually|scusa|anzi|realta|realtà|changed|to|in|and|e|or|oppure|local|locale|duty)\b"""
+            """total|totale|totali|totatl|actually|scusa|anzi|realta|realtà|changed|to|in|and|e|or|o|oppure|local|locale|duty)\b"""
     )
     /** Whole-message confirm only — any extra content is a dirty confirm (new summary). */
     private val PURE_CONFIRM = Regex(
@@ -2442,6 +2739,21 @@ object AletheiaOfflineNativeGuards {
     private val CONVERSATIONAL_DUTY_CORRECTION = Regex(
         """\b(?:actually|scusa|anzi|in\s+realt[aà]|in\s+totale|totale|changed\s+to)\b"""
     )
+    /** R14-2: declared uncertainty — cite only, never apply. */
+    private val UNCERTAINTY_CUE = Regex(
+        """\b(?:maybe|perhaps|possibly|forse|magari|probabilmente|eventualmente)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /** R14: «wait, 3 sectors» / «aspetta, 3 settori» remain valid corrections. */
+    private val WAIT_SECTOR_CORRECTION = Regex(
+        """\b(?:wait|aspetta)\b\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /** Short openers that keep a report/inizio correction duty-shaped despite tiny leftover. */
+    private val SHORT_DUTY_CORRECTION_OPENER = Regex(
+        """\b(?:no|wait|aspetta|actually|scusa|anzi|sorry|wrong|instead)\b""",
+        RegexOption.IGNORE_CASE
+    )
     private val CONVERSATIONAL_REPORT_CUE = Regex(
         """\b(?:actually\s+)?report(?:ing)?(?:\s+time)?(?:\s+(?:is|changed|to|alle))?\b""" +
             """|\banzi\s+report\b|\binizio(?:\s+alle|\s+servizio)?\b|\breport\s+time\s+changed\b""" +
@@ -2505,20 +2817,13 @@ object AletheiaOfflineNativeGuards {
      * do not apply the sector value; cite and ask for the absolute total.
      */
     private fun sectorValueMustNotApply(raw: String, low: String): Boolean {
+        if (hasDeclaredUncertainty(low)) return true
         if (raw.contains('?') || low.contains('?')) {
+            val p = parseDutyInput(low)
+            val fullPlan = p.regulation != null && p.startMinutes != null && p.sectors != null
             // Absolute full plans with a trailing courtesy question still apply;
-            // correction / relative forms with «?» do not.
-            if (SECTOR_CORRECTION.containsMatchIn(low) || ANOTHER_SECTOR.containsMatchIn(low)) {
-                return true
-            }
-            // Bare «N sectors?» alone is not a net absolute for a later silent replace.
-            if (Regex(
-                    """^\s*\d+(?:\.\d+)?\s+(?:sectors?|legs?|settori|tratte)\s*\?\s*$""",
-                    RegexOption.IGNORE_CASE
-                ).matches(low.trim())
-            ) {
-                return true
-            }
+            // any other «?» never applies sectors (R14-3: questions never change fields).
+            if (!fullPlan) return true
         }
         // «make it 5 … no» / «fai 5 … no» — rejecting no after the value.
         if (Regex(
@@ -2732,12 +3037,12 @@ object AletheiaOfflineNativeGuards {
         Regex("""\bbuona\s*(?:giornata|serata)\b""")
     )
 
-    /** R9.4: spelled sector counts. */
+    /** R9.4 / R14-7: spelled sector counts (incl. single / un / una). */
     private val NUMBER_WORDS = mapOf(
-        "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+        "one" to 1, "single" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
         "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
         "eleven" to 11, "twelve" to 12,
-        "uno" to 1, "una" to 1, "due" to 2, "tre" to 3, "quattro" to 4, "cinque" to 5,
+        "uno" to 1, "una" to 1, "un" to 1, "due" to 2, "tre" to 3, "quattro" to 4, "cinque" to 5,
         "sei" to 6, "sette" to 7, "otto" to 8, "nove" to 9, "dieci" to 10,
         "undici" to 11, "dodici" to 12
     )
@@ -2773,13 +3078,14 @@ object AletheiaOfflineNativeGuards {
             """total|totale|totali|totatl|""" +
             // Time words / copulas (not operational factors)
             """now|current|adesso|ora|time|times|at|alle|is|was|are|ore|be|will|""" +
-            """local|locale|lt|changed|to|and|e|or|oppure|in|with|con|di|del|della|dei|delle|""" +
+            """local|locale|lt|changed|to|and|e|or|o|oppure|in|with|con|di|del|della|dei|delle|""" +
             // Request / ownership verbs + R8.3 courtesy / request category (IT+EN inflections)
             """my|mio|mia|check|checking|calculate|calculating|calcola|calcolare|calcolami|calcola?te|""" +
             """controlla|controllare|controllami|controlli|controllo|""" +
             """ck|want|voglio|compute|run|make|change|imposta|metti|porta|portalo|""" +
             """end|ends|ending|termina|maximum|max|massimo|massima|periodo|""" +
-            """another|new|different|nuovo|nuova|altro|altra|un|una|one|""" +
+            """another|new|different|nuovo|nuova|altro|altra|un|una|one|single|""" +
+            // note: bare Italian «o» is NOT a vocab word (too common); or-alts use regexes.
             // R12-S1: day/date words are never innocent — omitted from closed vocab on purpose.
             """actually|scusa|anzi|realt[aà]|sorry|wrong|aspetta|wait|""" +
             """posso|fare|faccio|fai|aggiungere|add|do|doing|can|could|would|should|i|im|whats|were|dont|""" +
@@ -2814,11 +3120,11 @@ object AletheiaOfflineNativeGuards {
         """^(?:riscrivo|rewrite)\s*:\s*""",
         RegexOption.IGNORE_CASE
     )
-    /** R7.6 / R8.2 / R8.5 / R9.5: open-summary sector / start corrections. */
+    /** R7.6 / R8.2 / R8.5 / R9.5 / R14-5: open-summary sector / start corrections. */
     private val SECTOR_CORRECTION = Regex(
-        """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|fai|porta(?:lo)?\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
+        """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|fai|porta(?:lo)?\s+a|cambia\s+a|ora\s+siamo\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
             """|\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte|flights|voli)\s+total(?:e|i)?\b""" +
-            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
+            """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa|wait|aspetta)[,.]?.{0,40}\b\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
             """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b(?:report|inizio|start)\b.{0,12}\d""" +
             """|\b(?:no|correggi(?:\s+a)?|correction|correzione|sono)\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
             """|\b(?:correggi(?:\s+a)?|correction|correzione)\s*[,:]?\s*(?:inizio|start|report)\b.{0,16}\d""",
@@ -3086,7 +3392,7 @@ object AletheiaOfflineNativeGuards {
             // "09:00 or 07:00" alternatives attach to the preceding labelled field (start vs now).
             for ((token, range) in bare) {
                 val before = low.substring(0, range.first)
-                if (!Regex("""\b(?:or|oppure|/)\s*$""").containsMatchIn(before)) continue
+                if (!Regex("""\b(?:or|o|oppure|/)\s*$""").containsMatchIn(before)) continue
                 val clock = dutyClock(token) ?: -1
                 val lastNow = Regex("""\b$DUTY_NOW_LABEL\b""").findAll(before).lastOrNull()
                 val lastStart = Regex("""\b$DUTY_START_LABEL\b""").findAll(before).lastOrNull()
@@ -3146,11 +3452,25 @@ object AletheiaOfflineNativeGuards {
 
         when {
             starts.size == 1 && -1 !in starts -> result.startMinutes = starts.first()
-            starts.isNotEmpty() -> result.issues += "start"
+            starts.isNotEmpty() -> {
+                result.issues += "start"
+                // Or-alternatives («07:10 o 08:10» / «or» / «oppure») — surface every
+                // competing clock so summaries cite them and rewrite-after-cite can unlock.
+                starts.filter { it >= 0 }.forEach { m ->
+                    val tok = "%02d:%02d".format(m / 60, m % 60)
+                    if (tok !in result.unassignedQuantities) result.unassignedQuantities += tok
+                }
+            }
         }
         when {
             currents.size == 1 && -1 !in currents -> result.currentMinutes = currents.first()
-            currents.isNotEmpty() -> result.issues += "current"
+            currents.isNotEmpty() -> {
+                result.issues += "current"
+                currents.filter { it >= 0 }.forEach { m ->
+                    val tok = "%02d:%02d".format(m / 60, m % 60)
+                    if (tok !in result.unassignedQuantities) result.unassignedQuantities += tok
+                }
+            }
         }
         // Prefer a single before-label count ("total 4 sectors"); a trailing extra after the
         // label ("… sectors 12") with a different before value is ambiguous — never silent.
