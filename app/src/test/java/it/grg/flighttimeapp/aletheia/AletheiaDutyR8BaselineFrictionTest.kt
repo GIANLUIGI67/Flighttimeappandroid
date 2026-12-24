@@ -1,9 +1,15 @@
 package it.grg.flighttimeapp.aletheia
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 class AletheiaDutyR8BaselineFrictionTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
     @Before fun wipe() { AletheiaDutySessions.clearAll() }
     private fun env() = TestEnv().also { it.prefs.consentAnswered = true }
     @Test fun baseline_beforeVocabChanges() = runBlocking {

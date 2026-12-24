@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,6 +13,11 @@ import org.junit.Test
  * session-only factor gate, unlocks, app-help IT, corrections.
  */
 class AletheiaDutyR8VerificationTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     @Before
     fun wipe() {

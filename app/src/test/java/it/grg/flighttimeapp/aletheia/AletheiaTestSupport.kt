@@ -2,6 +2,8 @@ package it.grg.flighttimeapp.aletheia
 
 import android.content.SharedPreferences
 import org.junit.Assert.assertTrue
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import java.io.File
 import java.nio.file.Files
 
@@ -192,28 +194,65 @@ class FakeRuntime(
 object TestFiles {
     private val lock = Any()
     private val live = linkedSetOf<File>()
+    /** R19: each temp dir is owned by the creating test class so cleanup is scoped. */
+    private val byOwner = mutableMapOf<String, MutableSet<File>>()
+    private val ownerOf = mutableMapOf<String, String>()
 
     /**
-     * R18: every temp directory is tracked and must be removed via [cleanupAll] /
-     * [release] (also at end of each test). Fake GGUF models are ~1.1 MB — do not leak.
+     * R18/R19: every temp directory is tracked and must be removed via [cleanupAll] /
+     * [cleanupOwner] / [release] (also at end of each test class via [ClassTempCleanupRule]).
+     * Fake GGUF models are ~1.1 MB — do not leak.
      */
-    fun tempDir(prefix: String = "aletheia-test"): File = synchronized(lock) {
+    fun tempDir(prefix: String = "aletheia-test", owner: String? = null): File = synchronized(lock) {
         val dir = Files.createTempDirectory(prefix).toFile()
+        val ownerName = owner ?: inferTestClassOwner()
         live += dir
+        byOwner.getOrPut(ownerName) { linkedSetOf() }.add(dir)
+        ownerOf[dir.absolutePath] = ownerName
         dir.deleteOnExit()
         dir
+    }
+
+    private fun inferTestClassOwner(): String {
+        for (el in Throwable().stackTrace) {
+            val c = el.className
+            if (c.contains("TestFiles") || c.contains("TestEnv")) continue
+            if (c.startsWith("org.junit") || c.startsWith("jdk.") || c.startsWith("java.")) continue
+            if (c.contains("Test")) return c.substringBefore('$')
+        }
+        return "unknown"
     }
 
     fun release(dir: File) {
         synchronized(lock) {
             live.remove(dir)
+            val o = ownerOf.remove(dir.absolutePath)
+            if (o != null) byOwner[o]?.remove(dir)
         }
         dir.deleteRecursively()
     }
 
+    fun cleanupOwner(owner: String) {
+        val snapshot = synchronized(lock) {
+            val dirs = byOwner.remove(owner)?.toList().orEmpty()
+            for (d in dirs) {
+                live.remove(d)
+                ownerOf.remove(d.absolutePath)
+            }
+            dirs
+        }
+        for (dir in snapshot) {
+            dir.deleteRecursively()
+        }
+    }
+
     fun cleanupAll() {
         val snapshot = synchronized(lock) {
-            live.toList().also { live.clear() }
+            live.toList().also {
+                live.clear()
+                byOwner.clear()
+                ownerOf.clear()
+            }
         }
         for (dir in snapshot) {
             dir.deleteRecursively()
@@ -222,7 +261,21 @@ object TestFiles {
 
     fun liveTempDirCount(): Int = synchronized(lock) { live.size }
 
+    fun liveTempDirCountFor(owner: String): Int = synchronized(lock) {
+        byOwner[owner]?.size ?: 0
+    }
+
     fun isTracked(dir: File): Boolean = synchronized(lock) { live.any { it.absolutePath == dir.absolutePath } }
+
+    /**
+     * R19: each test class cleans only its own temp dirs, even when a test fails.
+     * Attach with `@JvmField @Rule val temps = TestFiles.ClassTempCleanupRule()`.
+     */
+    class ClassTempCleanupRule : TestWatcher() {
+        override fun finished(description: Description) {
+            cleanupOwner(description.className)
+        }
+    }
 
     /** A small fake model file: GGUF magic + filler bytes. */
     fun fakeGguf(size: Int = 1_100_000): ByteArray {

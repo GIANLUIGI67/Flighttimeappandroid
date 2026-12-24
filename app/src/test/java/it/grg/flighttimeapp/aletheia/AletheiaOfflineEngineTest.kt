@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -14,6 +15,11 @@ import org.junit.Test
  * no user-visible GGUF text; duty summary, manuals, fixed social/safety, else needsNetwork.
  */
 class AletheiaOfflineEngineTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     @Before
     fun clearDuty() {

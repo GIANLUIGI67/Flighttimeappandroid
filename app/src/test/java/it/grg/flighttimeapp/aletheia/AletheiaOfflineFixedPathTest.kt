@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,6 +11,11 @@ import org.junit.Test
 
 /** Spec B: no GGUF user text; fixed greetings/thanks/app/network; manuals only on clear match. */
 class AletheiaOfflineFixedPathTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     private lateinit var runtime: FakeRuntime
     private lateinit var engine: AletheiaOfflineEngine

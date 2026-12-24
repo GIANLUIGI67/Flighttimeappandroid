@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,6 +14,11 @@ import org.junit.Test
  * presentazione/invece and sectors-to-four apply.
  */
 class AletheiaDutyR16SecurityTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     @Before
     fun clear() {

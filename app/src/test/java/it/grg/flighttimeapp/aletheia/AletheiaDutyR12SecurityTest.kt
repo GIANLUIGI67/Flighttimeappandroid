@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -13,6 +14,11 @@ import kotlin.random.Random
  * Must fail on 0b73af9 before the structural fix.
  */
 class AletheiaDutyR12SecurityTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     @Before
     fun clear() {

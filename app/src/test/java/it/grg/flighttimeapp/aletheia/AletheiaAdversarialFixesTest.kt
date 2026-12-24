@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -9,6 +10,11 @@ import org.junit.Test
 
 /** Regression locks for the adversarial checklist items. */
 class AletheiaAdversarialFixesTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     private fun consented(env: TestEnv, granted: Boolean = true) = runBlocking {
         env.prefs.consentAnswered = true

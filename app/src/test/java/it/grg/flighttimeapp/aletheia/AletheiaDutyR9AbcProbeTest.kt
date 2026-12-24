@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -9,6 +10,11 @@ import org.junit.Test
 
 /** R9 A/B/C — A not reproduced on Android; B and C must hold. */
 class AletheiaDutyR9AbcProbeTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
     @Before
     fun clear() {
         AletheiaDutySessions.clearAll()

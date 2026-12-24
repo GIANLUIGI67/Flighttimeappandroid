@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -13,6 +14,11 @@ import org.junit.Test
  * Examples here are illustrative; the next adversarial pass uses a new unseen set.
  */
 class AletheiaOfflineGateRedesignTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     private fun engine(env: TestEnv) = AletheiaOfflineEngine(env.store, env.runtime)
 

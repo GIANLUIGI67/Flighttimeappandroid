@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -13,6 +14,11 @@ import org.junit.Test
  * and orphan numbered marker ending exactly in "\\n3.".
  */
 class AletheiaR3FtlFormatterFixesTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     // ---- 1. Sector bump must honor latest total N (and stack after it) ----
 

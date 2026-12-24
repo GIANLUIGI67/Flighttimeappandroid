@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -10,6 +11,11 @@ import org.junit.Test
  * measuring answer quality.
  */
 class AletheiaNew45RouteTableTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     private data class Case(
         val id: Int,

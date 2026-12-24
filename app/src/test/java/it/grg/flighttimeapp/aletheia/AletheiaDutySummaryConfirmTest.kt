@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -14,6 +15,11 @@ import org.junit.Test
  * dirty confirm; topic change; double confirm. D005/D006/D007/D024.
  */
 class AletheiaDutySummaryConfirmTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     private fun session() = AletheiaDutySessions.forConversation("test")
 

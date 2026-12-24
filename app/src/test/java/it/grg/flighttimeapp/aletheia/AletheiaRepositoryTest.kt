@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -11,6 +12,11 @@ import org.junit.Test
 
 /** Real AletheiaRepository logic against fake callables (no Firebase, no network). */
 class AletheiaRepositoryTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     private fun consented(env: TestEnv, granted: Boolean = true) = runBlocking {
         env.repo.setConsent(granted, AletheiaRepository.SOURCE_FIRST_USE)

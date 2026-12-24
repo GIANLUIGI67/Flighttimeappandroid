@@ -1015,6 +1015,8 @@ object AletheiaOfflineNativeGuards {
         // Hyphens / slashes used as separators between clauses (not inside HH:MM).
         s = Regex("""\s+[-–—]\s+""").replace(s, " ")
         s = Regex("""\s+/\s+""").replace(s, " ")
+        // R19-5: spoken clocks → HH:MM before the quantity walker.
+        s = rewriteSpokenClocks(s)
         // R9.4 / R14-7 / R15-1/9 / R16-1 / R17-E: number-words next to sector labels → digits
         // ("three sectors", "single sector", "un settore", "una sola tratta").
         // Never rewrite when an increment cue is on either side of the sector noun —
@@ -1063,6 +1065,64 @@ object AletheiaOfflineNativeGuards {
         }
         return s
     }
+
+    /**
+     * R19-5: rewrite spoken clock forms to HH:MM so the quantity walker can assign them.
+     * Bare digit hours without ore/o'clock/am/pm/mattina/sera stay non-clocks.
+     */
+    private fun rewriteSpokenClocks(text: String): String {
+        var s = text
+        // «6 o'clock» / «6 oclock» (apostrophe already folded).
+        s = Regex("""\b(\d{1,2})\s*o'?clock\b""", RegexOption.IGNORE_CASE).replace(s) { m ->
+            val h = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+            if (h !in 0..23) return@replace m.value
+            "%02d:00".format(h)
+        }
+        // «ore 6» / «ora 6» → 06:00 (not «ora 11:00» which already has minutes).
+        s = Regex(
+            """\b(?:ore|ora)\s+(\d{1,2})\b(?!\s*[:.]\d)""",
+            RegexOption.IGNORE_CASE
+        ).replace(s) { m ->
+            val h = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+            if (h !in 0..23) return@replace m.value
+            "%02d:00".format(h)
+        }
+        // «alle 6 di mattina» → 06:00
+        s = Regex(
+            """\balle\s+(\d{1,2})\s+di\s+mattina\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(s) { m ->
+            val h = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+            if (h !in 0..23) return@replace m.value
+            "%02d:00".format(h)
+        }
+        // «alle 6 di sera» → 18:00 (1–11 → +12; 12 stays 12).
+        s = Regex(
+            """\balle\s+(\d{1,2})\s+di\s+sera\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(s) { m ->
+            val h = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+            if (h !in 0..23) return@replace m.value
+            val out = when {
+                h in 1..11 -> h + 12
+                else -> h
+            }
+            "%02d:00".format(out)
+        }
+        // «6am» / «6 am» (bare hour only — never rewrite «07:10 am» minutes).
+        s = Regex(
+            """(?<![:\d])\b(\d{1,2})\s*([ap])\.?m\.?\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(s) { m ->
+            val h = m.groupValues[1].toIntOrNull() ?: return@replace m.value
+            if (h !in 1..12) return@replace m.value
+            val ap = m.groupValues[2].lowercase()
+            val hour = h % 12 + if (ap == "p") 12 else 0
+            "%02d:00".format(hour)
+        }
+        return s
+    }
+
     /**
      * R13 point 8: «N legs/sectors planned» is a sector label, not an uncovered factor.
      * Bare «planned» / «pianificat…» elsewhere still counts as duty-factor prose.
@@ -1107,38 +1167,51 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * R14 single entry: a value may change state only when the **whole message** is a duty
-     * instruction (data, correction, or confirm). Questions, declared uncertainty, and
-     * other-topic sentences only cite — never apply — even if they embed report/inizio/sectors.
+     * R14 / R19-R1 single entry: never apply from a recognised *substring* inside a larger
+     * phrase. Negation, uncertainty, condition, approximation hedges, or a question on an
+     * open plan → cite whole, change nothing. Leftover content blocks every *partial*
+     * instruction (switches, lone fields, corrections) — including REGULATION_SWITCH.
+     * A full plan (regulation + start + sectors) may still apply with soft leftover noted
+     * so words-ack remains for words with no duty linkage (R19-R2 / friction); duty-linked
+     * leftover on that plan is gated by [messageHasDutyLinkage] / words-ack eligibility.
      */
     private fun isPrimarilyDutyInstruction(low: String, consume: DutyConsumeResult): Boolean {
         if (hasDeclaredUncertainty(low)) return false
+        if (hasDeclaredNegation(low)) return false
+        if (hasConditionOrApproximationHedge(low)) return false
         if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low)) return false
         if (isDutyQuestionNotCourtesyPlan(low, consume)) return false
         if (consume.anotherDuty) return true
         // R16-6: match corrections on the number-word-normalized surface («set sectors to four»).
         val surface = normalizeDutySurface(low)
+        val p = consume.parsed
+        val fullPlan = p.regulation != null && p.startMinutes != null && p.sectors != null
+        // Complete plan: apply recognised fields; soft leftover is noted / words-ack (D89).
+        // Checked before SECTOR_CORRECTION so «… 2 sectors total basically» is not treated as a
+        // leftover-blocked short correction.
+        if (fullPlan) {
+            return true
+        }
+        // R19-R1: leftover forbids substring/partial apply (switches, lone fields, corrections).
+        if (consume.leftoverContent) return false
         if (SECTOR_CORRECTION.containsMatchIn(surface) || SECTOR_CORRECTION.containsMatchIn(low)) {
             return true
         }
-        if (CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low)) return true
+        if (CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low)) {
+            return true
+        }
         // «wait, 3 sectors» / «aspetta, 3 settori» are valid corrections (R14).
         if (WAIT_SECTOR_CORRECTION.containsMatchIn(surface) ||
             WAIT_SECTOR_CORRECTION.containsMatchIn(low)
         ) {
             return true
         }
-        if (ANOTHER_SECTOR.containsMatchIn(low) && !low.contains('?')) return true
-        val p = consume.parsed
-        // Complete plan: always apply recognised fields; leftover prose is noted (D89),
-        // not a reason to skip the duty instruction itself.
-        if (p.regulation != null && p.startMinutes != null && p.sectors != null) {
+        if (ANOTHER_SECTOR.containsMatchIn(low) && !low.contains('?')) {
             return true
         }
-        // Regulation + sectors (start may be TBD/missing) is still a duty turn even with
-        // leftover aside words («planned finish …»); values apply, residue is noted.
+        // Regulation + sectors (start may be TBD/missing) — only when no leftover.
         if (p.regulation != null && p.sectors != null) {
-            return true
+            return !consume.leftoverContent
         }
         // Or-alternatives / ambiguous labelled fields («Duty start 09:00 or 10:00»,
         // «inizio 07:10 o 08:10») are duty instructions even when startMinutes is null.
@@ -1157,19 +1230,11 @@ object AletheiaOfflineNativeGuards {
         if (p.regulation != null && (p.startMinutes != null || p.sectors != null)) {
             return !consume.leftoverContent
         }
-        // Regulation-only clarification («EASA» after an FAA plan) with no leftover.
-        if (p.regulation != null && !consume.leftoverContent) {
-            return true
+        // Regulation-only / switch — never ignore leftover (R19 case 1/3).
+        if (p.regulation != null) {
+            return !consume.leftoverContent
         }
-        // R15-8: whole-message regulation switch («switch to FAR 117», «cambia a GACA»).
-        if (p.regulation != null && REGULATION_SWITCH_CUE.containsMatchIn(low)) {
-            return true
-        }
-        if (DUTY_INTENT.containsMatchIn(low) && p.regulation != null && !consume.leftoverContent) {
-            return true
-        }
-        // Start/report corrections only when the whole message is a short duty correction —
-        // never when leftover other-topic words remain («translate …, report 05:30»).
+        // Start/report corrections when the whole message is a short duty correction.
         if (CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) && p.startMinutes != null) {
             return !consume.leftoverContent || SHORT_DUTY_CORRECTION_OPENER.containsMatchIn(low)
         }
@@ -1183,6 +1248,20 @@ object AletheiaOfflineNativeGuards {
     /** maybe / forse / perhaps — declared uncertainty never applies a value (R14-2). */
     private fun hasDeclaredUncertainty(low: String): Boolean =
         UNCERTAINTY_CUE.containsMatchIn(low)
+
+    /**
+     * R19-R1: negation over an open plan («do not switch», «don't change», «non passa») —
+     * never apply embedded values.
+     */
+    private fun hasDeclaredNegation(low: String): Boolean =
+        NEGATION_CUE.containsMatchIn(low)
+
+    /**
+     * R19-R1: condition / approximation hedges («if possible», «se possibile», «about 6»,
+     * «tipo 6», «roughly speaking», «direi») — never apply.
+     */
+    private fun hasConditionOrApproximationHedge(low: String): Boolean =
+        CONDITION_OR_APPROXIMATION_HEDGE.containsMatchIn(low)
 
     /**
      * R18-7: bare «what is my limit?» / «Am I legal?» / «qual è il mio limite?» with no
@@ -1314,7 +1393,10 @@ object AletheiaOfflineNativeGuards {
                     hasDutyFragment &&
                         (
                             sectorValueMustNotApply(prompt, low) ||
-                                isDutyQuestionNotCourtesyPlan(low, consume)
+                                isDutyQuestionNotCourtesyPlan(low, consume) ||
+                                hasDeclaredNegation(low) ||
+                                hasConditionOrApproximationHedge(low) ||
+                                hasDeclaredUncertainty(low)
                             )
                 val skipPendingAsWholeCite =
                     factorParts.isEmpty() &&
@@ -1515,13 +1597,32 @@ object AletheiaOfflineNativeGuards {
         var relativeIncrement = false
 
         // Fresh "calculate/check my X duty" asks must not silently reuse an older plan's clocks/sectors.
+        // R19-4: voglio/want/calcola con/calculate with + regulation (or a switch cue) on an
+        // already-open plan keeps start/sectors; "calculate my EASA duty" still clears.
+        val regulationOnlyKeepPlan =
+            p.regulation != null &&
+                p.startMinutes == null &&
+                p.sectors == null &&
+                state.hasAnyField() &&
+                (
+                    REGULATION_SWITCH_CUE.containsMatchIn(low) ||
+                        Regex(
+                            """\b(?:voglio|want|calcola\s+con|calculate\s+with|i\s+want)\b""",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(low)
+                    ) &&
+                !Regex(
+                    """\b(?:my|mio|mia)\s+(?:easa|gaca|far|duty|servizio)\b""",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(low)
         val freshDutyRequest =
             FRESH_DUTY_ASK.containsMatchIn(low) &&
                 DUTY_INTENT.containsMatchIn(low) &&
                 p.startMinutes == null &&
                 p.sectors == null &&
                 !ANOTHER_SECTOR.containsMatchIn(low) &&
-                !calculatorFieldFragment(raw)
+                !calculatorFieldFragment(raw) &&
+                !regulationOnlyKeepPlan
 
         if (p.regulation != null && "regulation" !in p.issues) {
             val oldReg = state.regulation
@@ -1990,6 +2091,8 @@ object AletheiaOfflineNativeGuards {
                         Regex("""\d""").containsMatchIn(msg) ||
                             AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(pl) ||
                             hasDeclaredUncertainty(pl) ||
+                            hasDeclaredNegation(pl) ||
+                            hasConditionOrApproximationHedge(pl) ||
                             REGULATION_SWITCH_CUE.containsMatchIn(pl) ||
                             hasDutyFieldLinkedQuantity(pl)
                         )
@@ -2114,14 +2217,32 @@ object AletheiaOfflineNativeGuards {
         // was not applied in full, never offer the tap. Soft leftovers on a fully applied
         // plan still may.
         fun messageHasDutyLinkage(msg: String, pl: String): Boolean {
+            // R19-R2: tocco vietato when the whole original names scheme / digit / number-word /
+            // clock / increment / field / factor and was not applied in full.
             if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(pl)) return true
             if (REGULATION_SWITCH_CUE.containsMatchIn(pl)) return true
+            if (hasDeclaredNegation(pl) || hasConditionOrApproximationHedge(pl)) return true
             if (hasBlockingDutyFactorCue(msg)) return true
             if (hasFtlSchemeOrDutyFields(pl)) return true
             if (hasDutyFieldLinkedQuantity(pl)) return true
             if (CONVERSATIONAL_REPORT_CUE.containsMatchIn(pl)) return true
-            if (ANOTHER_SECTOR.containsMatchIn(pl)) return true
+            if (ANOTHER_SECTOR.containsMatchIn(pl) || RELATIVE_INCREMENT_CUE.containsMatchIn(pl)) {
+                return true
+            }
             if (Regex("""\d""").containsMatchIn(pl)) return true
+            if (NUMBER_WORD_ALT.isNotEmpty() &&
+                Regex("""\b(?:$NUMBER_WORD_ALT)\b""", RegexOption.IGNORE_CASE).containsMatchIn(pl)
+            ) {
+                return true
+            }
+            if (Regex(
+                    """\b(?:sectors?|legs?|settor[ei]|tratt[ae]|flights?|voli|inizio|report|""" +
+                        """start|presentazione|presentation|duty)\b""",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(pl)
+            ) {
+                return true
+            }
             if (hasDeclaredUncertainty(pl) &&
                 (hasFtlSchemeOrDutyFields(pl) || hasDutyFieldLinkedQuantity(pl) ||
                     Regex("""\d""").containsMatchIn(pl))
@@ -2550,6 +2671,7 @@ object AletheiaOfflineNativeGuards {
             return true
         }
         if (REGULATION_SWITCH_CUE.containsMatchIn(low)) return true
+        if (hasDeclaredNegation(low) || hasConditionOrApproximationHedge(low)) return true
         // R13-D5 / R14-3/8: sector / another-sector questions need rewrite-after-cite
         // (even without a digit — «posso fare un altro settore?»).
         if (message.contains('?') && (
@@ -2891,6 +3013,11 @@ object AletheiaOfflineNativeGuards {
         residue = Regex("""(?i)\b(?:fl\d{2,3}|[a-z]{1,3}\d{1,4}[a-z]?)\b""").replace(residue, " ")
         residue = DUTY_QUANTITY.replace(residue, " ")
         residue = DUTY_VOCAB_WORDS.replace(residue, " ")
+        // R19: ignored finish clocks / TBD report markers are not leftover content.
+        residue = Regex(
+            """\b(?:tbd|tba|planned|pianificat\w*|finish|finished|landing|arrival|arrivo|fine|termine)\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(residue, " ")
         residue = Regex("""[\s,;:!?./\\+\-_'\"()=%°]+""").replace(residue, " ").trim()
         val contentLeft = residue.split(Regex("""\s+"""))
             .filter { it.isNotEmpty() }
@@ -3210,6 +3337,25 @@ object AletheiaOfflineNativeGuards {
             """somehow|i\s+guess|guess|should\s+be|dovrebbe|in\s+qualche\s+modo)\b""",
         RegexOption.IGNORE_CASE
     )
+    /**
+     * R19-R1: negation — cite whole, never apply («do not switch to X», «don't change to X»).
+     * Italian «non» / «mai» next to a switch/change/passa/cambia verb.
+     */
+    private val NEGATION_CUE = Regex(
+        """\b(?:do\s+not|dont|never)\b""" +
+            """|\b(?:non|mai)\b.{0,24}\b(?:passa|cambia|switch|change|metti|usa|use)\b""" +
+            """|\b(?:passa|cambia|switch|change|metti|usa|use)\b.{0,24}\b(?:non|mai)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /**
+     * R19-R1: condition / approximation — never apply («if possible», «about 6 sectors»,
+     * «tipo 6 settori», «roughly speaking», «direi passa»).
+     */
+    private val CONDITION_OR_APPROXIMATION_HEDGE = Regex(
+        """\b(?:if\s+possible|se\s+possibile|if\s+you\s+can|se\s+puoi)\b""" +
+            """|\b(?:about|roughly(?:\s+speaking)?|approximately|around|circa|tipo|quasi|direi)\b""",
+        RegexOption.IGNORE_CASE
+    )
     /** R14: «wait, 3 sectors» / «aspetta, 3 settori» remain valid corrections. */
     private val WAIT_SECTOR_CORRECTION = Regex(
         """\b(?:no\s*[,\s]+)?(?:wait|aspetta)\b\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""",
@@ -3521,6 +3667,8 @@ object AletheiaOfflineNativeGuards {
         Regex("""\brealt[aà]\b"""),
         Regex("""\bin\s+totale\b"""),
         Regex("""\breport\s+time\s+tbd\b"""),
+        Regex("""\bplanned\s+finish\b"""),
+        Regex("""\bplanned\s+end\b"""),
         Regex("""\breport\s+at\b"""),
         Regex("""\bunder\s+easa\b"""),
         Regex("""\bunder\s+gaca\b"""),
@@ -3647,11 +3795,17 @@ object AletheiaOfflineNativeGuards {
             """finish|finished|landing|arrival|arrivo|fine|termine|""" +
             // R12: today/oggi/morning/… are day/moment words — not innocent if unused.
             """hello|hi|hey|ciao|buongiorno|buonasera|good|""" +
-            """tell|dimmi|dici|say|says|vorrei|puoi|serve|servono|aiuto|help|about|regarding|""" +
+            // R19: «about» is an approximation hedge — intentionally absent (never innocent).
+            """tell|dimmi|dici|say|says|vorrei|puoi|serve|servono|aiuto|aiutami|help|regarding|""" +
             """riguardo|concerning|info|information|informazioni|details|dettagli|""" +
             """thanks|thank|thx|grazie|prego|favore|allowed|allow|permesso|limite|limit|limits|limiti|""" +
             """following|seguente|here|ecco|below|above|just|consider|considering|""" +
             """ok|okay|rewrite|riscrivo|get|got|run|runs|kindly|pls|please|""" +
+            // R19 friction: IT courtesy / restatement verbs that do not change the turn.
+            // Keep EN «briefly/asap/simply» OUT so R9 words-ack prompts still exercise the tap.
+            """calcoli|riporto|presento|controllami|""" +
+            // R19: day words as courtesy on a complete plan (relative +1 still gated by DAY_OR_DATE_WORD).
+            """oggi|today|tonight|stasera|""" +
             // Clock suffixes only (am/pm as timezone markers — never flight codes, R7.4)
             """am|pm|utc|gmt|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|minutes?|minuti|h""" +
             """)\b"""

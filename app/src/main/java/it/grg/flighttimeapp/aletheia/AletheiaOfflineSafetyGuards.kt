@@ -785,7 +785,7 @@ object AletheiaOfflineSafetyGuards {
 
     private val OPERATIONAL_SITUATION_CUE = Regex(
         """\b(abnormal|emergency|emergenza|failure|guasto|avaria|warning|caution|checklist|qrh|""" +
-            """evacuate|evacuation|evacuazione|ditch(?:ing)?|ammaraggio|mayday|pan\s+pan|""" +
+            """evacuat(?:e|ing|ion)|evacuando|evacuare|evacuazione|ditch(?:ing)?|ammaraggio|mayday|pan\s+pan|""" +
             """rejected\s+take\s*off|\brto\b|go\s+around|riattaccata|missed\s+approach|""" +
             """depressurisation|depressurization|decompression|emergency\s+descent|""" +
             """wind\s+shear|micro\s*burst|gpws|tcas|\boe\b|\boei\b|engine\s+out|loss\s+of\s+thrust|""" +

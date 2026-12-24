@@ -3,6 +3,7 @@ package it.grg.flighttimeapp.aletheia
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -17,6 +18,11 @@ import org.junit.Test
  * stable messageId, consent before turns.
  */
 class AletheiaOutboxQueueTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     private fun consented(env: TestEnv, yes: Boolean = true) = runBlocking {
         env.prefs.consentAnswered = true

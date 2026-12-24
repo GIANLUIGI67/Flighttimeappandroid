@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -10,6 +11,11 @@ import org.junit.Test
  * Author measure on own phrases (≥90%), not independent proof.
  */
 class AletheiaDutyR8FrictionAfterTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
     @Before
     fun wipe() {
         AletheiaDutySessions.clearAll()

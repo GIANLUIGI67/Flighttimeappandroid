@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -14,6 +15,11 @@ import org.junit.runners.Parameterized
  * Expected FDP/end from [AletheiaOfflineNativeGuards.maxFdpHours], independent of follow-up wiring.
  */
 class AletheiaDutyWholeMessageTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     private fun expectFromTable(
         regulation: String,
