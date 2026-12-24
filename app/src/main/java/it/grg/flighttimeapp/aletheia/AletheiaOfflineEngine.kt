@@ -45,15 +45,17 @@ class AletheiaOfflineEngine(
         )
 
         // Single entry rule (mirrored on iOS): any message that is not ONLY a pure confirm
-        // immediately removes confirmability from a pending summary — before any early exit.
+        // immediately removes confirmability — except pure reject, which must see the
+        // pre-message pending state (B3: "no" after a summary cancels it).
         val pureConfirm = AletheiaOfflineNativeGuards.isPureConfirm(trimmed)
-        if (!pureConfirm) {
+        val pureReject = AletheiaOfflineNativeGuards.isPureReject(trimmed)
+        if (!pureConfirm && !pureReject) {
             session.disarmConfirm()
         }
 
         // FTL + emergency/critical: refuse the critical ask; also wipe duty data so a later
         // "another sector" / confirm cannot reuse the previous plan.
-        // A8: remember unanswered non-duty words before clearDutyData (aside survives until shown once).
+        // A8/B5: remember unanswered non-duty words before clearDutyData (aside survives until shown once).
         val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
         if (blocksCriticalOverFtl) {
             AletheiaOfflineNativeGuards.mixedAsideResidue(trimmed)?.let {
@@ -76,6 +78,12 @@ class AletheiaOfflineEngine(
         }
 
         AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)?.let { hit ->
+            // B5: a solo critical/limits refuse is recalled on the next duty summary.
+            if (hit.route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
+                hit.route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
+            ) {
+                session.rememberUnansweredAside(trimmed)
+            }
             return@withContext fixed(hit.text)
         }
 

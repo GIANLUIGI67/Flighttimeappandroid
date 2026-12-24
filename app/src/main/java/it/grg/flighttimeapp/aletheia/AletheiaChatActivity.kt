@@ -116,7 +116,7 @@ class AletheiaChatActivity : AppCompatActivity() {
 
     private fun setOnlineMode(online: Boolean) {
         repo.prefs.preferredModeOnline = online
-        dutySession().disarmConfirm()
+        AletheiaOnlineDutyDisarm.onOnlinePath(conversationId)
         modeOnline.alpha = if (online) 1f else 0.55f
         modeOffline.alpha = if (online) 0.55f else 1f
         updateSubtitle()
@@ -310,7 +310,7 @@ class AletheiaChatActivity : AppCompatActivity() {
                             ).show()
                             repo.sendOffline(text, priorUserPrompts, conversationId)
                         } else {
-                            dutySession().disarmConfirm()
+                            AletheiaOnlineDutyDisarm.onOnlinePath(conversationId)
                             repo.sendOnline(text, history)
                         }
                     }

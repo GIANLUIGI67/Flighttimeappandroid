@@ -135,8 +135,8 @@ class AletheiaDutyR5VerificationTest {
             conversationId = id
         )
         assertTrue(armed.awaitingDutyConfirm)
-        // Simulate Online path disarm (ChatActivity must call this before sendOnline).
-        AletheiaDutySessions.forConversation(id).disarmConfirm()
+        // Online path disarm via the same hook ChatActivity calls (not a test-only disarm).
+        AletheiaOnlineDutyDisarm.onOnlinePath(id)
         env.repo.sendOnline("what is the weather today?", emptyList())
         assertFalse(
             AletheiaDutySessions.forConversation(id).phase == AletheiaDutySession.Phase.SUMMARY_PENDING
@@ -155,7 +155,7 @@ class AletheiaDutyR5VerificationTest {
             "GACA report time 06:00, 2 sectors", "en", session = session
         )!!
         assertTrue(hit.awaitingConfirm)
-        session.disarmConfirm() // setOnlineMode contract
+        AletheiaOnlineDutyDisarm.onOnlinePath("mode-1") // setOnlineMode contract
         assertFalse(session.phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
         val late = AletheiaOfflineNativeGuards.confirmArmedSummary(
             "en", hit.fingerprint, session = session
@@ -247,13 +247,13 @@ class AletheiaDutyR5VerificationTest {
                 (second.text.lowercase().contains("not considered") ||
                     second.text.lowercase().contains("non considerato"))
         )
-        // Latest turn fully assigned → may be confirmable while recalling prior.
-        if (second.awaitingConfirm) {
-            val calc = AletheiaOfflineNativeGuards.confirmArmedSummary(
-                "en", second.fingerprint, session = session
-            )
-            assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
-        }
+        // Latest turn fully assigned → confirmable while recalling prior unassigned.
+        assertTrue("latest fully assigned must be confirmable:\n${second.text}", second.awaitingConfirm)
+        val calc = AletheiaOfflineNativeGuards.confirmArmedSummary(
+            "en", second.fingerprint, session = session
+        )
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
+        assertTrue(calc.text.contains("06:00") || calc.text.contains("3"))
     }
 
     // ---- A6 ----
@@ -274,9 +274,15 @@ class AletheiaDutyR5VerificationTest {
             assertTrue(
                 "identifier unused note:\n${a.text}",
                 low.contains("not used") || low.contains("non usat") ||
-                    low.contains("not considered") || low.contains("non considerato") ||
                     a.text.contains("AZ123") || a.text.contains("A320") ||
                     a.text.contains("FL350") || a.text.contains("B737")
+            )
+            val calc = AletheiaOfflineNativeGuards.confirmArmedSummary(
+                "en", a.fingerprint!!
+            )
+            assertTrue(
+                "confirm must yield FDP for: $p\n${calc.text}",
+                AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text)
             )
         }
     }
@@ -339,13 +345,16 @@ class AletheiaDutyR5VerificationTest {
             session = session
         )!!
         assertTrue(corr.text.contains("07:30"))
+        assertTrue("labelled report correction must be confirmable:\n${corr.text}", corr.awaitingConfirm)
         assertFalse(
-            "old start must not remain as the only report time:\n${corr.text}",
-            corr.awaitingConfirm && corr.text.contains("06:00") && !corr.text.contains("07:30")
+            "old start must not remain as the report time:\n${corr.text}",
+            corr.text.contains("06:00") && !corr.text.contains("07:30")
         )
-        if (corr.awaitingConfirm) {
-            assertTrue(corr.text.contains("07:30"))
-        }
+        val calc = AletheiaOfflineNativeGuards.confirmArmedSummary(
+            "en", corr.fingerprint!!, session = session
+        )
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
+        assertTrue(calc.text.contains("07:30"))
     }
 
     // ---- A8 ----

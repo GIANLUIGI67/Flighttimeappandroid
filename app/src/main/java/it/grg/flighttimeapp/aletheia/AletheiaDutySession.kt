@@ -65,12 +65,36 @@ class AletheiaDutySession {
     var priorUnassignedNote: String? = null
         private set
 
+    /**
+     * Unrecognized content words from an earlier turn (B1). Recalled as "not considered"
+     * after a clean rewrite; do not block confirmability once the latest turn is pure.
+     */
+    @Volatile
+    var priorUnrecognizedNote: String? = null
+        private set
+
+    /**
+     * Field the immediately preceding reply asked for (B2). A lone number/clock may fill
+     * a field only when this matches that field.
+     */
+    enum class AskedField {
+        NONE,
+        START,
+        SECTORS
+    }
+
+    @Volatile
+    var lastAskedField: AskedField = AskedField.NONE
+        private set
+
     fun clear() {
         phase = Phase.IDLE
         pending = null
         ignorePriorDutyHistory = false
         unansweredAsideNote = null
         priorUnassignedNote = null
+        priorUnrecognizedNote = null
+        lastAskedField = AskedField.NONE
     }
 
     /** Drop confirmability only — pending fingerprint can no longer be confirmed. */
@@ -91,7 +115,8 @@ class AletheiaDutySession {
         pending = null
         ignorePriorDutyHistory = true
         priorUnassignedNote = null
-        // unansweredAsideNote intentionally kept
+        lastAskedField = AskedField.NONE
+        // unansweredAsideNote / priorUnrecognizedNote intentionally kept
     }
 
     fun arm(summary: PendingSummary) {
@@ -122,6 +147,18 @@ class AletheiaDutySession {
 
     fun clearPriorUnassigned() {
         priorUnassignedNote = null
+    }
+
+    fun rememberPriorUnrecognized(note: String?) {
+        if (!note.isNullOrBlank()) priorUnrecognizedNote = note
+    }
+
+    fun clearPriorUnrecognized() {
+        priorUnrecognizedNote = null
+    }
+
+    fun setLastAskedField(field: AskedField) {
+        lastAskedField = field
     }
 
     fun acknowledgeHistoryReuse() {

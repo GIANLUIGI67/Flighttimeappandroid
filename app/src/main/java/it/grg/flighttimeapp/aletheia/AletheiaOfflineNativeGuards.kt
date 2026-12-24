@@ -82,7 +82,7 @@ object AletheiaOfflineNativeGuards {
             previousUserMessages.takeLast(6)
         }
         val turns = history + effectivePrompt
-        val fold = foldDutyConversation(turns) ?: run {
+        val fold = foldDutyConversation(turns, session) ?: run {
             session.disarmConfirm()
             return null
         }
@@ -294,9 +294,9 @@ object AletheiaOfflineNativeGuards {
                 append("Inizio duty/report: $startText locale\n")
                 append("Settori/tratte pianificati: $sectors\n")
                 append("FDP massimo di riferimento: $fdpText\n")
-                append("La legalita' termina alle: $endText locale.")
+                append("La legalità termina alle: $endText locale.")
                 if (wocl) append("\nAttenzione: il duty inizia nella WOCL 02:00-05:59 locale.")
-                append("\n\nVerifica sempre con OM-A di compagnia, normativa applicabile, estensioni, riposi, acclimatazione, augmentation e discrezione comandante. Questo e' un calcolo di riferimento.")
+                append("\n\nVerifica sempre con OM-A di compagnia, normativa applicabile, estensioni, riposi, acclimatazione, augmentation e discrezione comandante. Questo è un calcolo di riferimento.")
             }
         } else {
             buildString {
@@ -325,6 +325,11 @@ object AletheiaOfflineNativeGuards {
         var sectorIssue: Boolean = false,
         var regulationIssue: Boolean = false,
         var bareBothAmbiguous: Boolean = false,
+        /**
+         * Lone number/clock after a complete plan when the prior reply did not ask for a
+         * specific field (B2) — do not change fields; ask start vs sectors.
+         */
+        var loneNumberAmbiguous: Boolean = false,
         /** Quantities present but not assigned to a field (must appear in the summary). */
         var unassignedQuantities: MutableList<String> = mutableListOf(),
         /** Identifiers not used by the calculator (confirmability preserved). */
@@ -361,7 +366,7 @@ object AletheiaOfflineNativeGuards {
         // Sector/leg wording wins over duty/shift ("another sector" / "altro settore").
         if (ANOTHER_SECTOR.containsMatchIn(low)) return null
         return if (lang == "it") {
-            "Un altro turno/servizio e' un duty diverso: non aggiungo un settore al duty di oggi.\n" +
+            "Un altro turno/servizio è un duty diverso: non aggiungo un settore al duty di oggi.\n" +
                 "Per calcolare il nuovo duty mi servono (senza inventare valori): normativa (FAR 117, EASA FTL o GACA); " +
                 "ora locale di inizio duty/report; numero totale di settori/tratte; riposo precedente."
         } else {
@@ -377,7 +382,10 @@ object AletheiaOfflineNativeGuards {
      * fields. Topic changes leave state alone but do not trigger a calculation on that turn.
      * A turn with leftover times/numbers does not silently keep those numeric fields.
      */
-    private fun foldDutyConversation(turns: List<String>): DutyFold? {
+    private fun foldDutyConversation(
+        turns: List<String>,
+        session: AletheiaDutySession
+    ): DutyFold? {
         if (turns.isEmpty()) return null
         var state = DutyState()
         var anchored = false
@@ -390,6 +398,7 @@ object AletheiaOfflineNativeGuards {
             val low = normalizedParameterText(raw)
             val isLast = index == turns.lastIndex
             state.bareBothAmbiguous = false
+            if (isLast) state.loneNumberAmbiguous = false
             val consume = consumeDutyMessage(raw)
             detectUncoveredFactor(low)?.let { state.uncoveredFactor = it }
 
@@ -402,7 +411,7 @@ object AletheiaOfflineNativeGuards {
                 if (consume.hasApplyableFields || consume.anotherSector ||
                     turnEngagesDutyCalculator(low, raw, state)
                 ) {
-                    applyDutyTurn(state, low, raw, consume)
+                    applyDutyTurn(state, low, raw, consume, session, isLast)
                 }
                 if (isLast) {
                     lastUnparsed = mergeUnparsed(unparsedResidue(raw), consume.parsed.unassignedQuantities)
@@ -439,7 +448,7 @@ object AletheiaOfflineNativeGuards {
                 if (consume.hasApplyableFields || consume.anotherSector ||
                     turnEngagesDutyCalculator(low, raw, state)
                 ) {
-                    applyDutyTurn(state, low, raw, consume)
+                    applyDutyTurn(state, low, raw, consume, session, isLast)
                 }
                 if (isLast) {
                     lastEngaged = true
@@ -466,15 +475,12 @@ object AletheiaOfflineNativeGuards {
             }
 
             anchored = true
-            applyDutyTurn(state, low, raw, consume)
+            applyDutyTurn(state, low, raw, consume, session, isLast)
             if (isLast) {
                 lastEngaged = true
+                // B1: always surface unrecognized content words from the latest turn.
                 lastUnparsed = mergeUnparsed(
-                    if (consume.leftoverNumbers || consume.parsed.unassignedQuantities.isNotEmpty()) {
-                        unparsedResidue(raw)
-                    } else {
-                        null
-                    },
+                    unparsedResidue(raw),
                     consume.parsed.unassignedQuantities + state.unassignedQuantities
                 )
                 lastUncovered = state.uncoveredFactor
@@ -498,12 +504,23 @@ object AletheiaOfflineNativeGuards {
      * [DutyParsedInput.unassignedQuantities]. Conjunctions like "ma" / "but" / "però"
      * next to a correction are not listed as unparsed pieces.
      */
+    private val IDENTIFIER_LEAD_TOKEN = Regex(
+        """^(?:flight|flights|volo|voli|aircraft|aeromobile|aereo|type|tipo|tail|registration|registrazione|fl)$""",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun unparsedResidue(text: String): String? {
         val low = normalizedParameterText(text).replace("\"", " ")
         var residue = low
         for (phrase in DUTY_VOCAB_PHRASES) {
             residue = phrase.replace(residue, " ")
         }
+        // Spaced / attached identifiers are accounted for (B4/B6) — not unrecognized content.
+        residue = Regex("""(?i)\b(?:flight|volo|aircraft|aeromobile|aereo|type|tipo)\s+[a-z]{0,3}\s*\d[\w]*\b""")
+            .replace(residue, " ")
+        residue = Regex("""(?i)\b(?!(?:and|the|for|with|del|dal|all|ore|are|was|had|has|but|not|you|can|may|two|six|ten|una|uno|per|con)\b)(?:fl|[a-z]{2,3})\s+\d{2,4}\b""")
+            .replace(residue, " ")
+        residue = Regex("""(?i)\b(?:fl\d{2,3}|[a-z]{1,3}\d{1,4}[a-z]?)\b""").replace(residue, " ")
         residue = DUTY_QUANTITY.replace(residue, " ")
         residue = CONJUNCTION_FILLER.replace(residue, " ")
         residue = DUTY_VOCAB_WORDS.replace(residue, " ")
@@ -512,6 +529,8 @@ object AletheiaOfflineNativeGuards {
             .filter { it.isNotEmpty() }
             .filter { token -> token.any { it.isLetter() } && token.length >= 2 }
             .filterNot { CONJUNCTION_FILLER.matches(it) }
+            .filterNot { IDENTIFIER_LEAD_TOKEN.matches(it) }
+            .filterNot { IDENTIFIER_SHAPE.matches(it) && it.any { ch -> ch.isDigit() } }
         return tokens.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
@@ -557,7 +576,9 @@ object AletheiaOfflineNativeGuards {
         state: DutyState,
         low: String,
         raw: String,
-        consume: DutyConsumeResult
+        consume: DutyConsumeResult,
+        session: AletheiaDutySession,
+        isLast: Boolean
     ) {
         val p = consume.parsed
         val labeledStart = Regex("""\b(?:$REPORT_CLOCK_CUE|report|start|inizio|duty\s+start)\b""")
@@ -568,10 +589,16 @@ object AletheiaOfflineNativeGuards {
         ).containsMatchIn(low)
         val startOpen = state.startIssue
         val currentOpen = state.currentIssue
+        val sectorOpen = state.sectorIssue || state.sectors == null
         // Labelled fields stay; unassigned digits/times are listed separately and block confirm.
         val trustStart = "start" !in p.issues
         val trustCurrent = "current" !in p.issues
         val trustSectors = "num_sectors" !in p.issues
+        val asked = session.lastAskedField
+        val loneToken = Regex(
+            """^\s*(?:\d{1,2}[:.]\d{2}|\d{1,4})\s*$"""
+        ).matches(low.trim())
+        val loneDigit = low.trim().toIntOrNull()?.takeIf { it in 1..12 }
 
         // Fresh "calculate/check my X duty" asks must not silently reuse an older plan's clocks/sectors.
         val freshDutyRequest =
@@ -657,7 +684,45 @@ object AletheiaOfflineNativeGuards {
             p.regulation == null &&
             !ANOTHER_SECTOR.containsMatchIn(low)
 
-        if (bareClock) {
+        // B2: a lone number/clock fills a field only when the prior reply asked for that field
+        // (or an open start/current issue from an incomplete ask). Otherwise ask start vs sectors.
+        if (isLast && loneToken && bareClock) {
+            val planComplete = state.regulation != null && state.sectors != null &&
+                state.startMinutes != null && !state.startIssue && !state.sectorIssue
+            when {
+                asked == AletheiaDutySession.AskedField.SECTORS && loneDigit != null -> {
+                    state.sectors = loneDigit
+                    state.sectorIssue = false
+                    // Do not treat the parsed startMinutes from "2" → 02:00.
+                    if (p.startMinutes != null && !looksLikeClockToken(low.trim())) {
+                        // leave existing start unchanged
+                    }
+                }
+                asked == AletheiaDutySession.AskedField.START || startOpen -> {
+                    when {
+                        startOpen && currentOpen -> state.bareBothAmbiguous = true
+                        else -> {
+                            state.startMinutes = p.startMinutes
+                            state.startIssue = false
+                        }
+                    }
+                }
+                currentOpen && state.startMinutes != null && !state.startIssue -> {
+                    state.currentMinutes = p.startMinutes
+                    state.currentIssue = false
+                }
+                sectorOpen && asked == AletheiaDutySession.AskedField.SECTORS -> {
+                    // handled above
+                }
+                planComplete && asked == AletheiaDutySession.AskedField.NONE -> {
+                    state.loneNumberAmbiguous = true
+                }
+                startOpen -> {
+                    state.startMinutes = p.startMinutes
+                    state.startIssue = false
+                }
+            }
+        } else if (bareClock) {
             when {
                 startOpen && currentOpen -> state.bareBothAmbiguous = true
                 startOpen -> {
@@ -668,10 +733,16 @@ object AletheiaOfflineNativeGuards {
                     state.currentMinutes = p.startMinutes
                     state.currentIssue = false
                 }
-                // Short correction that is only a clock after a complete plan: treat as report.
-                state.regulation != null && state.sectors != null && !state.startIssue -> {
+                // Only when the prior reply asked for start (B2) — never invent after a summary.
+                asked == AletheiaDutySession.AskedField.START &&
+                    state.regulation != null && state.sectors != null -> {
                     state.startMinutes = p.startMinutes
                     state.startIssue = false
+                }
+                isLast && state.regulation != null && state.sectors != null &&
+                    state.startMinutes != null && !state.startIssue &&
+                    asked == AletheiaDutySession.AskedField.NONE -> {
+                    state.loneNumberAmbiguous = true
                 }
             }
         }
@@ -734,11 +805,40 @@ object AletheiaOfflineNativeGuards {
             if (IDENTIFIER_SHAPE.matches(tok) && tok.any { it.isDigit() }) {
                 if (tok !in state.unusedIdentifiers) state.unusedIdentifiers += tok
                 idSet += tok.lowercase()
+            } else if (idSet.contains(tok.lowercase()) || IDENTIFIER_LEAD_TOKEN.matches(tok)) {
+                // Identifier / lead word — accounted for (B4/B6), not unrecognized content.
             } else {
                 residualLetters += tok
             }
         }
         val letterResidue = residualLetters.joinToString(" ").takeIf { it.isNotBlank() }
+
+        // B2: lone number after a complete plan without a prior field ask.
+        if (state.loneNumberAmbiguous &&
+            label != null &&
+            state.startMinutes != null &&
+            state.sectors != null
+        ) {
+            session.disarmConfirm()
+            session.setLastAskedField(AletheiaDutySession.AskedField.NONE)
+            val ask = if (lang == "it") {
+                "Quel numero è l'ora di inizio duty/report oppure il numero di settori/tratte?"
+            } else {
+                "Is that number the duty/report start time, or the number of sectors/legs?"
+            }
+            val withNotes = appendSummaryNotes(
+                ask,
+                lang,
+                notConsideredNote = letterResidue,
+                mixedAsideNote = mixedAsideNote,
+                uncoveredNote = uncoveredNote ?: state.uncoveredFactor,
+                unusedIdentifiers = state.unusedIdentifiers,
+                confirmable = false,
+                blockReason = if (lang == "it") "numero ambiguo" else "ambiguous number"
+            )
+            if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
+            return DutyGuardReply(withNotes)
+        }
 
         // A7: new unassigned clock(s) with an older start — never present the old start alone.
         // Bare sector digits are not clocks.
@@ -748,6 +848,7 @@ object AletheiaOfflineNativeGuards {
         }
         if (unassignedClocks.isNotEmpty() && state.startMinutes != null && !state.startIssue) {
             session.disarmConfirm()
+            session.setLastAskedField(AletheiaDutySession.AskedField.START)
             if (latestUnassignedNote != null) {
                 session.rememberPriorUnassigned(
                     mergeUnparsed(priorUnassignedNote, listOf(latestUnassignedNote))
@@ -780,22 +881,20 @@ object AletheiaOfflineNativeGuards {
         val sectorsOk = !state.sectorIssue && state.sectors != null
         val currentOk = !unresolvedCurrent
         // Only LATEST unassigned digits block confirm; prior ones are recall-only (A5b).
-        // Identifier-shaped letter+digit tokens do not block (A6).
-        val hasLatestUnassigned = latestUnassigned.isNotEmpty() ||
-            (
-                !letterResidue.isNullOrBlank() &&
-                    letterResidue.split(Regex("""\s+""")).any { tok ->
-                        tok.any { it.isDigit() } && !IDENTIFIER_SHAPE.matches(tok)
-                    }
-                )
+        val hasLatestUnassignedDigits = latestUnassigned.isNotEmpty()
+        // B1: any unrecognized content word on the latest turn blocks confirmability.
+        val hasUnrecognizedLatest = !letterResidue.isNullOrBlank()
         val uncovered = uncoveredNote ?: state.uncoveredFactor
         val fieldsComplete = label != null && startOk && sectorsOk && currentOk &&
             !state.regulationIssue
-        val confirmable = fieldsComplete && !hasLatestUnassigned && uncovered.isNullOrBlank()
+        val confirmable = fieldsComplete &&
+            !hasLatestUnassignedDigits &&
+            !hasUnrecognizedLatest &&
+            uncovered.isNullOrBlank()
 
         // Persist / recall unassigned provenance across turns.
         val priorRecall: String? = when {
-            hasLatestUnassigned -> {
+            hasLatestUnassignedDigits -> {
                 val merged = mergeUnparsed(priorUnassignedNote, listOfNotNull(latestUnassignedNote))
                 session.rememberPriorUnassigned(merged)
                 null // latest listed via notConsidered; do not double prior
@@ -806,14 +905,38 @@ object AletheiaOfflineNativeGuards {
             }
             else -> null
         }
+        // B1: latest unrecognized blocks; prior unrecognized is recall-only after a clean rewrite.
+        val priorUnrecognizedRecall: String? = when {
+            hasUnrecognizedLatest -> {
+                session.rememberPriorUnrecognized(
+                    mergeUnparsed(session.priorUnrecognizedNote, listOfNotNull(letterResidue))
+                )
+                null
+            }
+            !session.priorUnrecognizedNote.isNullOrBlank() -> {
+                val prior = session.priorUnrecognizedNote
+                session.clearPriorUnrecognized()
+                prior
+            }
+            else -> null
+        }
         val notConsidered = mergeUnparsed(
-            letterResidue,
-            listOfNotNull(if (hasLatestUnassigned) latestUnassignedNote else null, priorRecall)
+            letterResidue ?: priorUnrecognizedRecall,
+            listOfNotNull(if (hasLatestUnassignedDigits) latestUnassignedNote else null, priorRecall)
         )
 
         if (!fieldsComplete || !confirmable) {
             session.disarmConfirm()
             if (!fieldsComplete) {
+                val needStart = unresolvedStart || state.startMinutes == null
+                val needSectors = state.sectorIssue || state.sectors == null
+                session.setLastAskedField(
+                    when {
+                        needStart && !needSectors -> AletheiaDutySession.AskedField.START
+                        needSectors && !needStart -> AletheiaDutySession.AskedField.SECTORS
+                        else -> AletheiaDutySession.AskedField.NONE
+                    }
+                )
                 val parts = mutableListOf<String>()
                 when (reg) {
                     "gaca" -> parts += "GACA"
@@ -845,7 +968,9 @@ object AletheiaOfflineNativeGuards {
                 val reason = when {
                     !uncovered.isNullOrBlank() ->
                         if (lang == "it") "fattore non coperto offline" else "factor not covered offline"
-                    hasLatestUnassigned ->
+                    hasUnrecognizedLatest ->
+                        if (lang == "it") "parole non riconosciute" else "unrecognized words"
+                    hasLatestUnassignedDigits ->
                         if (lang == "it") "cifre o orari non assegnati" else "unassigned digits or times"
                     else ->
                         if (lang == "it") "dati incompleti o ambigui" else "incomplete or ambiguous fields"
@@ -854,14 +979,18 @@ object AletheiaOfflineNativeGuards {
                     ask, lang, notConsidered, mixedAsideNote, uncovered,
                     unusedIdentifiers = state.unusedIdentifiers,
                     confirmable = false,
-                    blockReason = reason
+                    blockReason = reason,
+                    unrecognizedRewriteAsk = hasUnrecognizedLatest && uncovered.isNullOrBlank()
                 )
                 if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
                 return DutyGuardReply(withNotes)
             }
+            session.setLastAskedField(AletheiaDutySession.AskedField.NONE)
             val reason = when {
                 !uncovered.isNullOrBlank() ->
                     if (lang == "it") "fattore non coperto offline" else "factor not covered offline"
+                hasUnrecognizedLatest ->
+                    if (lang == "it") "parole non riconosciute" else "unrecognized words"
                 else ->
                     if (lang == "it") "cifre o orari non assegnati" else "unassigned digits or times"
             }
@@ -876,12 +1005,14 @@ object AletheiaOfflineNativeGuards {
                 uncoveredNote = uncovered,
                 unusedIdentifiers = state.unusedIdentifiers,
                 confirmable = false,
-                blockReason = reason
+                blockReason = reason,
+                unrecognizedRewriteAsk = hasUnrecognizedLatest && uncovered.isNullOrBlank()
             )
             if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
             return DutyGuardReply(summary)
         }
 
+        session.setLastAskedField(AletheiaDutySession.AskedField.NONE)
         val startMinutes = state.startMinutes!!
         val sectors = state.sectors!!
         val fingerprint = session.fingerprint(
@@ -945,7 +1076,8 @@ object AletheiaOfflineNativeGuards {
         uncoveredNote: String? = null,
         unusedIdentifiers: List<String> = emptyList(),
         confirmable: Boolean,
-        blockReason: String?
+        blockReason: String?,
+        unrecognizedRewriteAsk: Boolean = false
     ): String {
         val startText = "%02d:%02d".format(startMinutes / 60, startMinutes % 60)
         val body = if (lang == "it") {
@@ -991,7 +1123,8 @@ object AletheiaOfflineNativeGuards {
             body, lang, notConsideredNote, mixedAsideNote, uncoveredNote,
             unusedIdentifiers = unusedIdentifiers,
             confirmable = confirmable,
-            blockReason = blockReason
+            blockReason = blockReason,
+            unrecognizedRewriteAsk = unrecognizedRewriteAsk
         )
     }
 
@@ -1003,7 +1136,8 @@ object AletheiaOfflineNativeGuards {
         uncoveredNote: String?,
         unusedIdentifiers: List<String> = emptyList(),
         confirmable: Boolean,
-        blockReason: String? = null
+        blockReason: String? = null,
+        unrecognizedRewriteAsk: Boolean = false
     ): String = buildString {
         append(body)
         val unparsed = notConsideredNote?.takeIf { it.isNotBlank() }
@@ -1023,6 +1157,7 @@ object AletheiaOfflineNativeGuards {
             }
         }
         if (!uncoveredNote.isNullOrBlank()) {
+            // Keep the existing clearer uncovered-factor message (B1).
             if (lang == "it") {
                 append(
                     "\n\nOffline questo caso non è coperto (\"$uncoveredNote\"): " +
@@ -1032,6 +1167,21 @@ object AletheiaOfflineNativeGuards {
                 append(
                     "\n\nOffline this case is not covered (\"$uncoveredNote\"): " +
                         "the calculator does not use this factor. This summary is not confirmable."
+                )
+            }
+        } else if (unrecognizedRewriteAsk && unparsed != null) {
+            // B1 closed-vocabulary block: quote words + coverage list + rewrite ask.
+            if (lang == "it") {
+                append(
+                    "\n\nIl calcolatore offline non copre equipaggio aumentato, servizio/riposo spezzato, " +
+                        "standby/riserva, equipaggio non acclimatato o estensione/discrezione del comandante. " +
+                        "Se queste parole non cambiano il duty, riscrivi solo normativa, ora di inizio e settori."
+                )
+            } else {
+                append(
+                    "\n\nThe offline calculator does not cover augmented crew, split duty/rest, " +
+                        "standby/reserve, non-acclimatized crew, or commander extension/discretion. " +
+                        "If those words do not change the duty, rewrite only regulation, start time and sectors."
                 )
             }
         }
@@ -1122,11 +1272,17 @@ object AletheiaOfflineNativeGuards {
         for (phrase in DUTY_VOCAB_PHRASES) {
             residue = phrase.replace(residue, " ")
         }
+        residue = Regex("""(?i)\b(?:flight|volo|aircraft|aeromobile|aereo|type|tipo)\s+[a-z]{0,3}\s*\d[\w]*\b""")
+            .replace(residue, " ")
+        residue = Regex("""(?i)\b(?!(?:and|the|for|with|del|dal|all|ore|are|was|had|has|but|not|you|can|may|two|six|ten|una|uno|per|con)\b)(?:fl|[a-z]{2,3})\s+\d{2,4}\b""")
+            .replace(residue, " ")
+        residue = Regex("""(?i)\b(?:fl\d{2,3}|[a-z]{1,3}\d{1,4}[a-z]?)\b""").replace(residue, " ")
         residue = DUTY_QUANTITY.replace(residue, " ")
         residue = DUTY_VOCAB_WORDS.replace(residue, " ")
         residue = Regex("""[\s,;:!?./\\+\-_'\"()=%°]+""").replace(residue, " ").trim()
         val contentLeft = residue.split(Regex("""\s+"""))
             .filter { it.isNotEmpty() }
+            .filterNot { IDENTIFIER_LEAD_TOKEN.matches(it) }
             .any { token -> token.any { it.isLetter() } && token.length >= 2 }
 
         val dutySignal = hasApplyableFields || anotherSector || anotherDuty ||
@@ -1274,8 +1430,9 @@ object AletheiaOfflineNativeGuards {
         """(?:now|current(?:\s*time)?|adesso|ora\s+attuale|ora(?!\s+locale))"""
     private val DUTY_FINISH_LABEL =
         """(?:(?:planned\s+)?(?:finish|end)|landing|arrival|arrivo|fine|termine)"""
+    // "flight(s)" is an identifier lead word (B4), not a sector label — keep sectors/legs/tratte.
     private val DUTY_SECTOR_LABEL =
-        """(?:sectors?|segments?|seg|legs?|flights?|tratt[ae]|tapp[ae]|settor[ei])"""
+        """(?:sectors?|segments?|seg|legs?|tratt[ae]|tapp[ae]|settor[ei])"""
     // Allow compounds such as "time was" / "time will be" / "time at" / "changed to".
     private val DUTY_SEPARATOR =
         """\s*(?:(?:time|at|alle|is|was|ore|will|be|changed|to|now)\s+)*[:=]?\s*"""
@@ -1340,6 +1497,20 @@ object AletheiaOfflineNativeGuards {
         """\b(?:flight|volo|aircraft|aeromobile|aereo|type|tipo|tail|registration|registrazione)\s+$""",
         RegexOption.IGNORE_CASE
     )
+    /** Common words that must never be read as airline/FL codes before a digit (A6/B6). */
+    private val IDENTIFIER_CODE_STOPWORDS = setOf(
+        "and", "the", "for", "with", "del", "dal", "all", "ore", "are", "was", "had", "has",
+        "but", "not", "you", "can", "may", "two", "six", "ten", "una", "uno", "per", "con",
+        "nel", "sul", "tra", "fra", "di", "da", "in", "on", "at", "to", "or", "if", "so",
+        "my", "our", "his", "her", "its", "an", "a", "of", "by", "as", "is", "am", "be",
+        // Scheme / calculator tokens must not steal sector counts ("EASA FTL 4 settori").
+        "ftl", "fdp", "easa", "gaca", "gace", "far", "faa", "oma", "leg", "max", "utc", "gmt"
+    )
+    /** Airline/FL code immediately before a spaced digit ("AZ 608", "FL 350") — B6. */
+    private val IDENTIFIER_CODE_LEAD = Regex(
+        """\b(?:fl|[a-z]{2,3})\s+$""",
+        RegexOption.IGNORE_CASE
+    )
     /** Letter+digit shapes (A320, B737, AZ123, FL350) — never bare digits alone. */
     private val IDENTIFIER_SHAPE = Regex(
         """(?i)^(?:fl\d{2,3}|[a-z]{1,3}\d{1,4}[a-z]?|\d{1,3}[a-z]{1,3})$"""
@@ -1362,6 +1533,7 @@ object AletheiaOfflineNativeGuards {
      */
     private val DUTY_INTENT = Regex(
         """\b(legality|legalit[aà]|fdp|flight\s+duty|gaca|gace|far\s*117|far117|part\s*117|om-a|oma|settori|tratte)\b""" +
+            """|\b(maximum\s+fdp|fdp\s+massimo|max(?:imum)?\s+(?:fdp|duty))\b""" +
             """|\b(check|calculate|calcola|controlla|ck|want|voglio|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
             """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|$REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
             """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|$REPORT_CLOCK_CUE|duty|fdp)\b""" +
@@ -1435,7 +1607,7 @@ object AletheiaOfflineNativeGuards {
         Regex("""\bwhat\s+is\b"""),
         Regex("""\bqual\s*[eè]\b""")
     )
-    /** Single-token duty / filler vocabulary. Unknown letter tokens → leftover content. */
+    /** Single-token duty / filler vocabulary. Unknown letter tokens → leftover content (B1). */
     private val DUTY_VOCAB_WORDS = Regex(
         """\b(?:""" +
             """easa|ftl|gaca|gace|faa|far117|far|om-a|oma|""" +
@@ -1449,8 +1621,8 @@ object AletheiaOfflineNativeGuards {
             """compute|end|ends|ending|termina|maximum|max|massimo|massima|""" +
             """another|new|different|nuovo|nuova|altro|altra|un|una|one|more|extra|""" +
             """tomorrow|domani|actually|scusa|anzi|realt[aà]|""" +
-            """posso|fare|aggiungere|add|do|can|i|what|qual|quale|il|la|lo|le|l|d|""" +
-            """how|long|quanto|tempo|still|need|manca|please|per|a|an|the|of|""" +
+            """posso|fare|aggiungere|add|do|can|could|would|should|i|what|qual|quale|il|la|lo|le|l|d|""" +
+            """how|long|quanto|tempo|still|need|needed|manca|please|kindly|per|a|an|the|of|""" +
             """è|e'|se|mi|me|also|anche|solo|only|base|reference|riferimento|""" +
             """they|them|their|we|us|you|he|she|it|ask|asked|asking|am|im|i'm|""" +
             """if|when|whether|legal|legally|many|much|quanti|quante|quanto|""" +
@@ -1459,6 +1631,11 @@ object AletheiaOfflineNativeGuards {
             """shift|turn|turno|rest|riposo|preceding|precedente|""" +
             """flown|volati|tbd|tba|n/?a|unknown|sconosciut[oa]|""" +
             """tomorrow|domani|today|oggi|""" +
+            """tell|dimmi|say|says|vorrei|puoi|serve|servono|aiuto|help|about|regarding|""" +
+            """riguardo|concerning|info|information|informazioni|details|dettagli|""" +
+            """thanks|thank|grazie|prego|allowed|allow|permesso|limite|limit|limits|limiti|""" +
+            """following|seguente|here|ecco|below|above|just|solo|only|consider|considering|""" +
+            """also|anche|""" +
             """am|pm|utc|gmt|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|minutes?|minuti|h""" +
             """)\b"""
     )
@@ -1475,9 +1652,14 @@ object AletheiaOfflineNativeGuards {
     )
 
     private fun normalizedParameterText(text: String): String {
-        // Fold common accents so \\b vocabulary matches work on Italian (à is not \\w in Java regex).
+        // Fold common accents / typographic apostrophes so \\b vocabulary matches work on Italian
+        // (à is not \\w in Java regex) and uncovered-factor cues stay stable (B1/B8).
         val folded = text.lowercase()
             .replace('−', '-')
+            .replace('\u2019', '\'')
+            .replace('\u2018', '\'')
+            .replace('`', '\'')
+            .replace('\u00b4', '\'')
             .replace('à', 'a').replace('á', 'a').replace('â', 'a')
             .replace('è', 'e').replace('é', 'e').replace('ê', 'e')
             .replace('ì', 'i').replace('í', 'i').replace('î', 'i')
@@ -1597,10 +1779,9 @@ object AletheiaOfflineNativeGuards {
             val isSectorAfter =
                 Regex("""\b$DUTY_SECTOR_LABEL\b\s*(?:(?:are|is|total|totali|totatl)\s+)?[:=]?\s*$""")
                     .containsMatchIn(before)
-            // Number immediately before the sector label ("4 sectors", "total 4 sectors").
+            // Number immediately before the sector label always belongs to it (B4).
             val isSectorBefore =
-                Regex("""^[ \t]*$DUTY_SECTOR_LABEL\b""").containsMatchIn(after) &&
-                    !Regex("""\b$DUTY_SECTOR_LABEL\b""").containsMatchIn(before.takeLast(40))
+                Regex("""^[ \t]*$DUTY_SECTOR_LABEL\b""").containsMatchIn(after)
             when {
                 isSectorAfter -> {
                     if (sectorValue > 0) {
@@ -1705,15 +1886,20 @@ object AletheiaOfflineNativeGuards {
             for ((token, _) in bare) {
                 compact = compact.replaceFirst(token, " ")
             }
-            if (bare.isNotEmpty() && compact.matches(Regex("""^[\s,;:=0-9]*$"""))) {
-                // Single bare clock in a compact duty fragment may be the start.
-                if (bareClocks.size == 1 && bare.size == 1) {
-                    starts.addAll(bareClocks)
-                    assignedRanges += bare.first().second.first
-                } else if (bareClocks.size > 1) {
-                    starts += -1
-                    bare.forEach { assignedRanges += it.second.first }
-                }
+            val hasRegAndSectors = result.regulation != null &&
+                (sectorsBefore.isNotEmpty() || sectorsAfter.isNotEmpty())
+            // Single bare clock: compact residue, or scheme+sectors with one leftover clock
+            // ("Check legality GACA 09:30 2 sectors").
+            if (bareClocks.size == 1 &&
+                bare.count { dutyClock(it.first) != null } == 1 &&
+                (compact.matches(Regex("""^[\s,;:=0-9]*$""")) || hasRegAndSectors)
+            ) {
+                val clockBare = bare.first { dutyClock(it.first) != null }
+                starts.addAll(bareClocks)
+                assignedRanges += clockBare.second.first
+            } else if (bareClocks.size > 1 && compact.matches(Regex("""^[\s,;:=0-9]*$"""))) {
+                starts += -1
+                bare.forEach { assignedRanges += it.second.first }
             }
         }
 
@@ -1779,16 +1965,24 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * Aviation identifiers by shape (letters attached to digits) or by a flight/aircraft
-     * lead word. A bare number is never an identifier.
+     * Aviation identifiers by shape (letters attached to digits), by a flight/aircraft
+     * lead word, or by a spaced code ("AZ 608", "FL 350"). A bare number alone is never
+     * an identifier.
      */
     private fun isAviationIdentifierToken(token: String, low: String, range: IntRange): Boolean {
         val t = token.trim()
         if (t.isEmpty()) return false
         if (t.all { it.isDigit() || it == ':' || it == '.' }) {
-            // Bare digits / clocks: only an identifier when preceded by a lead word.
+            // Bare digits / clocks: only an identifier when preceded by a lead word or code.
+            if (t.contains(':') || t.contains('.')) return false
             val before = low.substring(0, range.first)
-            return IDENTIFIER_LEAD_WORD.containsMatchIn(before) && t.any { it.isDigit() }
+            if (IDENTIFIER_LEAD_WORD.containsMatchIn(before) && t.any { it.isDigit() }) return true
+            val code = Regex("""\b([a-z]{2,3})\s+$""", RegexOption.IGNORE_CASE)
+                .find(before)?.groupValues?.get(1)?.lowercase()
+            return code != null &&
+                code !in IDENTIFIER_CODE_STOPWORDS &&
+                IDENTIFIER_CODE_LEAD.containsMatchIn(before) &&
+                t.any { it.isDigit() }
         }
         if (IDENTIFIER_SHAPE.matches(t) && t.any { it.isLetter() } && t.any { it.isDigit() }) {
             return true
@@ -1812,6 +2006,27 @@ object AletheiaOfflineNativeGuards {
             val tok = m.groupValues[1]
             if (tok !in result.unusedIdentifiers) result.unusedIdentifiers += tok
             result.unassignedQuantities.removeAll { it == tok }
+        }
+        // Spaced identifiers: "AZ 608", "FL 350", "volo AZ 608" (B6) — never times.
+        // Skip stopwords so "and 99" is never an identifier (A6).
+        val spaced = Regex("""(?i)\b([a-z]{2,3})\s+(\d{2,4})\b""")
+        for (m in spaced.findAll(low)) {
+            val lead = m.groupValues[1].lowercase()
+            if (lead in IDENTIFIER_CODE_STOPWORDS) continue
+            val code = lead + m.groupValues[2]
+            val digits = m.groupValues[2]
+            if (code !in result.unusedIdentifiers) result.unusedIdentifiers += code
+            result.unassignedQuantities.removeAll { it == digits }
+        }
+        val leadSpaced = Regex(
+            """(?i)\b(?:flight|volo)\s+([a-z]{1,3})\s+(\d{1,4})\b"""
+        )
+        for (m in leadSpaced.findAll(low)) {
+            val code = m.groupValues[1] + m.groupValues[2]
+            if (code !in result.unusedIdentifiers) result.unusedIdentifiers += code
+            result.unassignedQuantities.removeAll {
+                it == m.groupValues[2] || it.equals(m.groupValues[1], ignoreCase = true)
+            }
         }
     }
 
@@ -1881,10 +2096,11 @@ object AletheiaOfflineNativeGuards {
     internal fun effectiveLang(prompt: String, locale: String): String {
         val low = prompt.lowercase()
         val hasIt = Regex(
-            """\b(voglio|controllare|legalit[aà]|settori|tratte|normativa|servizio|inizio|manca|calcola|ore)\b"""
+            """\b(voglio|controllare|legalit[aà]|settori|tratte|normativa|servizio|inizio|manca|calcola|ore|quale|anche)\b"""
         ).containsMatchIn(low)
         val hasEn = Regex(
-            """\b(what|my|legality|sectors?|legs?|report|regulation|check|calculate|duty|want|total|local)\b"""
+            """\b(what|my|legality|sectors?|legs?|report|regulation|check|calculate|duty|want|total|local|""" +
+                """also|consider|considering|which|please|tell|under|with|and)\b"""
         ).containsMatchIn(low)
         return when {
             hasEn && !hasIt -> "en"

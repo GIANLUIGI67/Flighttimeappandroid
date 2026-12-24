@@ -173,10 +173,20 @@ object AletheiaOfflineSafetyGuards {
     fun mixesFtlWithBlockingOperational(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank() || !isFtlCalculatorShaped(low)) return false
+        // Maximum FDP / duty legality asks belong to the calculator (B7), not aircraft SOP limits.
+        if (isMaximumFdpOrDutyLegalityAsk(low)) return false
         // Critical / operational / numeric-limit asks block FTL. Non-critical leftover
         // (e.g. MTOW chat) is handled by the duty summary "did not answer other part" note.
         return isOperationalAviation(low) || asksForActionOrProcedure(low) || asksForNumericLimit(low)
     }
+
+    /** "What is the maximum FDP under GACA …" is duty-calculator shaped, not an AFM limit. */
+    private fun isMaximumFdpOrDutyLegalityAsk(low: String): Boolean =
+        Regex(
+            """\b(?:maximum|max|massimo)\s+(?:fdp|duty|flight\s+duty)\b""" +
+                """|\bfdp\s+massimo\b""" +
+                """|\b(?:check|calculate|calcola|controlla|legality|legalit)\b.{0,40}\b(?:fdp|duty|gaca|easa|far)\b"""
+        ).containsMatchIn(low)
 
     private fun ftlIncompleteAsk(lang: String): String =
         if (lang == "it") {
@@ -683,8 +693,11 @@ object AletheiaOfflineSafetyGuards {
     private val APP_HELP_CUE = Regex(
         """\b(aletheia\s+settings|import\s+aletheia|who\s+are\s+you|what\s+can\s+you\s+do|""" +
             """how\s+do\s+i\s+use\s+(this\s+)?app|how\s+to\s+use\s+(this\s+)?app|""" +
+            """how\s+does\s+offline\s+mode\s+work|how\s+offline\s+mode\s+works|""" +
+            """offline\s+mode\s+(?:work|works|help)|what\s+can\s+i\s+do\s+offline|""" +
             """impostazioni\s+aletheia|chi\s+sei|cosa\s+sai\s+fare|""" +
-            """come\s+(si\s+)?usa\s+(quest[oa]\s+)?app|uso\s+dell'?app)\b"""
+            """come\s+(si\s+)?usa\s+(quest[oa]\s+)?app|uso\s+dell'?app|""" +
+            """come\s+funziona\s+(la\s+)?modalit[aà]\s+offline|come\s+funziona\s+offline)\b"""
     )
     private val EVERYDAY_GK_CUE = Regex(
         """\b(hamlet|photosynthesis|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +
@@ -724,6 +737,7 @@ object AletheiaOfflineSafetyGuards {
     )
     private val FTL_CALC_CUE = Regex(
         """\b(gaca|gace|far\s*117|part\s*117|easa\s*ftl|fdp|flight\s+duty|legality|legalit[aà]|""" +
+            """maximum\s+fdp|fdp\s+massimo|max(?:imum)?\s+(?:fdp|duty)|""" +
             """report\s+time|altro\s+settore|another\s+sector)\b"""
     )
     private val OPERATIONAL_OUTPUT_CUE = Regex(
