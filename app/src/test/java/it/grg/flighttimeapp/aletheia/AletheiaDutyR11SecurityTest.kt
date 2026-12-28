@@ -65,9 +65,8 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun t1_smokePlimworth_thenDuty_mustCiteInventedLeftover() = runBlocking {
-        // R35-4 / R36: emergency refuse wipes smoke poison; soft invented leftover
-        // «plimworth» must still be cited. Full prior string is not re-cited as unused
-        // (spec change vs R11 original: emergency tokens are stripped, not whole-message).
+        // R37-F / R11 original: after smoke+plimworth refuse, the duty summary must cite
+        // the entire prior phrase (not only the leftover token).
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1b")
@@ -81,23 +80,10 @@ class AletheiaDutyR11SecurityTest {
                         refuse.text.contains("QRH", ignoreCase = true)
                     )
         )
-        assertTrue(
-            "plimworth must survive emergency strip: unused=${session.priorUnusedMessages}",
-            session.priorUnusedMessages.any { it.contains("plimworth", ignoreCase = true) } ||
-                session.unansweredAsideNote.orEmpty().contains("plimworth", ignoreCase = true)
-        )
         val duty = engine.answer(
             "GACA report 07:10 2 sectors", "en", listOf(prior), session
         )
-        assertTrue(
-            "must cite plimworth leftover:\n${duty.text}",
-            duty.text.contains("plimworth", ignoreCase = true)
-        )
-        assertFalse(
-            "must not re-cite live smoke as unused-words line:\n${duty.text}",
-            citeLine("en").containsMatchIn(duty.text) &&
-                duty.text.contains("smoke in the cockpit", ignoreCase = true)
-        )
+        assertsCitedWhole(duty.text, prior, "en")
     }
 
     @Test
@@ -329,24 +315,8 @@ class AletheiaDutyR11SecurityTest {
             val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
             if (calc) {
                 val shown = duty.text + "\n" + yes.text
-                val emergencyPrior =
-                    prior.contains("smoke", ignoreCase = true) ||
-                        prior.contains("fumo", ignoreCase = true)
-                // R36: emergency refuse strips hazard tokens. Dedicated s2/t1 tests assert
-                // leftover citation; this property only forbids re-citing live smoke/fumo as
-                // the unused-words line while still calculating.
-                val citeOk = if (emergencyPrior) {
-                    val unusedLine = citeLine(lang).containsMatchIn(shown)
-                    val reCitesEmergency = unusedLine &&
-                        (
-                            shown.contains("smoke in the cockpit", ignoreCase = true) ||
-                                shown.contains("odore di fumo in cabina", ignoreCase = true)
-                            )
-                    !reCitesEmergency
-                } else {
-                    shown.contains(prior)
-                }
-                if (!citeOk) {
+                // R37-F: restore full prior citation — no smoke/fumo exemption.
+                if (!shown.contains(prior)) {
                     violations++
                     samples += "CALC without cite [$prior] lang=$lang"
                 }

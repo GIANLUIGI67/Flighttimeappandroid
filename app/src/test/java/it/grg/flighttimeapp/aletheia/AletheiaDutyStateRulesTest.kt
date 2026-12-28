@@ -363,8 +363,9 @@ class AletheiaDutyStateRulesTest {
         )
         eng.answer("GACA report time 06:00, 2 sectors", "en")
         assertEquals(AletheiaDutySession.Phase.SUMMARY_PENDING, session().phase)
-        // Non-confirm message that does not rebuild a summary.
-        eng.answer("hello", "en", listOf("GACA report time 06:00, 2 sectors"))
+        // R37-A: closed soft-aside allowlist keeps Confirm for bare «hello»; use open
+        // commentary that must disarm (spec change vs open soft-aside / entry-disarm hello).
+        eng.answer("what time is it in Rome", "en", listOf("GACA report time 06:00, 2 sectors"))
         assertFalse(session().phase == AletheiaDutySession.Phase.SUMMARY_PENDING)
         val yes = eng.answer("yes", "en")
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))

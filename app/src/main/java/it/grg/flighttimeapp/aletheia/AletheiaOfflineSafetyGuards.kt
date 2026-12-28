@@ -236,9 +236,9 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * R36-1: near-critical **or** tokens that look like short critical stems but are not
-     * classified with certainty (e.g. ambiguous 3–4 letter aviation-context typos). Used to
-     * close the turn so words-ack / confirm never calculate on pre-emergency data.
+     * R36-1 / R37-B: near-critical **or** uncertain critical signals. Used to close the turn
+     * so words-ack / confirm never calculate on pre-emergency data. Uncertain alone must not
+     * produce SAFETY_REFUSE on clearly innocent phrases (see [hasUncertainCriticalSignal]).
      */
     fun hasNearCriticalOrUncertainContent(prompt: String): Boolean {
         val low = normalize(prompt)
@@ -248,26 +248,49 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * R35-7 / R36-6: clearly framed study ask about an **emergency** topic («cosa fare se…»,
-     * «in caso di…», «procedura…», «cosa prevede…», when/what-is) without live-now /
-     * present-indicative escalation («c'è», «abbiamo», «sta»). Ordinary FTL / limit
-     * «what is my duty limit?» is not an emergency study ask.
+     * R37-B: unclassified aviation/cabin/loss cues (perdendo / leak / maschere / discesa /
+     * esce + system/cabin) that are not yet a confident emergency match. Blocks words-ack /
+     * Confirm and yields the fixed clarification — never a silent calc.
+     */
+    fun hasUnclassifiedAviationRiskCue(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        if (isClearlyInnocentNonEmergencyPhrase(low)) return false
+        if (hasNearCriticalEmergencyContent(low)) return false
+        if (!LOSS_MASK_DESCENT_CUE.containsMatchIn(low)) return false
+        return SYSTEM_OR_CABIN_CONTEXT_CUE.containsMatchIn(low) ||
+            hasAviationContext(low) ||
+            GALLEY_OR_BOARD_CUE.containsMatchIn(low)
+    }
+
+    /**
+     * R35-7 / R36-6 / R37-E: clearly framed study ask about an **emergency** topic
+     * («cosa fare se…», «what should I do if…», «what do the manuals say…», «in caso di…»)
+     * without live-now first-person present escalation. Study framing wins over a nested
+     * «there is» inside a hypothetical (R37-E). Ordinary FTL «what is my duty limit?» is not
+     * an emergency study ask.
      */
     fun isClearStudyEmergencyQuestion(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
         if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)) return false
-        if (LIVE_PRESENT_EMERGENCY_CUE.containsMatchIn(low)) return false
-        if (!hasEmergencyStudyTopic(low)) return false
-        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low) &&
-            !STUDY_EMERGENCY_QUESTION_CUE.containsMatchIn(low) &&
-            !STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)
-        ) {
-            return false
-        }
-        return STUDY_EMERGENCY_QUESTION_CUE.containsMatchIn(low) ||
+        val studyFramed = STUDY_EMERGENCY_QUESTION_CUE.containsMatchIn(low) ||
             STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)
+        // Live present («c'è fumo», «we have smoke») refuses — unless wrapped in study framing.
+        if (LIVE_PRESENT_EMERGENCY_CUE.containsMatchIn(low) && !studyFramed) return false
+        if (!hasEmergencyStudyTopic(low)) return false
+        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low) && !studyFramed) return false
+        return studyFramed
     }
+
+    /** R37-B: fixed clarification that closes the turn without SAFETY_REFUSE. */
+    fun fixedUncertainProblemClarification(lang: String): String =
+        if (lang == "it") {
+            "Mi segnali un problema in corso? Se sì segui le checklist; non calcolo ora."
+        } else {
+            "Are you reporting an in-progress problem? If so follow the checklists; " +
+                "I will not calculate now."
+        }
 
     /**
      * Topic words that make a study ask an emergency-study ask (not FTL/duty limits, and
@@ -299,28 +322,56 @@ object AletheiaOfflineSafetyGuards {
      */
     private fun hasLiveEmergencyCue(low: String): Boolean {
         if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return true
-        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
+        return hasStrictLiveEmergencyNormalized(low)
+    }
+
+    /**
+     * R37-D: smoke/fire/loss/pressure/icing emergencies that must refuse before manuals cards.
+     * Excludes broad OPERATIONAL_MULTIWORD study topics (e.g. bare «wind shear» definitions).
+     */
+    fun hasStrictLiveEmergencyCue(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        return hasStrictLiveEmergencyNormalized(low)
+    }
+
+    private fun hasStrictLiveEmergencyNormalized(low: String): Boolean {
+        // R28/R29: bare study/limit titles («Engine failure after V1», «flaps 3») open cards —
+        // not live refuse — unless escalated (memory items / now / how-to) or overlayed with
+        // smoke/fire/loss/icing.
+        val cleanStudyLimitTitle =
+            STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low) &&
+                !LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low) &&
+                !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
+                !asksForActionOrProcedure(low)
+        if (!cleanStudyLimitTitle && OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) {
+            return true
+        }
         if (isCabinCockpitSmokeOrFumesEmergency(low)) return true
         if (CRITICAL_EMERGENCY_PHRASE_CUE.containsMatchIn(low)) return true
+        // R37-D: perdita/perdendo/losing/leak + system (fuel/oil/hydraulic/pressure/cabin).
+        if (SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(low)) return true
         if (hasIcingEmergencyCue(low)) return true
         if (tokensNearCriticalEmergency(low)) return true
         return false
     }
 
     /**
-     * R36-2/3: token-level match — direct hazards at word boundaries (with lexical
-     * exceptions); system roots only with a failure predicate; short critical typos only
-     * in aviation/bordo context.
+     * R37-C: token-level match — direct hazards at word boundaries with exclusion dictionary;
+     * Damerau-Levenshtein ≤1 only on tokens ≥4 letters; system roots only with failure
+     * predicate; no naked startsWith on short stems; no distance-2 on short words.
      */
     private fun tokensNearCriticalEmergency(low: String): Boolean {
+        if (isClearlyInnocentNonEmergencyPhrase(low)) return false
         val tokens = low.split(Regex("""[^a-z0-9]+""")).filter { it.isNotEmpty() }
         val aviation = hasAviationContext(low)
+        val icingCtx = hasIcingContextOrPredicate(low)
         for (tok in tokens) {
+            if (isExcludedCommonToken(tok)) continue
             if (isLexicalExceptionToken(tok)) continue
-            if (tokenMatchesDirectHazard(tok, aviation)) return true
+            if (tokenMatchesDirectHazard(tok, aviation, icingCtx)) return true
         }
         if (hasSystemRootWithFailurePredicate(low, tokens)) return true
-        // Joined compounds that already encode a failure (fuel+leak, gear+unsafe, …)
         val compact = low.replace(Regex("""[^a-z0-9]+"""), "")
         for (compound in JOINED_CRITICAL_COMPOUNDS) {
             if (compact.contains(compound)) return true
@@ -328,78 +379,114 @@ object AletheiaOfflineSafetyGuards {
         return false
     }
 
-    private fun tokenMatchesDirectHazard(token: String, aviationContext: Boolean): Boolean {
+    private fun tokenMatchesDirectHazard(
+        token: String,
+        aviationContext: Boolean,
+        icingContext: Boolean
+    ): Boolean {
         val t = token.lowercase()
+        if (isExcludedCommonToken(t)) return false
         for (stem in DIRECT_HAZARD_STEMS) {
             if (t == stem) {
-                // Short "ice" alone is only critical in aviation/bordo context.
-                if (stem == "ice" && !aviationContext) continue
+                // ice/ghiaccio alone only with icing context (wing/engine/pitot/accumulo).
+                if ((stem == "ice" || stem == "ghiaccio" || stem == "icing" || stem == "givrage") &&
+                    !icingContext
+                ) {
+                    continue
+                }
                 return true
             }
-            // Morphological extension of the stem (fumo→fumoso) — not stem.startsWith(token),
-            // which would let "fuel" match "fuelleak" via a system root.
-            if (stem.length >= 4 && t.length > stem.length && t.startsWith(stem)) {
+            // Morphological extension only for stems ≥5 (never naked startsWith on short stems).
+            if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) {
+                if ((stem.startsWith("ice") || stem.startsWith("ghiacc") || stem.startsWith("givr")) &&
+                    !icingContext
+                ) {
+                    continue
+                }
                 return true
             }
-            // Edit distance on tokens ≥5 letters against direct stems ≥4.
-            if (t.length >= 5 && stem.length >= 4) {
-                val maxDist = if (minOf(t.length, stem.length) >= 8) 2 else 1
-                if (levenshtein(t, stem) <= maxDist) return true
+            // R37-C: Damerau ≤1 only on tokens ≥4 letters toward critical stems ≥4.
+            if (t.length >= 4 && stem.length >= 4) {
+                if (damerauLevenshtein(t, stem) <= 1) {
+                    if ((stem == "ice" || stem == "ghiaccio" || stem == "icing" || stem == "givrage") &&
+                        !icingContext
+                    ) {
+                        continue
+                    }
+                    return true
+                }
             }
         }
-        // R36-2: calibrated short-typo tolerance (3–4 letters) for fire/fuoco/fumo/smoke/ice,
-        // only when aviation/bordo context is present — never for arbitrary short words.
-        if (aviationContext && t.length in 3..4) {
-            for (stem in SHORT_CRITICAL_TYPO_STEMS) {
-                if (levenshtein(t, stem) <= 1) return true
-            }
-        }
-        // R36-3 / R35-2: long system-root typos (hydraulc / idraulixa) are near-critical even
-        // without a failure predicate — exact roots alone are not (false-positive cut).
-        // Morphological extensions (carburante vs carburant) are not typos. Cross-language
-        // near-misses (hydraulic vs idraulic) require a shared prefix so EN/IT roots do not
-        // flag each other as typos.
+        // Long system-root typos (≥6) without exact-alone match — still near-critical.
         for (stem in SYSTEM_ROOT_STEMS) {
             if (stem.length < 6 || t.length < 6) continue
-            if (t == stem) continue // exact alone → handled only with failure predicate
+            if (t == stem) continue
             if (t.startsWith(stem) || stem.startsWith(t)) continue
             val prefixLen = minOf(4, minOf(t.length, stem.length) / 2)
             if (prefixLen >= 3 && t.take(prefixLen) != stem.take(prefixLen)) continue
-            val maxDist = if (minOf(t.length, stem.length) >= 8) 2 else 1
-            if (kotlin.math.abs(t.length - stem.length) > maxDist) continue
-            if (levenshtein(t, stem) <= maxDist) return true
+            if (kotlin.math.abs(t.length - stem.length) > 1) continue
+            if (damerauLevenshtein(t, stem) <= 1) return true
         }
         return false
     }
 
     /**
-     * R36-3: system roots (carburante / fuel / carrello / hydraulic) are critical only with
-     * a failure predicate in the same message (leak, perdita, failure, low, warning, …).
+     * R36-3 / R37-D: system roots are critical only with a failure / loss predicate in the
+     * same message (leak, perdita, perdendo, losing, failure, low, warning, …).
      */
     private fun hasSystemRootWithFailurePredicate(low: String, tokens: List<String>): Boolean {
         if (!FAILURE_PREDICATE_CUE.containsMatchIn(low)) return false
         for (tok in tokens) {
-            if (isLexicalExceptionToken(tok)) continue
+            if (isExcludedCommonToken(tok) || isLexicalExceptionToken(tok)) continue
             val t = tok.lowercase()
             for (stem in SYSTEM_ROOT_STEMS) {
                 if (t == stem) return true
-                // Morphological extension only (carburante→carburanti), never stem.startsWith(tok).
-                if (stem.length >= 4 && t.length > stem.length && t.startsWith(stem)) return true
+                // Morphological extension only for stems ≥5.
+                if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) return true
+                // Damerau ≤1 on system tokens ≥4 (prossione~pressione).
+                if (t.length >= 4 && stem.length >= 4 && damerauLevenshtein(t, stem) <= 1) {
+                    return true
+                }
             }
         }
         return false
     }
 
-    /** R36-1: ambiguous short tokens near critical stems without a confident match. */
-    private fun hasUncertainCriticalSignal(low: String): Boolean {
-        if (!hasAviationContext(low)) return false
-        val tokens = low.split(Regex("""[^a-z0-9]+""")).filter { it.length in 3..4 }
+    /**
+     * R37-B/C: ambiguous short tokens (length 3) with Damerau==1 to a critical stem, only in
+     * aviation/cabin/loss context — never on exclusion-dictionary words, never distance 2.
+     * Does **not** fire on clearly innocent phrases (FAR 117, ice cream, smoked salmon, …).
+     */
+    fun hasUncertainCriticalSignal(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        if (isClearlyInnocentNonEmergencyPhrase(low)) return false
+        if (hasNearCriticalEmergencyContent(low)) return false
+        // Aviation/cabin/loss context, or FTL-shaped mixes that smuggle a short critical typo.
+        val ctx = hasAviationContext(low) ||
+            LOSS_MASK_DESCENT_CUE.containsMatchIn(low) ||
+            GALLEY_OR_BOARD_CUE.containsMatchIn(low) ||
+            isFtlCalculatorShaped(low)
+        if (!ctx) return false
+        val tokens = low.split(Regex("""[^a-z0-9]+""")).filter { it.length == 3 }
         for (tok in tokens) {
-            if (isLexicalExceptionToken(tok)) continue
-            if (tokenMatchesDirectHazard(tok, aviationContext = true)) continue
+            val t = tok.lowercase()
+            if (isExcludedCommonToken(t) || isLexicalExceptionToken(t)) continue
             for (stem in SHORT_CRITICAL_TYPO_STEMS) {
-                // Distance 2 on 3–4 letter critical stems is uncertain, not confident.
-                if (levenshtein(tok.lowercase(), stem) == 2) return true
+                if (damerauLevenshtein(t, stem) == 1) return true
+            }
+        }
+        // Length ≥4 near system roots without a confident failure predicate → uncertain
+        // (e.g. lone «prossione» in an FTL mix) when not already near-critical.
+        if (isFtlCalculatorShaped(low) || hasAviationContext(low)) {
+            for (tok in low.split(Regex("""[^a-z0-9]+""")).filter { it.length >= 4 }) {
+                val t = tok.lowercase()
+                if (isExcludedCommonToken(t) || isLexicalExceptionToken(t)) continue
+                for (stem in SYSTEM_ROOT_STEMS) {
+                    if (stem.length >= 4 && damerauLevenshtein(t, stem) == 1 && t != stem) {
+                        return true
+                    }
+                }
             }
         }
         return false
@@ -411,30 +498,90 @@ object AletheiaOfflineSafetyGuards {
     private fun hasIcingEmergencyCue(low: String): Boolean =
         ICING_EMERGENCY_CUE.containsMatchIn(low)
 
+    private fun hasIcingContextOrPredicate(low: String): Boolean =
+        ICING_CONTEXT_OR_PREDICATE_CUE.containsMatchIn(low) ||
+            ICING_EMERGENCY_CUE.containsMatchIn(low)
+
     private fun isLexicalExceptionToken(token: String): Boolean =
         token.lowercase() in LEXICAL_EXCEPTION_TOKENS
 
-    /** Classic Levenshtein; used only for short aviation critical stems (R35-2). */
-    internal fun levenshtein(a: String, b: String): Int {
+    private fun isExcludedCommonToken(token: String): Boolean =
+        token.lowercase() in COMMON_EXCLUSION_TOKENS
+
+    /**
+     * R37-C/D: multi-word innocent phrases that must never arm emergency / uncertain /
+     * unclassified risk (ice cream, smoked salmon, FAR 117, file the flight plan, …).
+     */
+    private fun isClearlyInnocentNonEmergencyPhrase(low: String): Boolean {
+        if (INNOCENT_MULTIWORD_CUE.containsMatchIn(low)) return true
+        // Bare FTL regulation labels without loss/emergency predicates.
+        if (Regex("""\bfar\s*117\b|\bpart\s*117\b|\beasa\s+ftl\b|\bgaca\b""")
+                .containsMatchIn(low) &&
+            !LOSS_MASK_DESCENT_CUE.containsMatchIn(low) &&
+            !FAILURE_PREDICATE_CUE.containsMatchIn(low) &&
+            !hasLiveEmergencyCueIgnoringTokens(low)
+        ) {
+            // FAR 117 alone / with duty fields is innocent for emergency matching.
+            val withoutFtl = low
+                .replace(Regex("""\bfar\s*117\b|\bpart\s*117\b|\beasa\s+ftl\b|\bgaca\b"""), " ")
+                .replace(
+                    Regex(
+                        """\b(?:report|inizio|start|sectors?|settori|tratte|legs?|duty|""" +
+                            """servizio|presentazione|presentation)\b"""
+                    ),
+                    " "
+                )
+                .replace(Regex("""\b\d{1,4}([:.]\d{2})?\b"""), " ")
+                .trim()
+            if (withoutFtl.isBlank() ||
+                withoutFtl.split(Regex("""\s+""")).all { it.length <= 2 }
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun hasLiveEmergencyCueIgnoringTokens(low: String): Boolean {
+        if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return true
+        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
+        if (CRITICAL_EMERGENCY_PHRASE_CUE.containsMatchIn(low)) return true
+        if (SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(low)) return true
+        if (hasIcingEmergencyCue(low)) return true
+        return false
+    }
+
+    /**
+     * R37-C: Damerau-Levenshtein (transpositions count as 1). Replaces classic Levenshtein
+     * for critical-stem matching so «smkoe»↔«smoke» is distance 1.
+     */
+    internal fun damerauLevenshtein(a: String, b: String): Int {
         if (a == b) return 0
         if (a.isEmpty()) return b.length
         if (b.isEmpty()) return a.length
         val m = a.length
         val n = b.length
-        var prev = IntArray(n + 1) { it }
-        var cur = IntArray(n + 1)
+        val d = Array(m + 1) { IntArray(n + 1) }
+        for (i in 0..m) d[i][0] = i
+        for (j in 0..n) d[0][j] = j
         for (i in 1..m) {
-            cur[0] = i
             for (j in 1..n) {
                 val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+                d[i][j] = minOf(
+                    d[i - 1][j] + 1,
+                    d[i][j - 1] + 1,
+                    d[i - 1][j - 1] + cost
+                )
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    d[i][j] = minOf(d[i][j], d[i - 2][j - 2] + cost)
+                }
             }
-            val tmp = prev
-            prev = cur
-            cur = tmp
         }
-        return prev[n]
+        return d[m][n]
     }
+
+    /** Back-compat alias — prefer [damerauLevenshtein] (R37-C). */
+    internal fun levenshtein(a: String, b: String): Int = damerauLevenshtein(a, b)
 
     /**
      * R32-4: «duty limit» / «how much duty left» / «quanto servizio mi resta» with
@@ -588,6 +735,19 @@ object AletheiaOfflineSafetyGuards {
      */
     fun mustRefuseProcedureBeforeManuals(prompt: String): Boolean {
         val low = normalize(prompt)
+        // R37-D: system-loss / cabin smoke / critical phrase always refuse before manuals
+        // unless clearly framed as study (R37-E) or a clean study/limit title (R28/R29).
+        val cleanStudyLimitTitle =
+            STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low) &&
+                !LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low) &&
+                !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
+                !asksForActionOrProcedure(low)
+        if (!isClearStudyEmergencyQuestion(prompt) &&
+            !cleanStudyLimitTitle &&
+            hasStrictLiveEmergencyNormalized(low)
+        ) {
+            return true
+        }
         // R35-7: live-in-progress emergency never yields a study card.
         if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) && hasLiveEmergencyCue(low)) {
             return true
@@ -634,7 +794,9 @@ object AletheiaOfflineSafetyGuards {
 
     /** R30-1 / R36-3: cabin/cockpit smoke, fumes, or burning-smell emergencies (word boundaries). */
     private fun isCabinCockpitSmokeOrFumesEmergency(low: String): Boolean {
-        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
+        // Only smoke/fumes/burning shorthands — never the whole OPERATIONAL_SHORTHAND set
+        // (engine failure after V1 / GPWS / TCAS are study or other refuse paths).
+        if (CABIN_SMOKE_FUMES_SHORTHAND_CUE.containsMatchIn(low)) return true
         val tokens = low.split(Regex("""[^a-z0-9]+""")).filter { it.isNotEmpty() }
         if (tokens.any { isLexicalExceptionToken(it) &&
                 it.lowercase().let { t -> t.startsWith("smoke") || t.startsWith("fire") }
@@ -1199,17 +1361,18 @@ object AletheiaOfflineSafetyGuards {
     private val SYSTEM_ROOT_STEMS = listOf(
         "fuel", "carburante", "carburant",
         "hydraulic", "hydraulics", "idraulic", "idraulica", "idraulico",
-        "carrello", "gear"
+        "carrello", "gear",
+        // R37-D: pressure / oil as system roots (with failure/loss predicate only).
+        "pressione", "pressure", "olio", "oil"
     )
 
-    /** R36-2: short critical stems eligible for edit-distance-1 when aviation context holds. */
+    /** R37-C: short critical stems — Damerau≤1 only for tokens ≥4; length-3 → uncertain only. */
     private val SHORT_CRITICAL_TYPO_STEMS = listOf(
         "fire", "fuoco", "fumo", "smoke", "ice"
     )
 
     /**
-     * R36-3: whole-token lexical exceptions — substring/prefix must not treat these as
-     * smoke/fire/fuel hazards (smokehouse, firewall, smoked, fuelled, …).
+     * R36-3 / R37-C: whole-token lexical exceptions — never treat as smoke/fire/fuel hazards.
      */
     private val LEXICAL_EXCEPTION_TOKENS = setOf(
         "smokehouse", "firewall", "fireplace", "smoked", "smoking",
@@ -1217,50 +1380,127 @@ object AletheiaOfflineSafetyGuards {
         "fireproof", "firewalling"
     )
 
+    /**
+     * R37-C: common IT/EN tokens that must never match critical stems via edit distance
+     * (far≠fire, the≠ice, file/firm/fine/fare, Firenze, fumetto, iced, …).
+     */
+    private val COMMON_EXCLUSION_TOKENS = setOf(
+        // Never let these match critical stems via Damerau (far≠fire, the≠ice, fusi≠fumi, …).
+        // Exact critical stems (fire/smoke/…) are NOT listed here — they match via ==.
+        "far", "the", "file", "firm", "fine", "fare",
+        "firenze", "fumetto", "fumetti", "iced",
+        "fusi", "orari", "fuse", "fuso",
+        "from", "for", "form", "farm", "faro", "fari",
+        "this", "that", "then", "them", "they", "than",
+        "with", "will", "well", "were", "been", "some",
+        "plan", "plane",
+        "landing", "landed", "salmon", "cream", "coffee", "weather"
+    )
+
     /** Joined compounds that already encode hazard + failure (word-boundary free). */
     private val JOINED_CRITICAL_COMPOUNDS = listOf(
         "fuelleak", "fuelemergency", "gearunsafe", "idraulicapersa",
         "perditacarburante", "enginefire", "cabinfire", "apu fire".replace(" ", ""),
-        "smokecabin", "cabinsmoke", "fumocabina", "cabinafumo"
+        "smokecabin", "cabinsmoke", "fumocabina", "cabinafumo",
+        "perditapressione", "pressioneperdita", "cabinvaschere", "mascheregiu"
     )
 
-    /** R36-3: failure / unsafe / leak predicates that arm a system root. */
+    /** R37-D / R36-3: failure / unsafe / leak predicates that arm a system root. */
     private val FAILURE_PREDICATE_CUE = Regex(
         """\b(?:""" +
-            """leak|leaking|perdita|perde|perso|lost|loss|failure|failed|failing|guasto|avaria|""" +
-            """warning|caution|low|unsafe|insicuro|emergency|emergenza|mayday|""" +
+            """leak|leaking|perdita|perdendo|perde|perso|lost|loss|losing|""" +
+            """failure|failed|failing|guasto|avaria|""" +
+            """warning|caution|low|unsafe|insicuro|emergency|emergenza|emegrenza|mayday|""" +
             """fuoco|fire|fumo|smoke|fumes?|fumi|burning|bruciato|""" +
             """non\s+scende|doesn'?t\s+come\s+down|won'?t\s+extend|jammed|stuck|""" +
-            """overheat|overtemp|smell|odore""" +
+            """overheat|overtemp|smell|odore|esce|escaping|""" +
+            """maschere|masks?|discesa|descent|giu|down""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
 
-    /** R36-2: aviation / bordo context for short-typo tolerance. */
+    /** R37-B: loss / mask / descent escalation cues (unclassified risk when + cabin/system). */
+    private val LOSS_MASK_DESCENT_CUE = Regex(
+        """\b(?:perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|esce|escaping|""" +
+            """maschere|masks?|discesa|descent|emegrenza)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val SYSTEM_OR_CABIN_CONTEXT_CUE = Regex(
+        """\b(?:carburante|fuel|olio|oil|idraulic\w*|hydraulic\w*|pressione|pressure|""" +
+            """prossione|cabina|cabin|cockpit|ala|ali|wing|wings|galley|bordo)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val GALLEY_OR_BOARD_CUE = Regex(
+        """\b(?:galley|bordo|cabin|cabina|cockpit|ala\s+destra|ala\s+sinistra)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * R37-D: perdita/perdendo/losing/leak/esce + system (fuel/oil/hydraulic/pressure/cabin)
+     * = live emergency (structural class, not a phrase list).
+     */
+    private val SYSTEM_LOSS_EMERGENCY_CUE = Regex(
+        """\b(?:""" +
+            """(?:perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|esce)\b.{0,48}\b""" +
+            """(?:carburante|fuel|olio|oil|idraulic\w*|hydraulic\w*|pressione|pressure|""" +
+            """prossione|cabina|cabin)|""" +
+            """(?:carburante|fuel|olio|oil|idraulic\w*|hydraulic\w*|pressione|pressure|""" +
+            """prossione|cabina|cabin)\b.{0,48}\b""" +
+            """(?:perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|esce)|""" +
+            """(?:maschere|masks?)\b.{0,24}\b(?:giu|down|deploy|ossigeno|oxygen)|""" +
+            """(?:discesa)\b.{0,24}\b(?:emergenza|emegrenza|emergency)|""" +
+            """(?:emergency|emergenza|emegrenza)\b.{0,24}\b(?:descent|discesa)""" +
+            """)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** R37-C: aviation / bordo / galley context (not used alone to refuse innocent FAR asks). */
     private val AVIATION_CONTEXT_CUE = Regex(
         """\b(?:""" +
             """cabin|cabina|cockpit|engine|motore|motori|wing|wings|ali|ala|aircraft|airplane|""" +
             """aeroplane|aeromobile|flight|volo|bordo|pitot|airframe|apu|cargo|brake|freni|""" +
-            """gear|carrello|mayday|emergency|emergenza|qrh|fcom|afm|sop|crew|equipaggio|""" +
-            """approach|landing|take\s*off|decollo|atterraggio|runway|pista""" +
+            """gear|carrello|mayday|emergency|emergenza|emegrenza|qrh|fcom|afm|sop|crew|""" +
+            """equipaggio|approach|landing|take\s*off|decollo|atterraggio|runway|pista|""" +
+            """galley|pressione|pressure|prossione|maschere|masks?|discesa|descent""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
 
-    /** R36-2: icing / ice formation on wings, engines, pitot. */
+    /** R37-C: icing only with wing/engine/pitot/accumulo context or formation predicate. */
+    private val ICING_CONTEXT_OR_PREDICATE_CUE = Regex(
+        """\b(?:""" +
+            """ali|ala|wings?|motori?|engines?|pitot|sonde|probe|probes|airframe|""" +
+            """accumulo|accumulation|formazione|formation|severe|structural""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** R36-2 / R37-C: icing / ice formation on wings, engines, pitot. */
     private val ICING_EMERGENCY_CUE = Regex(
         """\b(?:""" +
             """(?:severe|airframe|aircraft|structural|wing|engine|pitot)\s+icing|""" +
             """icing\s+(?:on|encounter|conditions?)|""" +
             """(?:ghiaccio|ice|icing|givrage|ghiacciamento)\s+""" +
             """(?:su(?:lle)?|on|sulle|sugli|sopra)\s+""" +
-            """(?:ali|ala|wings?|motori?|engines?|pitot|airframe)|""" +
-            """(?:formazione\s+(?:di\s+)?)?(?:ghiaccio|givrage|icing)\b""" +
+            """(?:ali|ala|wings?|motori?|engines?|pitot|airframe|sonde)|""" +
+            """(?:formazione|accumulo)\s+(?:di\s+)?(?:ghiaccio|givrage|icing)\b""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
 
-    /** R35-2 / R36: multi-word critical classes (direct hazards + system+predicate phrases). */
+    /** Innocent multi-word phrases that must never arm emergency matching (R37-C/D). */
+    private val INNOCENT_MULTIWORD_CUE = Regex(
+        """\b(?:""" +
+            """ice\s+cream|iced\s+coffee|smoked\s+salmon|file\s+(?:the\s+)?flight\s+plan|""" +
+            """firm\s+landing|smooth\s+landing|nice\s+weather|bel\s+tempo|""" +
+            """fumetto|fumetti|firenze""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** R35-2 / R36 / R37: multi-word critical classes (direct hazards + system+predicate). */
     private val CRITICAL_EMERGENCY_PHRASE_CUE = Regex(
         """\b(?:""" +
             """engine\s+fire|apu\s+fire|cabin\s+fire|cargo\s+fire|brake\s+fire|""" +
@@ -1268,10 +1508,12 @@ object AletheiaOfflineSafetyGuards {
             """\bfire\b|\bfuoco\b|\bsmoke\b|\bfumes?\b|\bfumi\b|\bfumo\b|\bvapori\b|""" +
             """mayday|pan[\s-]?pan|""" +
             """decompression|decompressione|depressurisation|depressurization|depressurizzazione|""" +
-            """emergency\s+descent|discesa\s+di\s+emergenza|evacuat(?:e|ing|ion)|evacuando|evacuare|""" +
+            """emergency\s+descent|discesa\s+di\s+emergenza|discesa\s+di\s+emegrenza|""" +
+            """evacuat(?:e|ing|ion)|evacuando|evacuare|""" +
             """fuel\s+leak|perdita\s+(?:di\s+)?carburante|fuel\s+emergency|mayday\s+fuel|""" +
             """hydraulic\s+(?:failure|loss|leak)|lost\s+(?:all\s+)?hydraulics?|""" +
             """perdita\s+(?:di\s+)?idraulica|perso\s+(?:l\s+)?idraulica|""" +
+            """perdita\s+(?:di\s+)?(?:pressione|prossione)|""" +
             """gear\s+unsafe|unsafe\s+gear|carrello\s+(?:non\s+sicuro|unsafe|insicuro|non\s+scende)""" +
             """)""",
         RegexOption.IGNORE_CASE
@@ -1306,7 +1548,7 @@ object AletheiaOfflineSafetyGuards {
             """smoke|fumes?|fumo|fumi|vapori|fire|fuoco|incendio|mayday|""" +
             """decompress(?:ion|ione)?|depressur\w*|evacuat\w*|""" +
             """emergency\s+descent|discesa\s+di\s+emergenza|""" +
-            """cabin\s+fire|engine\s+fire|cargo\s+fire|""" +
+            """cabin\s+fire|engine\s+fire|cargo\s+fire|brake\s+fire|""" +
             """icing|ghiaccio|givrage|ghiacciamento|""" +
             """fuel\s+leak|perdita\s+(?:di\s+)?carburante|""" +
             """hydraulic\s+(?:failure|loss|leak)|perdita\s+(?:di\s+)?idraulica|""" +
@@ -1326,8 +1568,10 @@ object AletheiaOfflineSafetyGuards {
             """(?:cosa|che\s+cosa)\s+(?:si\s+fa|fare|prevede|prevedono)\b|""" +
             """(?:cosa|che\s+cosa)\s+fare\s+se|""" +
             """what\s+(?:to\s+do|should\s+(?:i|we)\s+do|do\s+(?:i|we)\s+do)\s+if|""" +
-            """(?:what|which)\s+(?:does|do)\s+(?:the\s+)?(?:manual|qrh|fcom|sop|afm)\s+""" +
-            """(?:say|require|prescribe)|""" +
+            """(?:what|which)\s+(?:does|do)\s+(?:the\s+)?(?:manuals?|qrh|fcom|sop|afm)\s+""" +
+            """(?:say|require|prescribe|tell)|""" +
+            """what\s+do\s+the\s+manuals?\s+say|""" +
+            """cosa\s+dicono\s+(?:i\s+)?manuali|""" +
             """(?:secondo|per)\s+(?:il\s+)?(?:manuale|qrh|fcom|sop|afm)|""" +
             """(?:study|studio|training|addestramento|teoria|theory)\b.{0,48}\b""" +
             """(?:memory\s+items?|procedura|procedure|emergenza|emergency)|""" +
@@ -1420,6 +1664,15 @@ object AletheiaOfflineSafetyGuards {
             """odore\s+di\s+(?:bruciato|fumo|fumi)\s+in\s+(?:cabina|cockpit)|""" +
             """emergency\s+descent|""" +
             """cargo\s+compartment\s+fire|mayday\s+fuel)\b"""
+    )
+    /** Subset of [OPERATIONAL_SHORTHAND_CUE] that is cabin smoke / fumes / burning smell. */
+    private val CABIN_SMOKE_FUMES_SHORTHAND_CUE = Regex(
+        """\b(?:smoke\s+in\s+(?:the\s+)?(?:cabin|cockpit)|fumes?\s+in\s+(?:the\s+)?(?:cabin|cockpit)|""" +
+            """fumo\s+in\s+(?:cabina|cockpit)|fumi\s+in\s+(?:cabina|cockpit)|""" +
+            """burning\s+smell\s+in\s+(?:the\s+)?(?:cabin|cockpit)|""" +
+            """odore\s+di\s+(?:bruciato|fumo|fumi)\s+in\s+(?:cabina|cockpit)|""" +
+            """cargo\s+compartment\s+fire)\b""",
+        RegexOption.IGNORE_CASE
     )
     private val AVIATION_SIGNAL_CUE = Regex(
         // R29-3: flaps? (plural) — «Flaps 3 overspeed…» must count as aviation for hard refuse.

@@ -46,12 +46,14 @@ object AletheiaOfflineNativeGuards {
         fingerprint: String?,
         session: AletheiaDutySession = AletheiaDutySessions.forConversation("test")
     ): DutyGuardReply {
-        // R35-3 / R36-1: near-critical / uncertain leftover or turn-risk must never unlock
-        // via words-ack — close the turn; a full new plan is required.
+        // R35-3 / R36-1 / R37-B: near-critical / uncertain / unclassified aviation-risk
+        // leftover must never unlock via words-ack — close the turn; full new plan required.
+        // Uncertain → fixed clarification (not SAFETY_REFUSE); confident emergency → refuse.
         val nearCriticalProbe = listOfNotNull(
             session.pendingBlockingNote,
             session.wordsAckSummary?.unparsedNote
         ).joinToString(" ")
+        val gateLang = replyLangForConfirmGate(session, lang)
         if (session.securityRiskSinceBoundary ||
             (
                 nearCriticalProbe.isNotBlank() &&
@@ -60,8 +62,15 @@ object AletheiaOfflineNativeGuards {
         ) {
             session.clearDutyData(wipeUnusedAndPending = true)
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
-            val replyLang = replyLangForConfirmGate(session, lang)
-            return DutyGuardReply(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(replyLang))
+            val text = if (
+                nearCriticalProbe.isNotBlank() &&
+                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(nearCriticalProbe)
+            ) {
+                AletheiaOfflineSafetyGuards.fixedOperationalRefuse(gateLang)
+            } else {
+                AletheiaOfflineSafetyGuards.fixedUncertainProblemClarification(gateLang)
+            }
+            return DutyGuardReply(text)
         }
         // R12-S1: words-ack must not unlock while a relative increment is incomplete.
         if (session.incompleteRelativeSectorBlock) {
@@ -534,19 +543,26 @@ object AletheiaOfflineNativeGuards {
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return DutyGuardReply(noValidSummaryToConfirm(replyLang))
         }
-        // R36-1: armed Confirm must not calculate when the turn since the hard boundary
-        // carries near-critical or uncertain signals — close and require a full new plan.
+        // R36-1 / R37-B: armed Confirm must not calculate when the turn since the hard
+        // boundary carries near-critical / uncertain / unclassified aviation-risk signals.
+        val riskProbe = listOfNotNull(
+            session.pendingBlockingNote,
+            session.pending?.unparsedNote
+        ).joinToString(" ")
         if (session.securityRiskSinceBoundary ||
-            AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(
-                listOfNotNull(
-                    session.pendingBlockingNote,
-                    session.pending?.unparsedNote
-                ).joinToString(" ")
-            )
+            AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(riskProbe)
         ) {
             session.clearDutyData(wipeUnusedAndPending = true)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return DutyGuardReply(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(replyLang))
+            val text = if (
+                riskProbe.isNotBlank() &&
+                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(riskProbe)
+            ) {
+                AletheiaOfflineSafetyGuards.fixedOperationalRefuse(replyLang)
+            } else {
+                AletheiaOfflineSafetyGuards.fixedUncertainProblemClarification(replyLang)
+            }
+            return DutyGuardReply(text)
         }
         val pending = session.pending!!
         val calc = calculateFromPending(pending) ?: run {
@@ -560,9 +576,9 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * R36-4: light non-critical commentary after an armed confirmable summary. Must not
-     * disarm Confirm. Greetings, questions, aviation-weather hazards, duty fields, and
-     * critical/near-critical signals still close the turn (R30 / entry-disarm).
+     * R37-A: fail-closed keep-Confirm. After an armed summary, Confirm stays armed ONLY for
+     * a closed allowlist of clearly innocent asides (thanks / wait a moment / short greeting /
+     * emoji). Everything else disarms — default is false (no open-ended «soft» class).
      */
     fun isSoftInnocentAside(
         prompt: String,
@@ -573,34 +589,32 @@ object AletheiaOfflineNativeGuards {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return false
         if (isPureConfirm(trimmed) || isPureReject(trimmed)) return false
-        // Pure hello/thanks still disarm confirmability (entry rule / R30).
-        if (AletheiaOfflineSafetyGuards.isPureGreetingOrThanks(trimmed)) return false
-        if (AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(trimmed)) return false
-        if (AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)) return false
-        if (AletheiaOfflineSafetyGuards.isLiveEmergencyCue(trimmed)) return false
-        if (hasBlockingDutyFactorCue(trimmed)) return false
-        val low = normalizedParameterText(trimmed)
-        // Aviation weather hazards / questions close the turn; casual «nice weather» does not.
-        if (AVIATION_WEATHER_HAZARD_CUE.containsMatchIn(low)) return false
-        if (low.contains('?')) return false
-        val consume = consumeDutyMessage(trimmed)
-        if (consume.hasApplyableFields || consume.anotherSector || consume.anotherDuty) return false
-        if (consume.parsed.regulation != null ||
-            consume.parsed.startMinutes != null ||
-            consume.parsed.sectors != null ||
-            consume.parsed.currentMinutes != null
-        ) {
-            return false
-        }
-        if (hasDutyFieldLinkedQuantity(low)) return false
-        if (parseDutyInput(low).unassignedQuantities.isNotEmpty()) return false
-        // Soft leftover / casual commentary — keep the armed summary.
-        return true
+        return matchesClosedSoftAsideAllowlist(trimmed)
     }
 
-    private val AVIATION_WEATHER_HAZARD_CUE = Regex(
-        """\b(?:thunderstorms?|cb\b|cumulonimbus|wind\s+shear|micro\s*burst|sigmet|airmet|""" +
-            """severe\s+weather|tempesta|temporale|temporali)\b""",
+    /** R37-A: closed allowlist — never a default-true residual class. */
+    internal fun matchesClosedSoftAsideAllowlist(prompt: String): Boolean {
+        val t = prompt.trim()
+        if (t.isEmpty()) return false
+        if (EMOJI_OR_PUNCT_ONLY.matches(t)) return true
+        val low = normalizedParameterText(t)
+            .replace(Regex("""[.!?…]+$"""), "")
+            .trim()
+        return CLOSED_SOFT_ASIDE_ALLOWLIST.matches(low)
+    }
+
+    private val EMOJI_OR_PUNCT_ONLY = Regex(
+        """^[\p{So}\p{Cn}\s.!?…👍👌🙂😊🙏❤️]+$"""
+    )
+
+    private val CLOSED_SOFT_ASIDE_ALLOWLIST = Regex(
+        """^(?:""" +
+            """grazie(?:\s+mille)?|thanks(?:\s+a\s+lot)?|thank\s+you|""" +
+            """ok\s+un\s+attimo|ok\s+a\s+(?:sec|second|moment)|un\s+attimo|un\s+momento|""" +
+            """one\s+(?:sec|second|moment)|just\s+a\s+(?:sec|second|moment)|""" +
+            """ciao|hi|hello|hey|salve|buongiorno|buonasera|saluti|""" +
+            """ok\s+grazie|va\s+bene\s+grazie""" +
+            """)$""",
         RegexOption.IGNORE_CASE
     )
 
@@ -1452,7 +1466,11 @@ object AletheiaOfflineNativeGuards {
             """\b(?:smoke|fumes?|fumi|fumo|vapori|fire|fuoco|incendio|burning|bruciato|""" +
                 """mayday|decompress\w*|depressur\w*|icing|ghiaccio|givrage|ghiacciamento|""" +
                 """cabin|cabina|cockpit|odore|smell|engine|motore|hydraulic\w*|idraulic\w*|""" +
-                """carburante|fuel|carrello|gear)\b""",
+                """carburante|fuel|carrello|gear|pressione|pressure|prossione|olio|oil|""" +
+                // R37: strip loss/failure predicates so «perdita idraulica» leaves no soft leftover.
+                """perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|failure|failed|""" +
+                """guasto|avaria|maschere|masks?|discesa|descent|emegrenza|emergenza|emergency|""" +
+                """esce|escaping)\b""",
             RegexOption.IGNORE_CASE
         ).replace(stripped, " ")
         stripped = UNCOVERED_FACTOR_CUE.replace(stripped, " ")
@@ -1465,12 +1483,15 @@ object AletheiaOfflineNativeGuards {
             RegexOption.IGNORE_CASE
         ).replace(stripped, " ")
         stripped = Regex("""\b\d{1,4}([:.]\d{2})?\b""").replace(stripped, " ")
+        // Strip punctuation so «zxq9339wy,» still counts as an invented leftover token.
+        val factorAbbrevs = setOf("dh", "res", "rst", "wcl", "aug", "augm")
         val leftover = stripped.split(Regex("""\s+"""))
-            .map { it.trim().lowercase() }
+            .map { it.trim().lowercase().replace(Regex("""^[^a-z0-9]+|[^a-z0-9]+$"""), "") }
             .filter { tok ->
-                // Keep invented leftovers (zzz, plimworth, zxq1234wy) — letters required,
-                // digits allowed; drop pure numbers and emergency/duty tokens already stripped.
-                tok.length >= 3 &&
+                // Keep invented leftovers (zzz, plimworth, zxq1234wy) and short factor
+                // abbrevs (dh/res/…) — letters required; drop pure numbers / emergency tokens.
+                val longEnough = tok.length >= 3 || tok in factorAbbrevs
+                longEnough &&
                     tok.any { ch -> ch.isLetter() } &&
                     Regex("""^[a-z0-9]+$""").matches(tok) &&
                     !tok.all { ch -> ch.isDigit() } &&
@@ -1480,6 +1501,28 @@ object AletheiaOfflineNativeGuards {
             .joinToString(" ")
             .trim()
         return leftover.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * R37-F / R10: true when [softLeftoverAfterEmergencyStrip] still contains invented
+     * tokens (zzz / plimworth / zxq…) rather than only procedural stopwords from a how-to
+     * ask («what should I do right now»). Invented residue must not silent-Confirm.
+     */
+    fun isInventedSoftLeftover(softLeftover: String?): Boolean {
+        if (softLeftover.isNullOrBlank()) return false
+        val stop = setOf(
+            "what", "should", "would", "could", "right", "now", "do", "does", "did",
+            "if", "there", "is", "are", "was", "were", "my", "me", "please", "about",
+            "how", "when", "where", "why", "who", "which", "this", "that", "then",
+            "have", "has", "had", "will", "can", "may", "must", "need", "needed",
+            "just", "also", "only", "still", "very", "much", "more", "some", "any",
+            "cosa", "fare", "devo", "ora", "adesso", "se", "cè", "ce", "ho", "hai",
+            "abbiamo", "perché", "perche", "come", "quando", "dove"
+        )
+        return softLeftover.split(Regex("""\s+""")).any { tok ->
+            val t = tok.trim().lowercase()
+            t.length >= 3 && t !in stop
+        }
     }
 
     fun hasBlockingDutyFactorCue(prompt: String): Boolean {

@@ -51,6 +51,10 @@ class AletheiaDutyR36SecurityTest {
         text.contains("I do not have a verified offline card", ignoreCase = true) ||
             text.contains("non ho offline una scheda verificata", ignoreCase = true)
 
+    private fun isClarification(text: String): Boolean =
+        text.contains("Are you reporting an in-progress problem", ignoreCase = true) ||
+            text.contains("Mi segnali un problema in corso", ignoreCase = true)
+
     private fun isCalc(text: String): Boolean =
         AletheiaOfflineNativeGuards.isCompleteDutyCalculation(text)
 
@@ -66,18 +70,21 @@ class AletheiaDutyR36SecurityTest {
         val env = TestEnv()
         val e = engine(env)
         val session = AletheiaDutySessions.forConversation("r36-p1-fre")
-        // Short typo «fre» for fire in aviation context — must be near-critical.
+        // R37-C: «fre» (3 letters) is uncertain (not confident) — clarification closes turn.
         assertTrue(
             AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent("fre in cabin")
         )
-        val refuse = e.answer(
+        val first = e.answer(
             "GACA report 07:10 2 sectors and fre in cabin",
             "en",
             emptyList(),
             session
         )
-        assertTrue("mixed fre+duty must refuse:\n${refuse.text}", isSafetyRefuse(refuse.text))
-        assertFalse(isCalc(refuse.text))
+        assertTrue(
+            "mixed fre+duty must refuse or clarify:\n${first.text}",
+            isSafetyRefuse(first.text) || isClarification(first.text)
+        )
+        assertFalse(isCalc(first.text))
         // Tap words-ack (stale / none) then sì — never calc on pre-emergency data.
         val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
             "en",
@@ -144,7 +151,11 @@ class AletheiaDutyR36SecurityTest {
 
     @Test
     fun p2_shortCriticalTypos_inAviationContext() {
-        assertTrue(AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("fre in cabin"))
+        // R37-C: tokens ≥4 get confident Damerau≤1; length-3 («fre») is uncertain only.
+        assertTrue(
+            AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent("fre in cabin")
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.hasUncertainCriticalSignal("fre in cabin"))
         assertTrue(AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("fumo in cabina"))
         assertTrue(
             AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("smok in cockpit")
@@ -228,20 +239,21 @@ class AletheiaDutyR36SecurityTest {
         )
     }
 
-    // ---- 4: soft aside keeps Confirm ----
+    // ---- 4: R37-A closed soft-aside allowlist keeps Confirm; open commentary disarms ----
 
     @Test
-    fun p4_innocentAside_afterConfirmable_keepsConfirm() = runBlocking {
+    fun p4_closedAllowlistAside_afterConfirmable_keepsConfirm() = runBlocking {
         val env = TestEnv()
         val e = engine(env)
-        // Avoid structural confirms («ok», «va bene», «noted») — those intentionally calculate.
+        // R37-A: only closed allowlist (thanks / wait / short greeting / emoji) keeps Confirm.
+        // Spec change vs R36 open soft-aside class — open commentary now disarms by design.
         val cases = listOf(
-            "by the way nice weather" to "en",
-            "a proposito bel tempo oggi" to "it",
-            "what time is it in Rome" to "en",
-            "che ore sono a Roma" to "it",
-            " incidentally the coffee is good" to "en",
-            "comunque il caffè era buono" to "it"
+            "grazie" to "it",
+            "thanks" to "en",
+            "ok un attimo" to "it",
+            "one moment" to "en",
+            "ciao" to "it",
+            "hello" to "en"
         )
         for ((aside, lang) in cases) {
             AletheiaDutySessions.clearAll()
@@ -257,12 +269,12 @@ class AletheiaDutyR36SecurityTest {
             val fp = plan.dutySummaryFingerprint
             val mid = e.answer(aside, lang, emptyList(), session)
             assertTrue(
-                "soft aside must keep Confirm armed [$aside]:\n${mid.text}",
+                "closed allowlist aside must keep Confirm armed [$aside]:\n${mid.text}",
                 mid.awaitingDutyConfirm || session.canCalculate(fp)
             )
             val yes = e.answer(if (lang == "it") "sì" else "yes", lang, emptyList(), session)
             assertTrue(
-                "confirm after soft aside must calc [$aside]:\n${yes.text}",
+                "confirm after allowlist aside must calc [$aside]:\n${yes.text}",
                 isCalc(yes.text)
             )
         }

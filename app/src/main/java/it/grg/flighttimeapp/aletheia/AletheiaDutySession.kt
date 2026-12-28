@@ -139,7 +139,11 @@ class AletheiaDutySession {
 
     fun noteSecurityRiskFromMessage(prompt: String) {
         if (prompt.isBlank()) return
-        if (AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(prompt)) {
+        // R37-B: near-critical, uncertain, or unclassified aviation/cabin/loss cues all
+        // close calc — words-ack / Confirm must not calculate until a full new plan.
+        if (AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(prompt) ||
+            AletheiaOfflineSafetyGuards.hasUnclassifiedAviationRiskCue(prompt)
+        ) {
             securityRiskSinceBoundary = true
         }
     }
@@ -342,7 +346,9 @@ class AletheiaDutySession {
             priorUnusedCited = false
             trackedPilotMessages = emptyList()
         }
-        // Hard boundary always clears the R36-1 risk flag (new turn).
+        // Clear the risk latch on the hard field wipe. Callers that re-remember emergency
+        // text as unused (soft leftover / whole prior) must re-note the risk after this wipe
+        // so Confirm/yes stay blocked while residue remains (R37-B / R34 s2).
         securityRiskSinceBoundary = false
         // unansweredAsideNote + lastUserTurnLang intentionally kept
     }
@@ -374,6 +380,14 @@ class AletheiaDutySession {
         lastEmittedDutyFingerprint = ackFingerprint
     }
 
+    /**
+     * After a successful duty calculation on a clean post-boundary plan, drop the security
+     * risk latch so the next turn starts fresh.
+     */
+    fun clearSecurityRiskAfterSuccessfulCalc() {
+        securityRiskSinceBoundary = false
+    }
+
     fun markCalculated() {
         phase = Phase.CALCULATED
         pending = null
@@ -381,6 +395,8 @@ class AletheiaDutySession {
         wordsAckSummary = null
         lastEmittedDutyFingerprint = null
         lastClearReason = ClearReason.CALCULATED
+        // Successful calc ends the risk latch for the next turn (R37-B).
+        securityRiskSinceBoundary = false
         // Keep pending-blocking memory recalled on later turns until pure no / new duty.
     }
     fun rememberUnansweredAside(note: String?) {
