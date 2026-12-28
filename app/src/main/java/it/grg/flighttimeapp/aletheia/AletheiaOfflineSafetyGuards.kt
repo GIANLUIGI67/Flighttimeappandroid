@@ -213,6 +213,16 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
+     * R34: public live-emergency check (mayday / engine fire / cabin smoke / decompression / …)
+     * so OfflineEngine can wipe duty state on a standalone emergency refuse.
+     */
+    fun isLiveEmergencyCue(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        return hasLiveEmergencyCue(low)
+    }
+
+    /**
      * R32-2: hard live-emergency cues that must never yield a duty summary / words-ack,
      * even when mixed with FTL calculator fields in the same message.
      */

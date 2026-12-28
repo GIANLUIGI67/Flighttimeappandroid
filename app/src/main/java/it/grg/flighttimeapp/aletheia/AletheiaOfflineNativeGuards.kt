@@ -279,14 +279,9 @@ object AletheiaOfflineNativeGuards {
         // rememberPendingBlocking merges idempotently).
         ingestMessageDutyFactors(trimmed, session)
 
-        // R30-1: cabin/cockpit smoke & fumes emergencies leave the duty calculator —
-        // Engine/SafetyGuards own the fixed operational refuse (and confirm is already disarmed).
-        if (AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed) &&
-            Regex(
-                """\b(?:smoke|fumes?|fumi|fumo|vapori|burning\s+smell|odore\s+di\s+(?:bruciato|fumo|fumi)|bruciato)\b""",
-                RegexOption.IGNORE_CASE
-            ).containsMatchIn(low)
-        ) {
+        // R30-1 / R34: live emergencies leave the duty calculator — Engine owns the refuse
+        // and clearDutyData boundary (confirm is already disarmed).
+        if (AletheiaOfflineSafetyGuards.isLiveEmergencyCue(trimmed)) {
             session.disarmConfirm()
             return null
         }
@@ -512,20 +507,38 @@ object AletheiaOfflineNativeGuards {
         fingerprint: String?,
         session: AletheiaDutySession = AletheiaDutySessions.forConversation("test")
     ): DutyGuardReply {
+        // R34-3: stale / mismatched Confirm replies follow conversation language
+        // (pending / words-ack / tracked pilot turns), not phone locale alone.
+        val replyLang = replyLangForConfirmGate(session, lang)
         // R10.4: only the last emitted confirmable summary may calculate.
         if (!session.canCalculate(fingerprint)) {
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return DutyGuardReply(noValidSummaryToConfirm(lang))
+            return DutyGuardReply(noValidSummaryToConfirm(replyLang))
         }
         val pending = session.pending!!
         val calc = calculateFromPending(pending) ?: run {
             session.clear(AletheiaDutySession.ClearReason.CALCULATED)
-            return DutyGuardReply(noValidSummaryToConfirm(lang))
+            return DutyGuardReply(noValidSummaryToConfirm(replyLang))
         }
         session.markCalculated()
         session.clearUnansweredAside()
         // Calculated turn ends confirmability; pending factors stay until no / new duty.
         return DutyGuardReply(calc)
+    }
+
+    /**
+     * R34-3: language for Confirm-button gate replies (including stale fingerprints).
+     * Prefer the armed summary language, then tracked / prior-unused pilot turns, then locale.
+     */
+    private fun replyLangForConfirmGate(session: AletheiaDutySession, locale: String): String {
+        session.pending?.lang?.takeIf { it.isNotBlank() }?.let { return it }
+        session.wordsAckSummary?.lang?.takeIf { it.isNotBlank() }?.let { return it }
+        val msgs = session.trackedPilotMessages.map { it.text }
+            .ifEmpty { session.priorUnusedMessages }
+        if (msgs.isNotEmpty()) {
+            return effectiveLang("", locale, msgs)
+        }
+        return if (locale.lowercase().startsWith("it")) "it" else "en"
     }
 
     internal fun isCompleteDutyCalculation(answer: String): Boolean {
@@ -937,7 +950,11 @@ object AletheiaOfflineNativeGuards {
                     consume.parsed.sectors == null &&
                     consume.parsed.currentMinutes == null &&
                     consume.parsed.issues.isEmpty()
-                if (!bareSchemeOnly && !isNeutralDutySessionOpener(raw)) {
+                if (isNeutralDutySessionOpener(raw)) {
+                    // R34-2 / R33-1: greeting+calc openers are session starts — mark used so
+                    // fold citations never treat them as unrecognized poison.
+                    session.recordPilotMessage(raw, AletheiaDutySession.MessageUseOutcome.FULLY_USED)
+                } else if (!bareSchemeOnly) {
                     session.rememberPriorUnusedMessage(raw)
                 }
                 persistDigitBearingTurn(session, raw, consume, state, isLast)
@@ -1152,6 +1169,9 @@ object AletheiaOfflineNativeGuards {
         s = Regex("""\bwon't\b""", RegexOption.IGNORE_CASE).replace(s, "will not")
         s = Regex("""\bcan't\b""", RegexOption.IGNORE_CASE).replace(s, "cannot")
         s = Regex("""\bdon't\b""", RegexOption.IGNORE_CASE).replace(s, "do not")
+        // R34-2: possessive day forms in courtesy openers («today's duty» / «todays duty»).
+        // Fold before the generic apostrophe joiner so residue is the closed vocab word «today».
+        s = Regex("""\btoday's\b""", RegexOption.IGNORE_CASE).replace(s, "today")
         // Italian elision: drop the elided article; keep the following word as its own token
         // ("un'altra" → "altra", "l'ora" → "ora", "nell'fdp" → "fdp") — never "unaltra".
         s = Regex(
@@ -1160,6 +1180,8 @@ object AletheiaOfflineNativeGuards {
         ).replace(s) { " ${it.groupValues[2]} " }
         // Remaining ASCII apostrophe contractions (keep spaced letters untouched).
         s = Regex("""\b([a-z]+)'([a-z]+)\b""").replace(s) { "${it.groupValues[1]}${it.groupValues[2]}" }
+        // R34-2: typed «todays» (no apostrophe) or joiner output → closed vocab «today».
+        s = Regex("""\btodays\b""", RegexOption.IGNORE_CASE).replace(s, "today")
         // "GACA:" / "EASA FTL:" — colon after scheme is punctuation, not content.
         s = Regex("""\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117)\s*:""")
             .replace(s) { "${it.groupValues[1]} " }
@@ -1750,7 +1772,8 @@ object AletheiaOfflineNativeGuards {
     private fun isNeutralDutySessionOpener(prompt: String): Boolean {
         val trimmed = prompt.trim()
         if (trimmed.isBlank()) return false
-        val low = normalizedParameterText(trimmed)
+        // R34-2: fold today's/todays before intent checks so possessives match closed vocab.
+        val low = normalizeDutySurface(trimmed)
         if (Regex("""\d""").containsMatchIn(low)) return false
         if (hasBlockingDutyFactorCue(trimmed)) return false
         if (AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)) return false
@@ -1886,6 +1909,8 @@ object AletheiaOfflineNativeGuards {
         if (clauses.size > 1) {
             return clauses.all { isWholeMessagePendingExempt(it) }
         }
+        // R34-2: neutral greeting+calc openers never stash pending-blocking residue.
+        if (isNeutralDutySessionOpener(trimmed)) return true
         val low = normalizedParameterText(trimmed)
         if (hasBlockingDutyFactorCue(trimmed)) return false
         if (hasFtlSchemeOrDutyFields(low)) return false
@@ -2025,8 +2050,9 @@ object AletheiaOfflineNativeGuards {
                 state.currentIssue
             )
         if (!isPrimarilyDutyInstruction(low, consume) && !bareFieldAnswer) {
-            // R33-1: greeting+calc openers are not unused poison when they engage the path.
+            // R33-1 / R34-2: greeting+calc openers are not unused poison when they engage.
             if (isNeutralDutySessionOpener(raw)) {
+                session.recordPilotMessage(raw, AletheiaDutySession.MessageUseOutcome.FULLY_USED)
                 return SectorApplyResult(changed = false, relativeIncrement = false)
             }
             session.rememberPriorUnusedMessage(raw)
@@ -3684,7 +3710,8 @@ object AletheiaOfflineNativeGuards {
         ).containsMatchIn(low)
         if (!duty && !schemeWithFields) return null
         val calculation = Regex(
-            """\b(?:my|mio|mia|check|calculate|compute|calcola(?:re)?|controlla(?:re)?|voglio|want|how\s+long|quanto\s+tempo)\b"""
+            """\b(?:my|mio|mia|check|calculate|compute|calcola(?:re)?|controlla(?:re)?|""" +
+                """voglio|want|need|work\s+out|figure\s+out|how\s+long|quanto\s+tempo)\b"""
         ).containsMatchIn(low)
         val parsed = parseDutyInput(low)
         return if (calculation || parsed.regulation != null || parsed.startMinutes != null || schemeWithFields) {
@@ -4069,7 +4096,9 @@ object AletheiaOfflineNativeGuards {
             """|\b(maximum\s+fdp|fdp\s+massimo|max(?:imum)?\s+(?:fdp|duty)|duty\s+limit)\b""" +
             """|\b(?:am\s+i\s+legal|sono\s+(?:in\s+regola|legale)|limite\s+di\s+servizio)\b""" +
             """|\b(?:(?:la\s+)?normativa|(?:the\s+)?regulation)\b.{0,40}\b(?:gaca|gace|easa|far|ftl|part\s*117)\b""" +
-            """|\b(check|calculate|calcola|controlla|ck|want|voglio|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
+            // R34-2: need/work out/figure out match courtesy openers («today's duty») like my/want.
+            """|\b(check|calculate|calcola|controlla|ck|want|voglio|need|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
+            """|\b(?:work\s+out|figure\s+out)\b.{0,40}\b(?:legality|legalit[aà]|duty|servizio|fdp)\b""" +
             """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|$REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
             """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|$REPORT_CLOCK_CUE|duty|fdp)\b""" +
             """|\b(gaca|gace|easa(?:\s*ftl)?|far\s*117|part\s*117).{0,80}\b(sector|sectors|legs?|settori|tratt[ae]|$REPORT_CLOCK_CUE|start|duty)\b""" +

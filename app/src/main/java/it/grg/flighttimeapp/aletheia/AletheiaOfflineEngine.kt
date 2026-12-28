@@ -55,19 +55,32 @@ class AletheiaOfflineEngine(
             AletheiaOfflineNativeGuards.ingestMessageDutyFactors(trimmed, session)
         }
 
-        // FTL + emergency/critical: refuse the critical ask; also wipe duty data so a later
-        // "another sector" / confirm cannot reuse the previous plan.
-        // A8/B5: remember unanswered non-duty words before clearDutyData (aside survives until shown once).
-        // Pending blocking factors from ingestMessageDutyFactors are kept by clearDutyData.
+        // FTL+emergency mix, or standalone live emergency that must refuse (mayday / engine
+        // fire / cabin smoke / …): wipe duty field state and refuse so pre-emergency pieces
+        // never recombine into a confirmable plan (R34). Study definitions that only share
+        // topic words (go-around / engine failure after V1) still fall through to manuals.
+        // A8/B5: aside survives until shown once. Mix residue may be re-remembered AFTER clear.
         val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
-        if (blocksCriticalOverFtl) {
-            AletheiaOfflineNativeGuards.mixedAsideResidue(trimmed)?.let {
-                session.rememberUnansweredAside(it)
+        val liveEmergencyRefuse =
+            AletheiaOfflineSafetyGuards.isLiveEmergencyCue(trimmed) &&
+                AletheiaOfflineSafetyGuards.mustRefuseProcedureBeforeManuals(trimmed)
+        if (blocksCriticalOverFtl || liveEmergencyRefuse) {
+            // Mix: remember non-duty residue as aside. Standalone live emergency: whole ask
+            // is the aside (B5), matching the mustRefuseProcedureBeforeManuals path.
+            val aside = if (blocksCriticalOverFtl) {
+                AletheiaOfflineNativeGuards.mixedAsideResidue(trimmed)
+            } else {
+                trimmed
             }
-            if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
+            // R11: whole non-duty / invented / factor messages must stay citable after the
+            // emergency refuse (clearDutyData keeps priorUnused; re-remember after wipe of fields).
+            val rememberUnused =
+                AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
+            session.clearDutyData()
+            session.rememberUnansweredAside(aside)
+            if (rememberUnused) {
                 session.rememberPriorUnusedMessage(trimmed)
             }
-            session.clearDutyData()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
         }

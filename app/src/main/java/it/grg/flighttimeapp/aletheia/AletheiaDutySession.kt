@@ -273,9 +273,10 @@ class AletheiaDutySession {
         return true
     }
     /**
-     * Full duty reset after emergency/operational mixed refuse: no confirm, no reuse
-     * of prior duty fields from chat history until a new plan is stated.
-     * Keeps [unansweredAsideNote] and [pendingBlockingNote] (R7.1).
+     * Full duty reset after emergency/operational refuse (R34): no confirm, no reuse
+     * of prior duty *fields* from chat history until a new plan is stated
+     * ([ignorePriorDutyHistory]). Keeps [unansweredAsideNote], [pendingBlockingNote],
+     * and [priorUnusedMessages] so non-duty / factor asides stay citable (R7.1 / R10 / R11).
      */
     fun clearDutyData() {
         phase = Phase.IDLE
