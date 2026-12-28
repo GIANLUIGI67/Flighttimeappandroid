@@ -1345,22 +1345,24 @@ object AletheiaOfflineNativeGuards {
         HYPOTHETICAL_OPENER_CUE.containsMatchIn(low)
 
     /**
-     * R22: idiomatic «no need / no reason / no point / …» (and IT «non serve…») keep «no»
-     * bound to the negation — never strip it as a reject-then-correct opener.
+     * R22/R23: idiomatic «no need / no switch / no change …» (space after «no», no comma/sorry)
+     * and IT «non serve…» keep «no» bound to the negation.
+     * Clean reject+replace («no, switch to X», «no sorry, use X») are NOT idiomatic.
      */
     private fun isIdiomaticNoNegationPhrase(low: String): Boolean =
         Regex(
-            """^\s*no\s*(?:,\s*)?(?:no\s+)?(?:need|reason|point|sense|use|way|change|switch(?:ing)?)\b""" +
+            // Direct «no SWITCH/USE/CHANGE/NEED…» with only whitespace (no comma / sorry / wait).
+            """^\s*no\s+(?:need|reason|point|sense|use|way|change|switch(?:ing)?)\b""" +
                 """|\bno\s*,\s*no\s+need\b""" +
+                """|\bno\s*,\s*(?:do\s+not|don'?t)\s+(?:switch|change|use)\b""" +
                 """|\b(?:non\s+serve|non\s+occorre|non\s+c['’]?\s*[eè]\s+bisogno|non\s+ha\s+senso)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
 
     /**
-     * R20/R21/R22: «no / no, / no scusa / no sorry / no wait / no aspetta» followed only by a
+     * R20–R23: «no / no, / no scusa / no sorry / no wait / no aspetta» followed only by a
      * clean unique field correction (sectors / report / regulation) — apply as affirmation.
-     * Full-plan messages («no FAR 117 report …») and further negation/doubt/condition stay blocked.
-     * Never detach «no» from idiomatic «no need / no reason / no switch …».
+     * «no, switch to X» / «no sorry, use X» apply; «no switch to X» / «no need to…» stay blocked.
      */
     private fun isExplicitRejectThenCleanCorrection(low: String): Boolean {
         val surface = normalizeDutySurface(low)
@@ -1371,17 +1373,31 @@ object AletheiaOfflineNativeGuards {
         }
         // Must open with «no» (not «not» / «non» / «mica»).
         if (!Regex("""^\s*no\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) return false
-        // R22: «no need to switch…» / «no reason…» / «no, no need…» stay negations.
+        // R22/R23: idiomatic «no switch/need/change…» (no separator) stay negations.
         if (isIdiomaticNoNegationPhrase(low)) return false
+        val hasRejectSeparator = Regex(
+            """^\s*no\s*(?:[,.]|[,.]?\s*(?:wait|aspetta|scusa|sorry)\b)""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
         val rest = Regex(
             """^\s*no\s*(?:[,.]?\s*(?:wait|aspetta|scusa|sorry))?[,.]?\s*""",
             RegexOption.IGNORE_CASE
         ).replace(low, "").trim()
         if (rest.isBlank()) return false
-        // After stripping, refuse idiomatic tails that were only a comma away («no, need to…»).
-        if (isIdiomaticNoNegationPhrase("no $rest") ||
+        // Refuse idiomatic tails after a separator («no, need to…», «no, don't switch…»).
+        if (Regex(
+                """^(?:need|reason|point|sense|way|switching)\b""" +
+                    """|^(?:do\s+not|don'?t)\s+(?:switch|change|use)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(rest)
+        ) {
+            return false
+        }
+        // R23: «switch/use/change to X» require a real separator («no, switch…» / «no sorry, use…»).
+        // «no inizio 05:15» / «no, 6 sectors» stay allowed without treating them as idiomatic.
+        if (!hasRejectSeparator &&
             Regex(
-                """^(?:need|reason|point|sense|use|way|change|switch(?:ing)?)\b""",
+                """^(?:switch|use|change|usa|passa|cambia|metti)\b""",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(rest)
         ) {
@@ -1404,9 +1420,9 @@ object AletheiaOfflineNativeGuards {
         ) {
             return false
         }
-        // R22: never treat «need/reason/… to switch» as a clean regulation correction.
+        // R22/R23: idiomatic tails only — clean «switch to / use / change to» remain corrections.
         if (Regex(
-                """^(?:need|reason|point|sense|use|way|change|switch(?:ing)?)\b""",
+                """^(?:need|reason|point|sense|way|switching)\b""",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(low)
         ) {
@@ -1430,9 +1446,11 @@ object AletheiaOfflineNativeGuards {
             SECTOR_CORRECTION.containsMatchIn(surface) ||
                 SECTOR_CORRECTION.containsMatchIn(low) ||
                 Regex(
-                    """^(?:(?:in\s+total(?:e)?|totale|sono)\s+)?\d+\s*""" +
+                    """^(?:(?:in\s+total(?:e)?|total(?:e)?|totale|sono)\s+)?\d+\s*""" +
                         """(?:sectors?|legs?|settori|tratte|flights|voli)""" +
-                        """(?:\s+total(?:e|i)?)?\s*$""",
+                        """(?:\s+(?:in\s+)?total(?:e|i)?)?\s*$""" +
+                        """|^total(?:e)?\s+\d+\s*""" +
+                        """(?:sectors?|legs?|settori|tratte|flights|voli)\s*$""",
                     RegexOption.IGNORE_CASE
                 ).matches(low.trim()) ||
                 (
@@ -1461,7 +1479,8 @@ object AletheiaOfflineNativeGuards {
                 (
                     REGULATION_SWITCH_CUE.containsMatchIn(low) ||
                         Regex(
-                            """^\s*(?:passa\s+(?:a|alla|al)|cambia\s+(?:a|in)|switch\s+to|use|usa|metti)\b""",
+                            """^\s*(?:passa\s+(?:a|alla|al)|cambia\s+(?:a|in)|""" +
+                                """switch\s+to|change\s+(?:it\s+)?to|use|usa|metti)\b""",
                             RegexOption.IGNORE_CASE
                         ).containsMatchIn(low)
                     )
@@ -1506,20 +1525,24 @@ object AletheiaOfflineNativeGuards {
      * Calculation / legality / FDP / hours ask (gaca_1640 / WholeMessage / R15-9 / R18-8 / R21/R22).
      * Distinguishes limit questions from bare «?» or hypothesis («what if» / «e se»).
      */
-    private fun isCourtesyLegalityAskOnPlan(low: String): Boolean =
-        Regex(
+    private fun isCourtesyLegalityAskOnPlan(low: String): Boolean {
+        // R23: aircraft / tire / wind limits are never FTL courtesy asks.
+        if (hasNonDutyNumericLimitAsk(low)) return false
+        return Regex(
             """\b(?:""" +
-                """what(?:'s|\s+is)\s+(?:my\s+)?(?:(?:max(?:imum)?\s+)?(?:fdp|limit|legality)|max)|""" +
+                """what(?:'s|\s+is)\s+(?:(?:my|the)\s+)?(?:(?:max(?:imum)?\s+)?(?:fdp|limit|legality)|max)|""" +
                 """what\s+is\s+my\s+(?:legality(?:\s+end\s+time)?|fdp|limit|max(?:imum)?(?:\s+fdp)?)|""" +
+                """what\s+is\s+my\s+maximum\s+fdp|""" +
                 """am\s+i\s+legal|""" +
                 """sono\s+(?:in\s+regola|legale)|""" +
                 """(?:max(?:imum)?\s+)?fdp(?:\s+(?:limit|massimo))?|fdp\s+(?:limit|massimo)|""" +
+                // Bare «max» / «maximum» OK for FTL asks; non-duty tire/wind excluded above.
                 """max(?:imum)?(?:\s+fdp)?|""" +
                 """longest\s+duty(?:\s+allowed)?|""" +
                 """duty\s+limit|""" +
                 """(?:duty\s+)?(?:allowed|limit)s?|""" +
                 """qual\s+(?:e'|è|e)\s+(?:il\s+)?(?:mio\s+)?(?:fdp|limite|legalit\w*|massimo)|""" +
-                """(?:il\s+)?massimo|""" +
+                """(?:il\s+)?(?:mio\s+)?(?:fdp\s+)?massimo|""" +
                 """limite\s+di\s+servizio|""" +
                 """quante\s+ore\s+(?:posso\s+)?(?:fare|volare)|""" +
                 """mio\s+fdp\s+massimo|""" +
@@ -1530,10 +1553,30 @@ object AletheiaOfflineNativeGuards {
                 """)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
+    }
+
+    /**
+     * R23: aircraft / runway / tire / wind numeric asks must leave the duty turn (OTHER),
+     * never become a soft courtesy calc ask or a non-confirmable summary+tap.
+     */
+    private fun hasNonDutyNumericLimitAsk(low: String): Boolean {
+        if (AletheiaOfflineSafetyGuards.looksLikeAircraftLimitTopic(low)) return true
+        return Regex(
+            """\b(?:""" +
+                """tire|tyre|pneumatic\w*|""" +
+                """(?:tail|cross)\s*-?\s*wind|vento(?:\s+(?:in\s+coda|al\s+traverso|coda))?|""" +
+                """(?:max(?:imum)?\s+)?(?:tire|tyre|brake|flap|landing|take[\s-]*off)\s+speed|""" +
+                """velocit[aà]\s+(?:pneumatic|fren|flap|vento)|""" +
+                """mtow|ceiling|quota\s+(?:massima|operativa)|freni|brake\s+temp""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+    }
 
     /** Pure calc/limit ask with no duty-field assertion (follow-up «Max FDP?»). */
     private fun isPureCourtesyCalcAsk(low: String, consume: DutyConsumeResult): Boolean {
         if (!isCourtesyLegalityAskOnPlan(low)) return false
+        if (hasNonDutyNumericLimitAsk(low)) return false
         val p = consume.parsed
         if (p.regulation != null || p.startMinutes != null || p.sectors != null) return false
         if (hasHypotheticalOpener(low)) return false
@@ -1730,7 +1773,7 @@ object AletheiaOfflineNativeGuards {
     }
 
     private fun isNonDutyLimitOrArithmeticAsk(low: String): Boolean {
-        if (AletheiaOfflineSafetyGuards.looksLikeAircraftLimitTopic(low)) return true
+        if (hasNonDutyNumericLimitAsk(low)) return true
         if (Regex("""\b\d+\s*%\b|\bpercent|percentuale|compute\s+\d|calcola\s+\d""", RegexOption.IGNORE_CASE)
                 .containsMatchIn(low)
         ) {
@@ -1897,7 +1940,9 @@ object AletheiaOfflineNativeGuards {
                 p.sectors == null &&
                 !ANOTHER_SECTOR.containsMatchIn(low) &&
                 !calculatorFieldFragment(raw) &&
-                !regulationOnlyKeepPlan
+                !regulationOnlyKeepPlan &&
+                // R23: «What is my maximum FDP?» / «Duty limit?» must not wipe an open plan.
+                !isPureCourtesyCalcAsk(low, consume)
 
         if (p.regulation != null && "regulation" !in p.issues) {
             val oldReg = state.regulation
@@ -3456,6 +3501,20 @@ object AletheiaOfflineNativeGuards {
     private fun isDefinitionOnlyRegulationAsk(low: String): Boolean {
         if (!Regex(
                 """\b(what\s+is|what\s+are|what\s+does|who\s+is|cos'?e|cosa\s+e|che\s+cos'?e|significa|explain|spiega|define|definition)\b"""
+            ).containsMatchIn(low)
+        ) {
+            return false
+        }
+        // R23: personal limit asks («What is my maximum FDP?», «qual è il mio limite?»)
+        // are FTL follow-ups, not scheme-definition questions — keep the open plan.
+        if (isBareDutyLimitOrLegalAsk(low)) return false
+        if (Regex(
+                """\b(?:my|mio|mia)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low) &&
+            Regex(
+                """\b(?:fdp|duty|servizio|limit|limite|max|maximum|massimo|legality|legalit)\b""",
+                RegexOption.IGNORE_CASE
             ).containsMatchIn(low)
         ) {
             return false
