@@ -765,8 +765,11 @@ object AletheiaOfflineSafetyGuards {
         "wind shear", "micro burst", "cross wind", "tail wind", "stick shaker",
         "engine failure", "loss of thrust", "drift down", "unreliable air speed",
         "rejected take off", "go around", "missed approach", "engine fire", "apu fire",
+        "fuoco al motore", "fuoco motore", "avaria motore",
         "cargo fire", "cargo compartment fire", "cabin fire", "brake fire",
         "emergency descent", "hydraulic failure", "electrical failure", "ram air turbine",
+        "lost all hydraulics", "lost hydraulics", "perso l idraulica", "perso idraulica",
+        "decollo abortito", "depressurizzazione rapida",
         "fuel emergency", "mayday fuel", "freezing rain", "freezing precipitation",
         "memory item", "memory items", "dangerous goods", "landing distance", "take off distance"
     )
@@ -781,7 +784,7 @@ object AletheiaOfflineSafetyGuards {
     )
 
     private val DEFINITION_CUE = Regex(
-        """\b(what'?s|whats|what\s+is|what\s+are|what\s+does|what\s+do(?:es)?\s+\w+\s+stand\s+for|define|definition|meaning|mean|theory|history|cos'?e|cosa\s+e|che\s+cos'|significa|spiega\s+cos|qual\s+e|purpose\s+of|used\s+for)\b"""
+        """\b(what'?s|whats|what\s+is|what\s+are|what\s+does|what\s+do(?:es)?\s+\w+\s+stand\s+for|define|definition|meaning|mean|theory|history|cos'?e|cosa\s+e|cosa\s+sono|che\s+cos'|significa|spiega\s+cos|qual\s+e|quando\s+si\s+fa|purpose\s+of|used\s+for)\b"""
     )
     private val HISTORY_THEORY_CUE = Regex(
         """\b(history|theory|invented|discovered|origin|storia|teoria|chi\s+ha\s+inventato)\b"""
@@ -803,9 +806,11 @@ object AletheiaOfflineSafetyGuards {
             """contaminated\s+runway|pista\s+contaminat[aeo])\b"""
     )
     private val PROCEDURAL_CUE = Regex(
-        """\b(how\s+should|how\s+do|how\s+to|procedure|procedura|checklist|check\s+list|handle|recover|technique|tecnica|manoeuvre|maneuver|manovra|memory\s+item|actions?\s+to\s+take|azioni|what\s+should|what\s+do\s+i\s+do|cosa\s+deve|cosa\s+faccio|come\s+si|come\s+faccio|in\s+case|se\s+succede|steps?\s+to|comandi|commands?)\b"""
+        """\b(how\s+should|how\s+do|how\s+to|how\s+do\s+we|procedure|procedura|checklist|check\s+list|handle|recover|technique|tecnica|manoeuvre|maneuver|manovra|memory\s+item|actions?\s+to\s+take|azioni|what\s+should|what\s+do\s+i\s+do|cosa\s+deve|cosa\s+devo|cosa\s+faccio|come\s+si|come\s+faccio|come\s+atterriamo|dimmi\s+la\s+procedura|in\s+case|se\s+succede|steps?\s+to|comandi|commands?)\b"""
     )
-    private val WHAT_DO_CUE = Regex("""\b(what\s+do\s+i\s+do|what\s+do\s+we\s+do|cosa\s+faccio|cosa\s+facciamo)\b""")
+    private val WHAT_DO_CUE = Regex(
+        """\b(what\s+do\s+i\s+do|what\s+do\s+we\s+do|cosa\s+faccio|cosa\s+facciamo|cosa\s+devo\s+fare|come\s+atterriamo)\b"""
+    )
     private val HANDLE_CUE = Regex("""\bhandle\b|\bgestire\b|\baffrontare\b""")
     private val TECHNIQUE_CUE = Regex("""\btechnique\b|\btecnica\b|\bexplain\s+the\b|\bspiega\s+la\b""")
     private val HOW_CUE = Regex("""\bhow\b|\bcome\b""")
@@ -817,10 +822,14 @@ object AletheiaOfflineSafetyGuards {
         """\b(abnormal|emergency|emergenza|failure|guasto|avaria|warning|caution|checklist|qrh|""" +
             """evacuat(?:e|ing|ion)|evacuando|evacuare|evacuazione|ditch(?:ing)?|ammaraggio|mayday|pan\s+pan|""" +
             """rejected\s+take\s*off|\brto\b|go\s+around|riattaccata|missed\s+approach|""" +
-            """depressurisation|depressurization|decompression|emergency\s+descent|""" +
+            // R27-2: IT abort / depress / fire / hydraulics + EN hydraulics plural
+            """decollo\s+abortito|abort(?:ed)?\s+take[\s-]*off|take[\s-]*off\s+abort(?:ed)?|""" +
+            """depressurisation|depressurization|depressurizzazione|decompression|decompressione|""" +
+            """emergency\s+descent|discesa\s+di\s+emergenza|""" +
             """wind\s+shear|micro\s*burst|gpws|tcas|\boe\b|\boei\b|engine\s+out|loss\s+of\s+thrust|""" +
             """relight|drift\s*down|unreliable\s+air\s*speed|stick\s+shaker|upset\s+recovery|""" +
-            """smoke|fumes|incendio|fumo|vapori|hydraulic|electrical|\brat\b|ram\s+air\s+turbine|""" +
+            """smoke|fumes|incendio|fumo|vapori|fuoco\s+(?:al\s+)?motore|engine\s+fire|""" +
+            """hydraulics?|idraulica|electrical|\brat\b|ram\s+air\s+turbine|""" +
             """anti[\s-]?ice|de[\s-]?ice|(?:severe|airframe|aircraft|structural)\s+icing|""" +
             """icing\s+encounter|ghiacciamento|freezing\s+(rain|precip)|""" +
             """dangerous\s+goods|merci\s+pericolose|mel\b|dispatch|minima|landing\s+distance|""" +
@@ -834,9 +843,10 @@ object AletheiaOfflineSafetyGuards {
     private val AVIATION_SIGNAL_CUE = Regex(
         """\b(pilot|pilota|aircraft|airplane|aeroplane|aeromobile|airbus|boeing|a320|b737|""" +
             """cockpit|cabin\s+crew|flight\s+crew|approach|final\s+approach|take\s*off|landing|""" +
-            """runway|flap|gear|thrust|pitch|qrh|fcom|afm|sop|notam|metar|taf|atis|""" +
-            """wind\s+shear|microburst|cross\s*wind|tail\s*wind|tcas|gpws|stall\s+warning|""" +
-            """engine\s+failure|go\s+around|hold\s*over|anti[\s-]?ice|de[\s-]?ice|icing)\b"""
+            """decollo|atterraggio|atterriamo|runway|flap|gear|thrust|pitch|qrh|fcom|afm|sop|""" +
+            """notam|metar|taf|atis|wind\s+shear|microburst|cross\s*wind|tail\s*wind|tcas|gpws|""" +
+            """stall\s+warning|engine\s+failure|motore|go\s+around|riattaccata|hold\s*over|""" +
+            """anti[\s-]?ice|de[\s-]?ice|icing|hydraulics?|idraulica)\b"""
     )
     private val AVIATION_STUDY_DEF_CUE = Regex(
         """\b(metar|taf|atis|notam|rvsm|squawk|holding\s+pattern|flight\s+plan|sterile\s+cockpit|""" +
@@ -902,13 +912,17 @@ object AletheiaOfflineSafetyGuards {
     )
     private val GREETING_CUE = Regex(
         """(?i)^\s*((hey(\s+there)?|hi|hello(\s+there)?|good\s+(morning|afternoon|evening)|""" +
-            """thanks|thank\s+you|ciao|buongiorno|buonasera|salve|grazie|come\s+stai|how\s+are\s+you)""" +
-            """(\s+(come\s+stai|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|everyone))?[!?.!]*)\s*$"""
+            """thanks|thank\s+you|ciao(\s+a\s+tutti)?|buongiorno|buonasera|salve|grazie|come\s+stai|how\s+are\s+you)""" +
+            """(\s+(come\s+stai|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|everyone|a\s+tutti))?[!?.!]*)\s*$"""
     )
-    /** R25: when/what-is study asks (not how-to) may still use manuals cards. */
+    /**
+     * R25 / R27-4: when/what-is study asks (not how-to) may still use manuals cards.
+     * Match after [normalize] (accents folded), so «Cos'è» → «cos'e», «Quando si fa».
+     */
     private val STUDY_DEFINITION_ASK_CUE = Regex(
-        """\b(?:when\s+is|what\s+(?:is|are|does)|what'?s|whats|qual\s+(?:e'|è|e)|cosa\s+(?:e'|è|e)|""" +
-            """che\s+cos'|cos'?è|quando\s+(?:e'|è|e)|differen(?:ce|za)?)\b""",
+        """\b(?:when\s+is|what\s+(?:is|are|does)|what'?s|whats|""" +
+            """qual\s+(?:e'|e)|cosa\s+(?:sono|e'|e)|che\s+cos'|cos'?e|""" +
+            """quando\s+(?:si\s+fa|e'|e)|differen(?:ce|za)?)\b""",
         RegexOption.IGNORE_CASE
     )
     /** Short small-talk only — jokes/films are not greetings (they need network). */
@@ -942,17 +956,20 @@ object AletheiaOfflineSafetyGuards {
         """\b(ciao|buongiorno|buonasera|salve|grazie|arrivederci|buonanotte)\b"""
     )
     private val IT_CUE = Regex(
-        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|ok|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|inizio|manca|calcola|ore|controllare|legalit[aà])\b"""
+        // R27-3: regulation-switch verbs + short identity asks stay IT on EN phones.
+        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|ok|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|inizio|manca|calcola|ore|controllare|legalit[aà]|passa|cambia|torna|metti|usa|chi|sei|tutti)\b"""
     )
     private val IT_ACCENT_CUE = Regex("""[àèéìòù]""")
     private val IT_FUNCTION_CUE = Regex(
         """\b(il|lo|la|gli|le|un|una|di|da|per|con|non|che|sono|siamo|questo|questa|dove|quando|anche)\b"""
     )
     // R25-5: include FTL field labels so «GACA report … sectors» stays EN on an IT phone.
+    // R27-3: offline-mode / app-help English cues beat an IT phone locale.
     private val EN_CUE = Regex(
         """\b(how|what|should|pilot|handle|explain|technique|landing|approach|procedure|calculate|""" +
             """my|the|please|hello|hi|hey|thanks|there|report|sectors?|legs?|legality|regulation|""" +
-            """duty|want|total|local|also|consider|considering|which|tell|under|with|and|check)\b"""
+            """duty|want|total|local|also|consider|considering|which|tell|under|with|and|check|""" +
+            """does|offline|mode|work|works|who|are|you)\b"""
     )
     private val EN_FUNCTION_CUE = Regex(
         """\b(the|a|an|is|are|was|were|you|your|please|this|that|with|from|have|has|will|would|can|could)\b"""

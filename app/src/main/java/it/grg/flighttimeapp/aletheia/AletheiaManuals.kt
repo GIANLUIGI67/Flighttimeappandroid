@@ -131,7 +131,9 @@ object AletheiaManuals {
             keywords = listOf(
                 "memory item", "memory items", "ecam",
                 "engine failure after v1", "engine-out", "engine out",
-                "engine failure", "one engine", "oei"
+                "engine failure", "one engine", "oei",
+                // R27-4: Italian study phrasing
+                "avaria motore", "motore inoperativo", "memory item per avaria"
             ),
             title = "Memory items / engine-out — study framing",
             titleIt = "Memory items / motore inoperativo — inquadramento studio",
@@ -300,7 +302,7 @@ object AletheiaManuals {
             """^(?:what|what's|whats|how|when|where|why|which|who|""" +
                 """qual(?:e|i)?|come|quando|dove|perch[eé]|che\s+cos'|cosa|""" +
                 """spiega|explain|dimmi|tell\s+me|can\s+you\s+(?:explain|tell)|""" +
-                """cos'[eè]|define|definition|meaning|significa)\b"""
+                """cos'[eè]|cos'e|define|definition|meaning|significa)\b"""
         ).containsMatchIn(q)
         if (askLead) return true
         // Duty-factor assertions/fragments are never a manuals card (R9.2), even if long.

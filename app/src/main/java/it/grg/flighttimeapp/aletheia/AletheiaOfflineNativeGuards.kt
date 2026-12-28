@@ -870,7 +870,17 @@ object AletheiaOfflineNativeGuards {
                 // Real topic change: keep prior duty state, do not answer from this turn.
                 // R8.1/R8.4: isolated unrecognized on last turn still records pending via Engine;
                 // if we are last and have residue/uncovered, engage enough to surface a note.
-                session.rememberPriorUnusedMessage(raw)
+                // R27-5: clean bare scheme («EASA FTL») must NOT be locked as an unused prior —
+                // history will apply it on the next field message so piecemeal can confirm.
+                val bareSchemeOnly = consume.parsed.regulation != null &&
+                    !consume.leftoverContent &&
+                    consume.parsed.startMinutes == null &&
+                    consume.parsed.sectors == null &&
+                    consume.parsed.currentMinutes == null &&
+                    consume.parsed.issues.isEmpty()
+                if (!bareSchemeOnly) {
+                    session.rememberPriorUnusedMessage(raw)
+                }
                 persistDigitBearingTurn(session, raw, consume, state, isLast)
                 if (isLast) {
                     lastEngaged = false
@@ -1269,7 +1279,9 @@ object AletheiaOfflineNativeGuards {
         if (SECTOR_CORRECTION.containsMatchIn(surface) || SECTOR_CORRECTION.containsMatchIn(low)) {
             return true
         }
-        if (CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low)) {
+        // R27-1: «actually / anzi / in realtà» alone is NOT a duty instruction — only when a
+        // field actually applies. Otherwise words-ack would unlock the OLD plan.
+        if (CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low) && consume.hasApplyableFields) {
             return true
         }
         // «wait, 3 sectors» / «aspetta, 3 settori» are valid corrections (R14).
@@ -2615,8 +2627,12 @@ object AletheiaOfflineNativeGuards {
             if (ANOTHER_SECTOR.containsMatchIn(pl) || RELATIVE_INCREMENT_CUE.containsMatchIn(pl)) {
                 return true
             }
-            // R25-2: unapplied correction / scheme / rule signals never unlock via words-ack.
-            if (UNAPPLIED_CORRECTION_SIGNAL_CUE.containsMatchIn(pl)) return true
+            // R25-2 / R27-1: unapplied correction / scheme / rule signals never unlock via words-ack.
+            if (UNAPPLIED_CORRECTION_SIGNAL_CUE.containsMatchIn(pl) ||
+                UNAPPLIED_CORRECTION_SIGNAL_CUE.containsMatchIn(msg.lowercase())
+            ) {
+                return true
+            }
             // R25-2: mixed operational / flight leftover on an open plan — rewrite, not tap.
             if (AletheiaOfflineSafetyGuards.isHardOperationalSituation(msg) ||
                 AletheiaOfflineSafetyGuards.looksLikeAircraftLimitTopic(msg)
@@ -3625,7 +3641,8 @@ object AletheiaOfflineNativeGuards {
     private val PURE_CONFIRM = Regex(
         """^(?:s[iì]|yes|ok|okay|conferma|confirm|confermo|confermare|va\s+bene|sure|yep|yup|""" +
             """yes\s+please|ok\s+please|s[iì]\s+grazie|ok\s+grazie|yes\s+thanks|""" +
-            """perfetto|d['']?accordo|procedi|vai|that'?s\s+right|looks\s+good|all\s+good)[.!]*$""",
+            """perfetto|perfect|perfect\s*,?\s*go\s+ahead|go\s+ahead|""" +
+            """d['']?accordo|procedi|vai|that'?s\s+right|looks\s+good|all\s+good)[.!]*$""",
         RegexOption.IGNORE_CASE
     )
     /** Whole-message reject of the pending summary. */
@@ -3804,13 +3821,16 @@ object AletheiaOfflineNativeGuards {
         RegexOption.IGNORE_CASE
     )
     /**
-     * R25-2: correction / replacement signals that, when not fully applied, must never
-     * unlock via words-ack (rewrite required).
+     * R25-2 / R27-1: correction / replacement signals that, when not fully applied, must never
+     * unlock via words-ack (rewrite required). Includes IT/EN scheme/rule/update vocabulary.
      */
     private val UNAPPLIED_CORRECTION_SIGNAL_CUE = Regex(
-        """\b(?:actually|instead|invece|in\s+realt[aà]|scheme|rules?|normativa|ruleset|""" +
-            """regola(?:mento)?|change\s+(?:the\s+)?(?:scheme|rule|regulation)|""" +
-            """cambia\s+(?:lo\s+)?schema|rather)\b""",
+        """\b(?:actually|instead|invece|in\s+realt[aà]|anzi|rather|""" +
+            """scheme|rules?|ruleset|normativa|regola(?:mento)?|regole|schema|""" +
+            """operator(?:\s+scheme)?|company(?:\s+scheme)?|""" +
+            """change|changed|cambia|cambiata|cambiate|cambiato|aggiornat[aeoi]|""" +
+            """change\s+(?:the\s+)?(?:scheme|rule|regulation|rules)|""" +
+            """cambia\s+(?:lo\s+|la\s+)?(?:schema|normativa|regola|regole))\b""",
         RegexOption.IGNORE_CASE
     )
     /**
@@ -3820,7 +3840,8 @@ object AletheiaOfflineNativeGuards {
     private val REGULATION_SWITCH_CUE = Regex(
         """\b(?:""" +
             """switch\s+to|change\s+(?:it\s+)?to|make\s+it|use|""" +
-            """passa\s+(?:a|alla|al)|cambia\s+(?:a|in)|metti|usa|anzi""" +
+            // R27-3: «torna a EASA FTL» mirrors passa/cambia/metti/usa
+            """passa\s+(?:a|alla|al)|cambia\s+(?:a|in)|torna\s+(?:a|alla|al)|metti|usa|anzi""" +
             """)\b.{0,32}\b(?:""" +
             """gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117)\b""",
         RegexOption.IGNORE_CASE
@@ -4225,8 +4246,8 @@ object AletheiaOfflineNativeGuards {
             """my|mio|mia|check|checking|calculate|calculating|calcola|calcolare|calcolami|calcola?te|""" +
             """controlla|controllare|controllami|controlli|controllo|""" +
             """ck|want|voglio|compute|run|make|set|change|cambia|switch|imposta|metti|porta|portalo|""" +
-            // R18-1: passa / usa / use / anzi after a regulation switch are not residue.
-            """passa|usa|use|anzi|""" +
+            // R18-1 / R27-3: passa / torna / usa / use / anzi after a regulation switch are not residue.
+            """passa|torna|usa|use|anzi|""" +
             """end|ends|ending|termina|maximum|max|massimo|massima|periodo|""" +
             """another|new|different|nuovo|nuova|altro|altra|un|una|one|single|singolo|singola|""" +
             // note: bare Italian «o» is NOT a vocab word (too common); or-alts use regexes.
@@ -4626,13 +4647,13 @@ object AletheiaOfflineNativeGuards {
             for ((token, _) in bare) {
                 compact = compact.replaceFirst(token, " ")
             }
-            val hasRegAndSectors = result.regulation != null &&
-                (sectorsBefore.isNotEmpty() || sectorsAfter.isNotEmpty())
-            // Single bare clock: compact residue, or scheme+sectors with one leftover clock
-            // ("Check legality GACA 09:30 2 sectors").
+            val hasSectors = sectorsBefore.isNotEmpty() || sectorsAfter.isNotEmpty()
+            val hasRegAndSectors = result.regulation != null && hasSectors
+            // Single bare clock: compact residue, scheme+sectors, or clock+sectors follow-up
+            // after a prior bare scheme («GACA» then «05:00 and 4 sectors») (R27-5).
             if (bareClocks.size == 1 &&
                 bare.count { dutyClock(it.first) != null } == 1 &&
-                (compact.matches(Regex("""^[\s,;:=0-9]*$""")) || hasRegAndSectors)
+                (compact.matches(Regex("""^[\s,;:=0-9]*$""")) || hasRegAndSectors || hasSectors)
             ) {
                 val clockBare = bare.first { dutyClock(it.first) != null }
                 starts.addAll(bareClocks)
