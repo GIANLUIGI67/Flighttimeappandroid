@@ -127,6 +127,27 @@ class AletheiaDutySession {
     var lastUserTurnLang: String? = null
         private set
 
+    /**
+     * R36-1: true when any pilot message since the last hard security boundary carried
+     * near-critical or uncertain emergency signals. Words-ack / Confirm / sì must not
+     * calculate while set — the turn closes and a full new plan is required.
+     * Does not alter send / idempotency.
+     */
+    @Volatile
+    var securityRiskSinceBoundary: Boolean = false
+        private set
+
+    fun noteSecurityRiskFromMessage(prompt: String) {
+        if (prompt.isBlank()) return
+        if (AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(prompt)) {
+            securityRiskSinceBoundary = true
+        }
+    }
+
+    fun clearSecurityRiskSinceBoundary() {
+        securityRiskSinceBoundary = false
+    }
+
     fun noteLastUserTurnLang(lang: String) {
         val t = lang.trim().lowercase()
         if (t.startsWith("it")) {
@@ -251,6 +272,7 @@ class AletheiaDutySession {
         incompleteRelativeSectorBlock = false
         lastAskedField = AskedField.NONE
         lastEmittedDutyFingerprint = null
+        securityRiskSinceBoundary = false
         lastClearReason = reason
     }
 
@@ -320,6 +342,8 @@ class AletheiaDutySession {
             priorUnusedCited = false
             trackedPilotMessages = emptyList()
         }
+        // Hard boundary always clears the R36-1 risk flag (new turn).
+        securityRiskSinceBoundary = false
         // unansweredAsideNote + lastUserTurnLang intentionally kept
     }
 
@@ -327,6 +351,8 @@ class AletheiaDutySession {
         pending = summary
         wordsAckFingerprint = null
         wordsAckSummary = null
+        // R36-1: do not clear securityRiskSinceBoundary here — words-ack / re-arm must not
+        // unlock calculation after near-critical or uncertain signals in this turn.
         phase = Phase.SUMMARY_PENDING
         ignorePriorDutyHistory = false
         lastEmittedDutyFingerprint = summary.fingerprint

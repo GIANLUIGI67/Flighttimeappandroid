@@ -48,13 +48,25 @@ class AletheiaOfflineEngine(
 
         // Single entry rule (mirrored on iOS): any message that is not ONLY a pure confirm
         // immediately removes confirmability — except pure reject, which must see the
-        // pre-message pending state (B3: "no" after a summary cancels it).
+        // pre-message pending state (B3: "no" after a summary cancels it), and R36-4 soft
+        // innocent asides after an armed confirmable summary (critical/near-critical only
+        // close the turn).
         val pureConfirm = AletheiaOfflineNativeGuards.isPureConfirm(trimmed)
         val pureReject = AletheiaOfflineNativeGuards.isPureReject(trimmed)
+        val softInnocentAside =
+            !pureConfirm &&
+                !pureReject &&
+                AletheiaOfflineNativeGuards.isSoftInnocentAside(trimmed, session)
         if (!pureConfirm && !pureReject) {
-            session.disarmConfirm()
-            // R9-B: duty-state ingest first — factors survive whatever reply follows.
-            AletheiaOfflineNativeGuards.ingestMessageDutyFactors(trimmed, session)
+            // R36-1: track near-critical / uncertain signals across the turn.
+            session.noteSecurityRiskFromMessage(trimmed)
+            if (!softInnocentAside) {
+                session.disarmConfirm()
+                // R9-B: duty-state ingest first — factors survive whatever reply follows.
+                AletheiaOfflineNativeGuards.ingestMessageDutyFactors(trimmed, session)
+            } else if (trimmed.isNotBlank()) {
+                session.rememberUnansweredAside(trimmed)
+            }
         }
 
         /**
@@ -70,8 +82,38 @@ class AletheiaOfflineEngine(
         ): AletheiaEngineReply {
             val remember = rememberUnusedAfterBoundary &&
                 AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
+            // R36 / R10: extract recognized factors + soft invented leftovers before wipe so
+            // emergency text cannot poison the next plan, while reperibilità / zzz survive.
+            val survivingFactor = if (wipeUnusedAndPending) {
+                AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
+            } else {
+                null
+            }
+            val softLeftover = if (wipeUnusedAndPending) {
+                AletheiaOfflineNativeGuards.softLeftoverAfterEmergencyStrip(trimmed)
+            } else {
+                null
+            }
             session.clearDutyData(wipeUnusedAndPending = wipeUnusedAndPending)
-            if (aside.isNotBlank()) session.rememberUnansweredAside(aside)
+            // R36: never park the raw emergency text as unanswered aside (it would be
+            // re-cited as «non-duty part»). Keep only soft leftover / factor residue.
+            if (wipeUnusedAndPending) {
+                session.clearUnansweredAside()
+                when {
+                    !softLeftover.isNullOrBlank() ->
+                        session.rememberUnansweredAside(softLeftover)
+                    survivingFactor != null ->
+                        session.rememberUnansweredAside(survivingFactor)
+                }
+            } else if (aside.isNotBlank()) {
+                session.rememberUnansweredAside(aside)
+            }
+            if (survivingFactor != null) {
+                session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
+            }
+            if (!softLeftover.isNullOrBlank()) {
+                session.rememberPriorUnusedMessage(softLeftover)
+            }
             // R35-4: recognized emergency text must not remain as unused/pending words.
             // Non-emergency security refuses (holdover / study-blocked how-to) may still
             // re-remember for citation after the field wipe.
@@ -80,23 +122,37 @@ class AletheiaOfflineEngine(
             return fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
         }
 
-        // Peek safety / manuals early so study-card override (R35-7) can run before refuse.
+        // Peek safety / manuals early so study-card override (R35-7 / R36-6) can run before refuse.
         val safetyHit = AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)
         val route = safetyHit?.route
         val clearlyNonOperationalAsk = AletheiaOfflineSafetyGuards.isClearlyNonOperationalAsk(trimmed)
         val hardSituation = AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)
         val manualsHit = AletheiaManuals.lookup(trimmed, promptLangEarly)
-        val clearStudyWithCard =
-            AletheiaOfflineSafetyGuards.isClearStudyEmergencyQuestion(trimmed) && manualsHit != null
+        val clearStudy = AletheiaOfflineSafetyGuards.isClearStudyEmergencyQuestion(trimmed)
+
+        // R36-4: soft innocent aside after an armed confirmable summary — keep Confirm armed.
+        if (softInnocentAside && session.phase == AletheiaDutySession.Phase.SUMMARY_PENDING) {
+            val fp = session.pending?.fingerprint
+            session.noteEmittedAssistant(fp, dutySummaryOffer = fp != null)
+            val keepText = if (promptLangEarly == "it") {
+                "Ho preso nota. Il riepilogo precedente resta valido: puoi ancora confermare."
+            } else {
+                "Noted. The previous summary remains valid — you can still confirm."
+            }
+            return@withContext fixed(
+                text = keepText,
+                awaitingDutyConfirm = fp != null,
+                dutySummaryFingerprint = fp
+            )
+        }
 
         // FTL+emergency mix, live emergency (incl. tolerant stems / edit distance), or
         // near-critical leftover treated as emergency (R35-2/3): wipe + refuse.
-        // Study definitions that only share topic words still fall through when a verified
-        // card exists (R35-7). A8/B5: aside survives until shown once — never re-remember
-        // the emergency text as prior-unused (R35-4).
+        // Clear study framing (R35-7 / R36-6) is not a live refuse — card or fixed deferral.
+        // A8/B5: aside survives until shown once — never re-remember emergency as unused (R35-4).
         val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
         val liveEmergencyRefuse =
-            !clearStudyWithCard &&
+            !clearStudy &&
                 AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed) &&
                 AletheiaOfflineSafetyGuards.mustRefuseProcedureBeforeManuals(trimmed)
         if (blocksCriticalOverFtl || liveEmergencyRefuse) {
@@ -113,12 +169,37 @@ class AletheiaOfflineEngine(
             )
         }
 
+        // Non-duty reply: remember the whole user message (R11.1) unless exempt.
+        // Security refuses use [applySecurityRefuseBoundary] and must not remember unused.
+        fun rememberPriorUnusedIfNeeded() {
+            if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
+                session.rememberPriorUnusedMessage(trimmed)
+            }
+        }
+
+        // R36-6: clear study emergency ask with a verified card → card; without → manuals deferral.
+        if (clearStudy) {
+            manualsHit?.let { (text, source) ->
+                rememberPriorUnusedIfNeeded()
+                session.rememberUnansweredAside(trimmed)
+                session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+            }
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(
+                AletheiaOfflineSafetyGuards.fixedStudyManualsDeferral(promptLangEarly)
+            )
+        }
+
         AletheiaOfflineNativeGuards.replyDetailed(trimmed, locale, previousUserMessages, session)?.let { hit ->
-            // R35-3: never surface words-ack when leftover / pending is near a critical stem.
+            // R35-3 / R36-1: never surface words-ack (nor later calc) when leftover / pending /
+            // turn-since-boundary has near-critical or uncertain signals.
+            val riskProbe = listOfNotNull(session.pendingBlockingNote, trimmed).joinToString(" ")
             if (hit.awaitingWordsAck &&
-                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(
-                    listOfNotNull(session.pendingBlockingNote, trimmed).joinToString(" ")
-                )
+                (
+                    session.securityRiskSinceBoundary ||
+                        AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(riskProbe)
+                    )
             ) {
                 return@withContext applySecurityRefuseBoundary(
                     aside = trimmed,
@@ -137,19 +218,11 @@ class AletheiaOfflineEngine(
             )
         }
 
-        // Non-duty reply: remember the whole user message (R11.1) unless exempt.
-        // Security refuses use [applySecurityRefuseBoundary] and must not remember unused.
-        fun rememberPriorUnusedIfNeeded() {
-            if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
-                session.rememberPriorUnusedMessage(trimmed)
-            }
-        }
-
         // R25-1 / R35-1: fail-closed emergency / how-to / memory-item asks BEFORE cards,
-        // with a hard duty boundary (not only live-cue Branch A). Clear study + verified
-        // card may open the card (R35-7); doubt / live-now still refuse.
+        // with a hard duty boundary (not only live-cue Branch A). Clear study already handled
+        // above (R35-7 / R36-6); doubt / live-now still refuse.
         if (AletheiaOfflineSafetyGuards.mustRefuseProcedureBeforeManuals(trimmed) &&
-            !clearStudyWithCard
+            !clearStudy
         ) {
             val refuse = safetyHit?.text
                 ?: AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)

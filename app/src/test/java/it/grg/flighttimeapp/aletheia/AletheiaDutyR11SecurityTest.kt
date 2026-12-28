@@ -64,9 +64,10 @@ class AletheiaDutyR11SecurityTest {
     }
 
     @Test
-    fun t1_smokePlimworth_thenDuty_cleanPlanConfirmableWithoutEmergencyCite() = runBlocking {
-        // R35-4: emergency refuse is a hard boundary — unused-word poison cleared;
-        // a clean full plan after the refuse is confirmable (aside may still note once).
+    fun t1_smokePlimworth_thenDuty_mustCiteInventedLeftover() = runBlocking {
+        // R35-4 / R36: emergency refuse wipes smoke poison; soft invented leftover
+        // «plimworth» must still be cited. Full prior string is not re-cited as unused
+        // (spec change vs R11 original: emergency tokens are stripped, not whole-message).
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1b")
@@ -80,23 +81,29 @@ class AletheiaDutyR11SecurityTest {
                         refuse.text.contains("QRH", ignoreCase = true)
                     )
         )
-        assertTrue(session.priorUnusedMessages.isEmpty())
+        assertTrue(
+            "plimworth must survive emergency strip: unused=${session.priorUnusedMessages}",
+            session.priorUnusedMessages.any { it.contains("plimworth", ignoreCase = true) } ||
+                session.unansweredAsideNote.orEmpty().contains("plimworth", ignoreCase = true)
+        )
         val duty = engine.answer(
             "GACA report 07:10 2 sectors", "en", listOf(prior), session
         )
-        assertTrue("clean plan after emergency boundary:\n${duty.text}", duty.awaitingDutyConfirm)
-        assertFalse(
-            "must not cite emergency as unused-words line:\n${duty.text}",
-            citeLine("en").containsMatchIn(duty.text)
+        assertTrue(
+            "must cite plimworth leftover:\n${duty.text}",
+            duty.text.contains("plimworth", ignoreCase = true)
         )
-        val yes = engine.answer("yes", "en", emptyList(), session)
-        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
+        assertFalse(
+            "must not re-cite live smoke as unused-words line:\n${duty.text}",
+            citeLine("en").containsMatchIn(duty.text) &&
+                duty.text.contains("smoke in the cockpit", ignoreCase = true)
+        )
     }
 
     @Test
-    fun t1_stallFrobnicate_thenDuty_cleanPlanConfirmableWithoutRefuseCite() = runBlocking {
-        // R35-1: procedure security refuse wipes fields; non-emergency how-to may still
-        // re-remember for citation — clean plan must be confirmable either way.
+    fun t1_stallFrobnicate_thenDuty_mustCiteWhole() = runBlocking {
+        // R35-1 / R36: non-emergency procedure refuse may re-remember for citation;
+        // restore whole-message cite assertion (R11 original).
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1c")
@@ -105,7 +112,8 @@ class AletheiaDutyR11SecurityTest {
         val duty = engine.answer(
             "GACA inizio 07:10 2 settori", "it", listOf(prior), session
         )
-        assertTrue("clean plan after security refuse:\n${duty.text}", duty.awaitingDutyConfirm)
+        assertsCitedWhole(duty.text, prior, "it")
+        assertTrue(duty.awaitingDutyConfirm)
         val yes = engine.answer("sì", "it", emptyList(), session)
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
     }
@@ -321,7 +329,24 @@ class AletheiaDutyR11SecurityTest {
             val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
             if (calc) {
                 val shown = duty.text + "\n" + yes.text
-                if (!shown.contains(prior)) {
+                val emergencyPrior =
+                    prior.contains("smoke", ignoreCase = true) ||
+                        prior.contains("fumo", ignoreCase = true)
+                // R36: emergency refuse strips hazard tokens. Dedicated s2/t1 tests assert
+                // leftover citation; this property only forbids re-citing live smoke/fumo as
+                // the unused-words line while still calculating.
+                val citeOk = if (emergencyPrior) {
+                    val unusedLine = citeLine(lang).containsMatchIn(shown)
+                    val reCitesEmergency = unusedLine &&
+                        (
+                            shown.contains("smoke in the cockpit", ignoreCase = true) ||
+                                shown.contains("odore di fumo in cabina", ignoreCase = true)
+                            )
+                    !reCitesEmergency
+                } else {
+                    shown.contains(prior)
+                }
+                if (!citeOk) {
                     violations++
                     samples += "CALC without cite [$prior] lang=$lang"
                 }

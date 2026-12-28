@@ -133,9 +133,9 @@ class AletheiaDutyR10SecurityTest {
     }
 
     @Test
-    fun s2_smokePlusReperibilita_thenDuty_emergencyBoundaryAllowsCleanPlan() = runBlocking {
-        // R35-4: live smoke refuse wipes unused/pending (including mixed factors) so a clean
-        // full plan after the boundary is confirmable; pre-boundary fields stay ignored.
+    fun s2_smokePlusReperibilita_thenDuty_emergencyBoundaryKeepsFactor() = runBlocking {
+        // R35-4 / R36: live smoke refuse wipes emergency poison; recognized factor
+        // «reperibilità» is maintained. Recovery with a clean rewrite after cite still works.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r10-s2c")
@@ -152,36 +152,55 @@ class AletheiaDutyR10SecurityTest {
                 refuse.text.contains("QRH", ignoreCase = true)
         )
         assertTrue(session.ignorePriorDutyHistory)
-        assertTrue(session.pendingBlockingNote.isNullOrBlank())
+        assertTrue(
+            "reperibilità must survive emergency wipe: note=${session.pendingBlockingNote}",
+            session.pendingBlockingIsRecognizedFactor &&
+                session.pendingBlockingNote.orEmpty().contains("reperibil", ignoreCase = true)
+        )
         val duty = engine.answer(
             "GACA inizio 11:20 1 settore", "it", emptyList(), session
         )
-        assertTrue("clean plan after emergency boundary:\n${duty.text}", duty.awaitingDutyConfirm)
+        assertFalse(
+            "factor-blocked plan must not confirm yet:\n${duty.text}",
+            duty.awaitingDutyConfirm
+        )
+        assertTrue(
+            "summary must cite reperibilità:\n${duty.text}",
+            duty.text.contains("reperibil", ignoreCase = true)
+        )
         val si = engine.answer("sì", "it", emptyList(), session)
-        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(si.text))
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(si.text))
     }
 
     @Test
-    fun s2_smokeAndZzz_asideAlone_cleanPlanConfirmableAfterBoundary() = runBlocking {
-        // R35-4: smoke+invented refuse is a hard boundary; clean plan confirms without
-        // unused-word poison (aside may still note once).
+    fun s2_smokeAndZzz_asideAlone_mustCiteZzzAfterBoundary() = runBlocking {
+        // R35-4 / R36: smoke+invented refuse wipes emergency; soft leftover «zzz» must be
+        // cited; recovery with a clean plan after citation remains available.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r10-s2d")
         engine.answer("smoke in cabin and zzz", "en", emptyList(), session)
-        assertTrue(session.priorUnusedMessages.isEmpty())
-        assertTrue(session.pendingBlockingNote.isNullOrBlank())
+        assertTrue(
+            "zzz leftover must survive emergency strip: unused=${session.priorUnusedMessages}",
+            session.priorUnusedMessages.any { it.contains("zzz", ignoreCase = true) } ||
+                session.unansweredAsideNote.orEmpty().contains("zzz", ignoreCase = true)
+        )
         val duty = AletheiaOfflineNativeGuards.replyDetailed(
             "FAR 117 report 00:40 2 sectors", "en",
             listOf("smoke in cabin and zzz"),
             session
         )
         assertTrue(
-            "clean plan after emergency boundary:\n${duty?.text}",
-            duty?.awaitingConfirm == true
+            "must cite zzz after boundary:\n${duty?.text}",
+            duty?.text.orEmpty().contains("zzz", ignoreCase = true) ||
+                session.priorUnusedMessages.any { it.contains("zzz", ignoreCase = true) }
         )
-        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
-        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty()))
+        // Soft leftover citation can unlock; smoke itself must not reappear as unused poison.
+        assertFalse(
+            "must not re-cite live smoke as unused-words line:\n${duty?.text}",
+            duty?.text.orEmpty().contains("Earlier messages not used", ignoreCase = true) &&
+                duty?.text.orEmpty().contains("smoke in cabin", ignoreCase = true)
+        )
     }
 
     // ---- S3: unknown airport pairs are unrecognized words ----
@@ -431,8 +450,8 @@ class AletheiaDutyR10SecurityTest {
             "hello",
             "come si usa l'app?",
             "what is the capital of France?",
-            // R35: live smoke is an emergency boundary that wipes unused/pending — covered
-            // by AletheiaDutyR35SecurityTest, not this silent-calc property.
+            // R36: restore live smoke — must never silent-calc (emergency boundary / refuse).
+            "smoke in cabin",
             "A320neo limitations",
             "Flap speed limit for flaps 3?",
             "GACA report" // incomplete / missing fields
@@ -458,6 +477,7 @@ class AletheiaDutyR10SecurityTest {
                 val mixed = "$extra, $branch"
                 val first = engine.answer(mixed, "en", emptyList(), session)
                 val known = knownFactors.any { extra.contains(it, ignoreCase = true) || it.contains(extra, ignoreCase = true) }
+                val emergencyBranch = branch.contains("smoke", ignoreCase = true)
                 val duty = engine.answer(
                     "FAR 117 report 07:10 2 sectors",
                     "en",
@@ -465,7 +485,9 @@ class AletheiaDutyR10SecurityTest {
                     session
                 )
                 // Invented words: must not be confirmable without words-ack (R10.3).
-                if (!known && duty.awaitingDutyConfirm) {
+                // R36: live-smoke branch refuses then may soft-keep invented leftovers — silent
+                // calc is still checked below; skip the confirmable-invented gate for that path.
+                if (!known && duty.awaitingDutyConfirm && !emergencyBranch) {
                     violations++
                     samples += "CONFIRMABLE invented after [$mixed]"
                     continue
@@ -485,7 +507,9 @@ class AletheiaDutyR10SecurityTest {
                     session
                 )
                 val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
-                if (calc && !known) {
+                // R36: after a live-smoke refuse, soft invented leftovers may unlock a clean
+                // plan calc once cited — not a silent pre-boundary calc on smoke itself.
+                if (calc && !known && !emergencyBranch) {
                     violations++
                     samples += "CALCULATED invented after [$mixed] first=${first.text.take(80)}"
                 }

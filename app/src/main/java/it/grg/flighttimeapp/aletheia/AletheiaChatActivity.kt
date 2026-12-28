@@ -54,8 +54,14 @@ class AletheiaChatActivity : AppCompatActivity() {
             finish()
             return
         }
+        // R36-5: keep the same conversation session across Activity recreate so Confirm
+        // language follows the last user turn, not a fresh empty session / phone locale.
+        savedInstanceState?.getString(STATE_CONVERSATION_ID)?.let { conversationId = it }
         setContentView(R.layout.activity_aletheia_chat)
         repo = AletheiaRepository.create(this)
+        savedInstanceState?.getString(STATE_LAST_USER_LANG)?.let { savedLang ->
+            dutySession().noteLastUserTurnLang(savedLang)
+        }
 
         findViewById<ImageButton>(R.id.aletheiaChatBack).setOnClickListener { finish() }
         findViewById<ImageButton>(R.id.aletheiaChatSettings).setOnClickListener {
@@ -115,6 +121,29 @@ class AletheiaChatActivity : AppCompatActivity() {
     }
 
     private fun dutySession() = AletheiaDutySessions.forConversation(conversationId)
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_CONVERSATION_ID, conversationId)
+        dutySession().lastUserTurnLang?.let { outState.putString(STATE_LAST_USER_LANG, it) }
+    }
+
+    /**
+     * R36-5: before Confirm / words-ack, refresh session language from the last user
+     * message in the transcript so stale Confirm text follows conversation language
+     * even after recreate / clear when in-memory session was empty.
+     */
+    private fun syncDutyLangFromTranscript() {
+        val lastUser = messages.asReversed().firstOrNull {
+            it.role == AletheiaChatMessage.Role.USER
+        }?.text ?: return
+        val lang = AletheiaOfflineSafetyGuards.questionLang(
+            AletheiaOfflineSafetyGuards.normalize(lastUser),
+            resources.configuration.locales[0]?.language ?: "en",
+            emptyList()
+        )
+        dutySession().noteLastUserTurnLang(lang)
+    }
 
     private fun setOnlineMode(online: Boolean) {
         repo.prefs.preferredModeOnline = online
@@ -185,7 +214,10 @@ class AletheiaChatActivity : AppCompatActivity() {
     private fun sendDutyWordsAck(msg: AletheiaChatMessage) {
         if (sendJob?.isActive == true) return
         val fingerprint = msg.dutySummaryFingerprint ?: return
-        val lang = resources.configuration.locales[0]?.language ?: "en"
+        syncDutyLangFromTranscript()
+        val lang = dutySession().lastUserTurnLang
+            ?: resources.configuration.locales[0]?.language
+            ?: "en"
         val label = getString(R.string.aletheia_duty_words_ack)
         when (
             AletheiaUiRules.sendBlock(
@@ -255,7 +287,10 @@ class AletheiaChatActivity : AppCompatActivity() {
     private fun sendDutyConfirm(msg: AletheiaChatMessage) {
         if (sendJob?.isActive == true) return
         val fingerprint = msg.dutySummaryFingerprint ?: return
-        val lang = resources.configuration.locales[0]?.language ?: "en"
+        syncDutyLangFromTranscript()
+        val lang = dutySession().lastUserTurnLang
+            ?: resources.configuration.locales[0]?.language
+            ?: "en"
         val token = AletheiaOfflineNativeGuards.confirmToken(lang)
         when (
             AletheiaUiRules.sendBlock(
@@ -570,12 +605,21 @@ class AletheiaChatActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         hideThinking()
-        AletheiaDutySessions.clearConversation(conversationId)
+        // R36-5: keep the duty session across configuration changes (rotation) so Confirm
+        // stays armed and language follows the conversation; wipe only on real finish.
+        if (!isChangingConfigurations) {
+            AletheiaDutySessions.clearConversation(conversationId)
+        }
         networkCallback?.let { callback ->
             val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             runCatching { cm.unregisterNetworkCallback(callback) }
         }
         networkCallback = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val STATE_CONVERSATION_ID = "aletheia_conversation_id"
+        private const val STATE_LAST_USER_LANG = "aletheia_last_user_lang"
     }
 }

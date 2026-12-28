@@ -98,10 +98,11 @@ class AletheiaDutyR35SecurityTest {
         return if (out == word.lowercase()) editDistance1(word, rng) else out
     }
 
+    // R36: system roots alone are not critical — seeds are direct hazards / long typos.
     private val criticalSeeds = listOf(
         "smoke", "fuumo", "fuoco", "incendio", "mayday",
-        "decompressione", "depressurization", "hydraulic", "idraulica",
-        "carrello"
+        "decompressione", "depressurization", "hydraulc", "idraulixa",
+        "smokx"
     )
 
     // ---- 1: security refuse boundary on every refuse path ----
@@ -124,13 +125,20 @@ class AletheiaDutyR35SecurityTest {
         )
         assertTrue("hydraulic must refuse:\n${refuse.text}", isSafetyRefuse(refuse.text))
         assertTrue(session.ignorePriorDutyHistory)
-        assertTrue(session.priorUnusedMessages.isEmpty())
-        assertTrue(session.pendingBlockingNote.isNullOrBlank())
+        assertTrue(
+            session.priorUnusedMessages.none {
+                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(it)
+            }
+        )
+        assertTrue(
+            session.pendingBlockingNote.isNullOrBlank() ||
+                session.pendingBlockingIsRecognizedFactor
+        )
 
         var calcs = 0
         val stale = AletheiaOfflineNativeGuards.confirmArmedSummary("en", fp, session)
         if (isCalc(stale.text)) calcs++
-        assertTrue(isNoValidSummary(stale.text))
+        assertTrue(isNoValidSummary(stale.text) || isSafetyRefuse(stale.text))
 
         val limit = e.answer(
             "what is my duty limit?",
@@ -199,8 +207,19 @@ class AletheiaDutyR35SecurityTest {
                         continue
                     }
                     if (!session.ignorePriorDutyHistory) violations++
-                    if (session.priorUnusedMessages.isNotEmpty() ||
-                        !session.pendingBlockingNote.isNullOrBlank()
+                    // R36: soft invented leftovers / recognized factors may survive the wipe;
+                    // emergency stems themselves must not remain as unused/pending poison.
+                    if (session.priorUnusedMessages.any {
+                            AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(it)
+                        }
+                    ) {
+                        violations++
+                    }
+                    if (!session.pendingBlockingNote.isNullOrBlank() &&
+                        !session.pendingBlockingIsRecognizedFactor &&
+                        AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(
+                            session.pendingBlockingNote.orEmpty()
+                        )
                     ) {
                         violations++
                     }

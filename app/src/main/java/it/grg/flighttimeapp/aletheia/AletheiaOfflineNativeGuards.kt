@@ -46,13 +46,17 @@ object AletheiaOfflineNativeGuards {
         fingerprint: String?,
         session: AletheiaDutySession = AletheiaDutySessions.forConversation("test")
     ): DutyGuardReply {
-        // R35-3: near-critical leftover must never unlock via words-ack — treat as emergency.
+        // R35-3 / R36-1: near-critical / uncertain leftover or turn-risk must never unlock
+        // via words-ack — close the turn; a full new plan is required.
         val nearCriticalProbe = listOfNotNull(
             session.pendingBlockingNote,
             session.wordsAckSummary?.unparsedNote
         ).joinToString(" ")
-        if (nearCriticalProbe.isNotBlank() &&
-            AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(nearCriticalProbe)
+        if (session.securityRiskSinceBoundary ||
+            (
+                nearCriticalProbe.isNotBlank() &&
+                    AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(nearCriticalProbe)
+                )
         ) {
             session.clearDutyData(wipeUnusedAndPending = true)
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
@@ -524,9 +528,25 @@ object AletheiaOfflineNativeGuards {
         // (pending / words-ack / tracked pilot turns), not phone locale alone.
         val replyLang = replyLangForConfirmGate(session, lang)
         // R10.4: only the last emitted confirmable summary may calculate.
+        // Stale fingerprints after clear / rotation → no-valid-summary in conversation lang
+        // (never operational refuse — R35-6 / R36-5).
         if (!session.canCalculate(fingerprint)) {
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return DutyGuardReply(noValidSummaryToConfirm(replyLang))
+        }
+        // R36-1: armed Confirm must not calculate when the turn since the hard boundary
+        // carries near-critical or uncertain signals — close and require a full new plan.
+        if (session.securityRiskSinceBoundary ||
+            AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(
+                listOfNotNull(
+                    session.pendingBlockingNote,
+                    session.pending?.unparsedNote
+                ).joinToString(" ")
+            )
+        ) {
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return DutyGuardReply(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(replyLang))
         }
         val pending = session.pending!!
         val calc = calculateFromPending(pending) ?: run {
@@ -538,6 +558,51 @@ object AletheiaOfflineNativeGuards {
         // Calculated turn ends confirmability; pending factors stay until no / new duty.
         return DutyGuardReply(calc)
     }
+
+    /**
+     * R36-4: light non-critical commentary after an armed confirmable summary. Must not
+     * disarm Confirm. Greetings, questions, aviation-weather hazards, duty fields, and
+     * critical/near-critical signals still close the turn (R30 / entry-disarm).
+     */
+    fun isSoftInnocentAside(
+        prompt: String,
+        session: AletheiaDutySession
+    ): Boolean {
+        if (session.phase != AletheiaDutySession.Phase.SUMMARY_PENDING) return false
+        if (session.pending == null) return false
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) return false
+        if (isPureConfirm(trimmed) || isPureReject(trimmed)) return false
+        // Pure hello/thanks still disarm confirmability (entry rule / R30).
+        if (AletheiaOfflineSafetyGuards.isPureGreetingOrThanks(trimmed)) return false
+        if (AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(trimmed)) return false
+        if (AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)) return false
+        if (AletheiaOfflineSafetyGuards.isLiveEmergencyCue(trimmed)) return false
+        if (hasBlockingDutyFactorCue(trimmed)) return false
+        val low = normalizedParameterText(trimmed)
+        // Aviation weather hazards / questions close the turn; casual «nice weather» does not.
+        if (AVIATION_WEATHER_HAZARD_CUE.containsMatchIn(low)) return false
+        if (low.contains('?')) return false
+        val consume = consumeDutyMessage(trimmed)
+        if (consume.hasApplyableFields || consume.anotherSector || consume.anotherDuty) return false
+        if (consume.parsed.regulation != null ||
+            consume.parsed.startMinutes != null ||
+            consume.parsed.sectors != null ||
+            consume.parsed.currentMinutes != null
+        ) {
+            return false
+        }
+        if (hasDutyFieldLinkedQuantity(low)) return false
+        if (parseDutyInput(low).unassignedQuantities.isNotEmpty()) return false
+        // Soft leftover / casual commentary — keep the armed summary.
+        return true
+    }
+
+    private val AVIATION_WEATHER_HAZARD_CUE = Regex(
+        """\b(?:thunderstorms?|cb\b|cumulonimbus|wind\s+shear|micro\s*burst|sigmet|airmet|""" +
+            """severe\s+weather|tempesta|temporale|temporali)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * R34-3 / R35-6: language for Confirm-button gate replies (including stale fingerprints
@@ -1362,6 +1427,61 @@ object AletheiaOfflineNativeGuards {
     }
 
     /** True when the text names a duty-factor family that must block (R7.1). */
+    /**
+     * R36 / R10: after an emergency wipe, keep only the recognized uncovered-factor cue
+     * (standby / reperibilità / …) stripped of emergency tokens — never the smoke/fire text.
+     */
+    fun survivingRecognizedFactorAfterEmergency(prompt: String): String? {
+        val low = normalizedParameterText(prompt)
+        if (low.isBlank() || !hasBlockingDutyFactorCue(prompt)) return null
+        detectUncoveredFactor(low)?.let { return it }
+        return dutyFactorProseMatches(low).firstOrNull()?.value?.trim()
+    }
+
+    /**
+     * R36 / R10: soft invented leftovers (e.g. «zzz», «plimworth») from an emergency mix,
+     * for one-time citation after the hard boundary. Emergency stems and duty/FTL tokens
+     * are never returned.
+     */
+    fun softLeftoverAfterEmergencyStrip(prompt: String): String? {
+        val low = normalizedParameterText(prompt)
+        if (low.isBlank()) return null
+        var stripped = low
+        // Drop direct-hazard / icing / shorthand emergency tokens.
+        stripped = Regex(
+            """\b(?:smoke|fumes?|fumi|fumo|vapori|fire|fuoco|incendio|burning|bruciato|""" +
+                """mayday|decompress\w*|depressur\w*|icing|ghiaccio|givrage|ghiacciamento|""" +
+                """cabin|cabina|cockpit|odore|smell|engine|motore|hydraulic\w*|idraulic\w*|""" +
+                """carburante|fuel|carrello|gear)\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(stripped, " ")
+        stripped = UNCOVERED_FACTOR_CUE.replace(stripped, " ")
+        stripped = DUTY_FACTOR_PROSE.replace(stripped, " ")
+        // Drop duty / FTL field vocabulary so report/sectors times never become «unused».
+        stripped = Regex(
+            """\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl|report|inizio|start|""" +
+                """sectors?|legs?|settori|tratte|duty|servizio|presentazione|presentation|""" +
+                """and|e|ed|di|in|the|a|un|una|sono|with|plus)\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(stripped, " ")
+        stripped = Regex("""\b\d{1,4}([:.]\d{2})?\b""").replace(stripped, " ")
+        val leftover = stripped.split(Regex("""\s+"""))
+            .map { it.trim().lowercase() }
+            .filter { tok ->
+                // Keep invented leftovers (zzz, plimworth, zxq1234wy) — letters required,
+                // digits allowed; drop pure numbers and emergency/duty tokens already stripped.
+                tok.length >= 3 &&
+                    tok.any { ch -> ch.isLetter() } &&
+                    Regex("""^[a-z0-9]+$""").matches(tok) &&
+                    !tok.all { ch -> ch.isDigit() } &&
+                    !AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(tok)
+            }
+            .distinct()
+            .joinToString(" ")
+            .trim()
+        return leftover.takeIf { it.isNotBlank() }
+    }
+
     fun hasBlockingDutyFactorCue(prompt: String): Boolean {
         val low = normalizedParameterText(prompt)
         if (dutyFactorProseMatches(low).isNotEmpty() || detectUncoveredFactor(low) != null) return true
