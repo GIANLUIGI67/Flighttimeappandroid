@@ -156,6 +156,21 @@ android {
     testOptions {
         // android.util.Log & co. return defaults in JVM unit tests instead of throwing.
         unitTests.isReturnDefaultValues = true
+        // R21: honour a dedicated -Djava.io.tmpdir from the Gradle JVM in the test JVM
+        // so Aletheia temp-dir cleanup checks see the same directory the suite writes to.
+        unitTests.all {
+            val tmp = System.getProperty("java.io.tmpdir")
+            if (!tmp.isNullOrBlank()) {
+                it.systemProperty("java.io.tmpdir", tmp)
+            }
+        }
+    }
+
+    tasks.withType<Test>().configureEach {
+        val tmp = System.getProperty("java.io.tmpdir")
+        if (!tmp.isNullOrBlank()) {
+            systemProperty("java.io.tmpdir", tmp)
+        }
     }
 
     compileOptions {

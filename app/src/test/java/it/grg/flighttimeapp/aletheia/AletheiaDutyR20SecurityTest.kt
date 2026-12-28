@@ -1,5 +1,6 @@
 package it.grg.flighttimeapp.aletheia
 
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -22,11 +23,40 @@ class AletheiaDutyR20SecurityTest {
     @Before
     fun clear() {
         AletheiaDutySessions.clearAll()
+        TestFiles.cleanupOwner(AletheiaDutyR20SecurityTest::class.java.name)
     }
 
     @After
     fun after() {
         AletheiaDutySessions.clearAll()
+        TestFiles.cleanupOwner(AletheiaDutyR20SecurityTest::class.java.name)
+    }
+
+    @Test
+    fun tempDirs_zeroOwnedResiduals() {
+        val owner = AletheiaDutyR20SecurityTest::class.java.name
+        val tmp = File(System.getProperty("java.io.tmpdir")!!)
+        fun snapshotAletheiaDirs(): Set<String> =
+            tmp.listFiles()
+                ?.filter { it.isDirectory && it.name.startsWith("aletheia") }
+                ?.map { it.absolutePath }
+                ?.toSet()
+                ?: emptySet()
+        val before = snapshotAletheiaDirs()
+        TestFiles.cleanupOwner(owner)
+        assertEquals(0, TestFiles.liveTempDirCountFor(owner))
+        TestEnv(
+            locale = "en",
+            modelsDir = TestFiles.tempDir("aletheia-r20", owner = owner)
+        ).also { it.installModel(verified = false) }
+        assertTrue(TestFiles.liveTempDirCountFor(owner) >= 1)
+        TestFiles.cleanupOwner(owner)
+        assertEquals(0, TestFiles.liveTempDirCountFor(owner))
+        assertEquals(
+            "R20 must leave 0 new aletheia-* dirs in java.io.tmpdir",
+            emptySet<String>(),
+            snapshotAletheiaDirs() - before
+        )
     }
 
     // ---- 1: tipo after earlier correction (Q0305 / Q0319 / SA06) ----

@@ -1006,8 +1006,22 @@ object AletheiaOfflineNativeGuards {
         RegexOption.IGNORE_CASE
     )
 
+    /**
+     * R21: once a leading «no / no scusa / no sorry / …» reject has been accepted as a clean
+     * correction, those opener tokens are consumed — they must not linger as unrecognized
+     * leftover that offers words-ack instead of confirm.
+     */
+    private fun stripConsumedRejectOpener(text: String): String {
+        val low = normalizedParameterText(text)
+        if (!isExplicitRejectThenCleanCorrection(low)) return text
+        return Regex(
+            """\bno\s*(?:[,.]?\s*(?:wait|aspetta|scusa|sorry))?[,.]?\s*""",
+            RegexOption.IGNORE_CASE
+        ).replaceFirst(text, " ")
+    }
+
     private fun unparsedResidue(text: String): String? {
-        val low = normalizeDutySurface(text)
+        val low = normalizeDutySurface(stripConsumedRejectOpener(text))
         var residue = low
         // R16-1/2: whole relative +1 phrases are consumed — never leave «extra» / «piu».
         residue = ANOTHER_SECTOR.replace(residue, " ")
@@ -1231,6 +1245,9 @@ object AletheiaOfflineNativeGuards {
      * leftover on that plan is gated by [messageHasDutyLinkage] / words-ack eligibility.
      */
     private fun isPrimarilyDutyInstruction(low: String, consume: DutyConsumeResult): Boolean {
+        // R21: «no, 6 sectors total» / «no inizio 08:10» must apply before leftover/R1 gates —
+        // a leading reject followed by a clean single-field correction is affirmative.
+        if (isExplicitRejectThenCleanCorrection(low)) return true
         // R20-R1: structural blockers — never apply (exception: explicit reject-then-correct).
         if (hasR1StructuralApplyBlocker(low, consume)) return false
         if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low)) return false
@@ -1328,8 +1345,9 @@ object AletheiaOfflineNativeGuards {
         HYPOTHETICAL_OPENER_CUE.containsMatchIn(low)
 
     /**
-     * R20: agreed exception — «no, wait / no aspetta / no scusa / no, make it / no, sono …»
-     * where «no» clearly rejects the previous value and a clean affirmative correction follows.
+     * R20/R21: «no / no, / no scusa / no sorry / no wait / no aspetta» followed only by a
+     * clean unique field correction (sectors / report / regulation) — apply as affirmation.
+     * Full-plan messages («no FAR 117 report …») and further negation/doubt/condition stay blocked.
      */
     private fun isExplicitRejectThenCleanCorrection(low: String): Boolean {
         val surface = normalizeDutySurface(low)
@@ -1338,17 +1356,89 @@ object AletheiaOfflineNativeGuards {
         ) {
             return true
         }
-        val rejectThen =
-            Regex(
-                """\bno\s*[,.]?\s*(?:wait|aspetta|scusa|sorry|make\s+it|cambia\s+a|sono|correggi|""" +
-                    """in\s+totale)\b""",
+        // Must open with «no» (not «not» / «non» / «mica»).
+        if (!Regex("""^\s*no\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) return false
+        val rest = Regex(
+            """^\s*no\s*(?:[,.]?\s*(?:wait|aspetta|scusa|sorry))?[,.]?\s*""",
+            RegexOption.IGNORE_CASE
+        ).replace(low, "").trim()
+        if (rest.isBlank()) return false
+        return isCleanAffirmativeFieldCorrection(rest)
+    }
+
+    /**
+     * Remainder after a leading «no …» reject: exactly one clean sector / report / regulation
+     * correction, with no further negation, doubt, condition, hypothesis, «?», or alternatives.
+     */
+    private fun isCleanAffirmativeFieldCorrection(rest: String): Boolean {
+        val low = normalizedParameterText(rest)
+        if (low.isBlank() || low.contains('?')) return false
+        if (Regex(
+                """\b(?:not|never|non|mai|mica|senza|do\s+not|don'?t|no)\b""",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(low)
-        if (!rejectThen) return false
-        return SECTOR_CORRECTION.containsMatchIn(surface) ||
-            SECTOR_CORRECTION.containsMatchIn(low) ||
-            CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) ||
-            CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low)
+        ) {
+            return false
+        }
+        if (hasDeclaredUncertainty(low)) return false
+        if (hasConditionOrApproximationHedge(low)) return false
+        if (hasConditionalClause(low)) return false
+        if (hasHypotheticalOpener(low)) return false
+        if (Regex("""\b(?:oppure|\bor\b)\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return false
+        }
+        if (Regex("""\d\s+o\s+\d""").containsMatchIn(low)) return false
+
+        val surface = normalizeDutySurface(low)
+        val p = parseDutyInput(low)
+        // A complete plan after «no» is not a single-field correction (R21 / first-plan block).
+        if (p.regulation != null && p.startMinutes != null && p.sectors != null) return false
+
+        val sectorCorr =
+            SECTOR_CORRECTION.containsMatchIn(surface) ||
+                SECTOR_CORRECTION.containsMatchIn(low) ||
+                Regex(
+                    """^(?:(?:in\s+totale|totale|sono)\s+)?\d+\s*""" +
+                        """(?:sectors?|legs?|settori|tratte|flights|voli)""" +
+                        """(?:\s+total(?:e|i)?)?\s*$""",
+                    RegexOption.IGNORE_CASE
+                ).matches(low.trim()) ||
+                (
+                    CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low) &&
+                        p.sectors != null &&
+                        p.startMinutes == null &&
+                        p.regulation == null
+                    )
+
+        val reportCorr =
+            p.startMinutes != null &&
+                p.sectors == null &&
+                p.regulation == null &&
+                (
+                    CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) ||
+                        Regex(
+                            """^\s*(?:report|inizio|start)(?:\s+alle)?\s+\d""",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(low)
+                    )
+
+        val regCorr =
+            p.regulation != null &&
+                p.startMinutes == null &&
+                p.sectors == null &&
+                (
+                    REGULATION_SWITCH_CUE.containsMatchIn(low) ||
+                        Regex(
+                            """^\s*(?:passa\s+(?:a|alla|al)|cambia\s+(?:a|in)|switch\s+to|use|usa|metti)\b""",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(low)
+                    )
+
+        if (!(sectorCorr || reportCorr || regCorr)) return false
+
+        val residue = unparsedResidue(rest)
+        if (!residue.isNullOrBlank()) return false
+        return true
     }
 
     /**
@@ -1380,17 +1470,22 @@ object AletheiaOfflineNativeGuards {
         ).containsMatchIn(low)
 
     /**
-     * Trailing legality / FDP ask on an otherwise complete plan (gaca_1640 / WholeMessage /
-     * R15-9 / R18-8). Only these courtesy forms still apply; bare «?» or other questions do
-     * not (R20).
+     * Calculation / legality / FDP / hours ask (gaca_1640 / WholeMessage / R15-9 / R18-8 / R21).
+     * Distinguishes limit questions from bare «?» or hypothesis («what if» / «e se»).
      */
     private fun isCourtesyLegalityAskOnPlan(low: String): Boolean =
         Regex(
             """\b(?:""" +
-                """what\s+is\s+my\s+(?:legality(?:\s+end\s+time)?|fdp|limit)|""" +
+                """what(?:'s|\s+is)\s+(?:my\s+)?(?:(?:max(?:imum)?\s+)?(?:fdp|limit|legality)|max)|""" +
+                """what\s+is\s+my\s+(?:legality(?:\s+end\s+time)?|fdp|limit|max(?:imum)?(?:\s+fdp)?)|""" +
                 """am\s+i\s+legal|""" +
-                """maximum\s+fdp|fdp\s+massimo|""" +
-                """qual\s+(?:e'|è|e)\s+(?:il\s+mio\s+)?(?:fdp|limite|legalit\w*)|""" +
+                """(?:max(?:imum)?\s+)?fdp(?:\s+(?:limit|massimo))?|fdp\s+(?:limit|massimo)|""" +
+                """max(?:imum)?(?:\s+fdp)?|""" +
+                """longest\s+duty(?:\s+allowed)?|""" +
+                """(?:duty\s+)?(?:allowed|limit)s?|""" +
+                """qual\s+(?:e'|è|e)\s+(?:il\s+)?(?:mio\s+)?(?:fdp|limite|legalit\w*|massimo)|""" +
+                """(?:il\s+)?massimo|""" +
+                """quante\s+ore\s+(?:posso\s+)?(?:fare|volare)|""" +
                 """mio\s+fdp\s+massimo|""" +
                 """limite|""" +
                 """quanto\s+pu[oò]'?\s+durare|""" +
@@ -1400,15 +1495,31 @@ object AletheiaOfflineNativeGuards {
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
 
+    /** Pure calc/limit ask with no duty-field assertion (follow-up «Max FDP?»). */
+    private fun isPureCourtesyCalcAsk(low: String, consume: DutyConsumeResult): Boolean {
+        if (!isCourtesyLegalityAskOnPlan(low)) return false
+        val p = consume.parsed
+        if (p.regulation != null || p.startMinutes != null || p.sectors != null) return false
+        if (hasHypotheticalOpener(low)) return false
+        if (REGULATION_SWITCH_CUE.containsMatchIn(low)) return false
+        if (ANOTHER_SECTOR.containsMatchIn(low)) return false
+        if (Regex("""\d""").containsMatchIn(low)) return false
+        return true
+    }
+
     /**
      * A «?» makes the message a question unless it is a complete plan with a trailing
-     * courtesy legality/FDP ask (gaca_1640 style). Bare «?» on a full plan never applies (R20).
+     * calculation/legality ask, or a pure follow-up calc ask (R20/R21). Bare «?» on a full
+     * plan without a calc ask never applies; «what if» / «e se» stay blocked.
      */
     private fun isDutyQuestionNotCourtesyPlan(low: String, consume: DutyConsumeResult): Boolean {
         if (!low.contains('?')) return false
         val p = consume.parsed
         val fullPlan = p.regulation != null && p.startMinutes != null && p.sectors != null
-        if (fullPlan && isCourtesyLegalityAskOnPlan(low)) return false
+        if (fullPlan && isCourtesyLegalityAskOnPlan(low) && !hasHypotheticalOpener(low)) {
+            return false
+        }
+        if (isPureCourtesyCalcAsk(low, consume)) return false
         return true
     }
 
@@ -2827,6 +2938,9 @@ object AletheiaOfflineNativeGuards {
      */
     internal fun priorUnusedRequiresStrictRules(message: String): Boolean {
         val low = normalizedParameterText(message)
+        // R21: pure calc/limit follow-ups («Max FDP?», «Qual è il massimo?») are soft —
+        // they must not keep a complete plan non-confirmable.
+        if (isPureCourtesyCalcAsk(low, consumeDutyMessage(message))) return false
         if (hasBlockingDutyFactorCue(message)) return true
         if (parseDutyInput(low).unassignedQuantities.isNotEmpty()) return true
         if (hasFtlSchemeOrDutyFields(low)) return true
@@ -3174,7 +3288,8 @@ object AletheiaOfflineNativeGuards {
             parsed.unassignedQuantities.isNotEmpty() || hasUnconsumedQuantity(low, parsed)
 
         // R16-1/2/6: leftover detection uses the number-word surface so «four»/«to» are consumed.
-        var residue = surface
+        // R21: strip a consumed leading «no / no scusa / …» so it is not leftover content.
+        var residue = normalizeDutySurface(stripConsumedRejectOpener(text))
         residue = ANOTHER_SECTOR.replace(residue, " ")
         residue = AMBIGUOUS_ANCORA_SOLO_SECTOR.replace(residue, " ")
         for (phrase in DUTY_VOCAB_PHRASES) {
@@ -3973,7 +4088,8 @@ object AletheiaOfflineNativeGuards {
             """actually|scusa|anzi|realt[aà]|sorry|wrong|aspetta|wait|instead|invece|""" +
             """posso|fare|faccio|fai|aggiungere|add|do|doing|can|could|would|should|i|im|whats|were|dont|""" +
             """what|qual|quale|il|la|lo|le|lfdp|""" +
-            """how|long|quanto|tempo|still|need|needed|manca|please|pls|kindly|per|a|an|the|of|""" +
+            // R21: longest/shortest duty asks; leading «no» only stripped via reject-opener helper.
+            """how|long|longest|shortest|quanto|tempo|still|need|needed|manca|please|pls|kindly|per|a|an|the|of|""" +
             """è|e'|se|mi|me|also|anche|solo|sola|only|base|reference|riferimento|""" +
             // R18-8: serale / può / durare / ho on complete Q-form plans.
             """serale|pu[oò]|puo|durare|ho|hai|ha|""" +
