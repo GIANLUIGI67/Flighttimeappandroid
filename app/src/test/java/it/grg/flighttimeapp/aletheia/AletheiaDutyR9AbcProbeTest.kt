@@ -53,7 +53,8 @@ class AletheiaDutyR9AbcProbeTest {
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val cases = listOf(
-            "fumo in cabina e siamo in standby" to "standby",
+            // R35: live cabin smoke wipes pending — use holdover mix to keep factor survival.
+            "holdover time for type II e siamo in standby" to "standby",
             "third pilot on board, what is the capital of France?" to "pilot",
             "limite vento al traverso e riserva aeroportuale" to "riserva"
         )

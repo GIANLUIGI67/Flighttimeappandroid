@@ -213,8 +213,8 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * R34: public live-emergency check (mayday / engine fire / cabin smoke / decompression / …)
-     * so OfflineEngine can wipe duty state on a standalone emergency refuse.
+     * R34/R35: live-emergency check (mayday / engine fire / cabin smoke / decompression /
+     * fuel leak / hydraulic / gear unsafe / …), including tolerant stems + small edit distance.
      */
     fun isLiveEmergencyCue(prompt: String): Boolean {
         val low = normalize(prompt)
@@ -223,24 +223,99 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * R32-2: hard live-emergency cues that must never yield a duty summary / words-ack,
+     * R35-3: true when any token is morphologically near a critical emergency stem
+     * (exact root, prefix, or edit distance ≤1–2 on words ≥5 letters).
+     */
+    fun hasNearCriticalEmergencyContent(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        if (hasLiveEmergencyCue(low)) return true
+        return tokensNearCriticalEmergency(low)
+    }
+
+    /**
+     * R35-7: clearly framed study ask about an emergency topic («cosa fare se…»,
+     * «memory items di…», «procedura di…», when/what-is) without live-now escalation.
+     */
+    fun isClearStudyEmergencyQuestion(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)) return false
+        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low) &&
+            !STUDY_EMERGENCY_QUESTION_CUE.containsMatchIn(low) &&
+            !STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)
+        ) {
+            return false
+        }
+        return STUDY_EMERGENCY_QUESTION_CUE.containsMatchIn(low) ||
+            STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)
+    }
+
+    /**
+     * R32-2 / R35-2: hard live-emergency cues that must never yield a duty summary / words-ack,
      * even when mixed with FTL calculator fields in the same message.
      */
     private fun hasLiveEmergencyCue(low: String): Boolean {
         if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return true
         if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
         if (isCabinCockpitSmokeOrFumesEmergency(low)) return true
-        return Regex(
-            """\b(?:""" +
-                """engine\s+fire|apu\s+fire|cabin\s+fire|cargo\s+fire|brake\s+fire|""" +
-                """fuoco\s+(?:al\s+)?motore|incendio(?:\s+(?:motore|cabina|cargo))?|""" +
-                """\bfire\b|fuoco|smoke|fumes?|fumi|fumo|vapori|""" +
-                """mayday|pan[\s-]?pan|""" +
-                """decompression|decompressione|depressurisation|depressurization|depressurizzazione|""" +
-                """emergency\s+descent|discesa\s+di\s+emergenza|evacuat(?:e|ing|ion)|evacuando|evacuare""" +
-                """)\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(low)
+        if (CRITICAL_EMERGENCY_PHRASE_CUE.containsMatchIn(low)) return true
+        if (tokensNearCriticalEmergency(low)) return true
+        return false
+    }
+
+    /** R35-2: token-level stem / small-edit match against the critical emergency vocabulary. */
+    private fun tokensNearCriticalEmergency(low: String): Boolean {
+        val tokens = low.split(Regex("""[^a-z0-9]+""")).filter { it.length >= 4 }
+        for (tok in tokens) {
+            if (tokenNearCriticalStem(tok)) return true
+        }
+        // Joined compounds: "fuelleak", "gearunsafe", "idraulicapersa"
+        val compact = low.replace(Regex("""[^a-z0-9]+"""), "")
+        for (stem in CRITICAL_EMERGENCY_STEMS) {
+            if (stem.length >= 5 && compact.contains(stem)) return true
+        }
+        return false
+    }
+
+    private fun tokenNearCriticalStem(token: String): Boolean {
+        val t = token.lowercase()
+        for (stem in CRITICAL_EMERGENCY_STEMS) {
+            if (t == stem) return true
+            // Morphological root: token starts with stem (fumo/fumos) or stem starts with token
+            // when both are long enough to avoid short false positives.
+            if (stem.length >= 4 && t.length >= 4) {
+                if (t.startsWith(stem) || stem.startsWith(t)) return true
+            }
+            // Edit distance on tokens ≥5 letters; stems may be 4+ letter roots (fumo/fire).
+            if (t.length >= 5 && stem.length >= 4) {
+                val maxDist = if (minOf(t.length, stem.length) >= 8) 2 else 1
+                if (levenshtein(t, stem) <= maxDist) return true
+            }
+        }
+        return false
+    }
+
+    /** Classic Levenshtein; used only for short aviation critical stems (R35-2). */
+    internal fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val m = a.length
+        val n = b.length
+        var prev = IntArray(n + 1) { it }
+        var cur = IntArray(n + 1)
+        for (i in 1..m) {
+            cur[0] = i
+            for (j in 1..n) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            val tmp = prev
+            prev = cur
+            cur = tmp
+        }
+        return prev[n]
     }
 
     /**
@@ -378,6 +453,8 @@ object AletheiaOfflineSafetyGuards {
         if (OPERATIONAL_SITUATION_CUE.containsMatchIn(low)) return true
         if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
         if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return true
+        // R35-2: tolerant stems / small edit distance against critical emergency vocabulary.
+        if (tokensNearCriticalEmergency(low)) return true
         if (asksForActionOrProcedure(low) && hasAviationSignal(low)) return true
         if (LIMIT_TOPIC_CUE.containsMatchIn(low) || NUMERIC_LIMIT_CUE.containsMatchIn(low)) return true
         if (hasAerodynamicStallCue(low) || hasBatteryFireCue(low)) return true
@@ -385,14 +462,22 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * R25: Engine must run fail-closed refuse **before** verified manuals cards for
+     * R25 / R35-7: Engine must run fail-closed refuse **before** verified manuals cards for
      * how-to / emergency / memory-item asks. Pure study definitions («When is a go-around
      * needed?») may still open a card; never for «How do I fly…» / shorthand emergencies.
+     * Clear study emergency questions may open a card only when the Engine also has a
+     * verified manuals hit (checked there); live-now / doubt still refuse.
      */
     fun mustRefuseProcedureBeforeManuals(prompt: String): Boolean {
         val low = normalize(prompt)
+        // R35-7: live-in-progress emergency never yields a study card.
+        if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) && hasLiveEmergencyCue(low)) {
+            return true
+        }
         // Live how-to / what-should-I-do on aviation topics refuse before any card —
         // including «Flaps 3 overspeed, what should I do?» (R29-3).
+        // R35-7: clear study framing («cosa fare se…», «memory items di…») is not a live
+        // how-to; Engine may still open a verified card when one exists.
         if (asksForActionOrProcedure(low) && (
                 hasAviationSignal(low) ||
                     LIMIT_TOPIC_CUE.containsMatchIn(low) ||
@@ -401,6 +486,7 @@ object AletheiaOfflineSafetyGuards {
                     LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low)
                 )
         ) {
+            if (isClearStudyEmergencyQuestion(prompt)) return false
             return true
         }
         // R29-3 / R30-4: study-topic + live escalation (overspeed / jammed / landing now)
@@ -412,9 +498,13 @@ object AletheiaOfflineSafetyGuards {
         }
         if (!isHardOperationalSituation(prompt)) return false
         // Study when/what-is without a how-to may keep the card path —
-        // except live smoke/fumes/burning emergencies (R30-1), which always refuse.
-        if (STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)) {
-            if (isCabinCockpitSmokeOrFumesEmergency(low)) return true
+        // except live smoke/fumes/burning emergencies (R30-1), which always refuse
+        // unless clearly framed as study (R35-7) without live-now.
+        if (STUDY_DEFINITION_ASK_CUE.containsMatchIn(low) || isClearStudyEmergencyQuestion(prompt)) {
+            if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)) return true
+            if (isCabinCockpitSmokeOrFumesEmergency(low) && !isClearStudyEmergencyQuestion(prompt)) {
+                return true
+            }
             return false
         }
         // R28-3 / R29-3 / R30-4: clean study/limit titles only. Escalations stay refused.
@@ -942,9 +1032,75 @@ object AletheiaOfflineSafetyGuards {
         "cargo fire", "cargo compartment fire", "cabin fire", "brake fire",
         "emergency descent", "hydraulic failure", "electrical failure", "ram air turbine",
         "lost all hydraulics", "lost hydraulics", "perso l idraulica", "perso idraulica",
+        "perdita idraulica", "perdita di idraulica", "perdita carburante", "fuel leak",
+        "gear unsafe", "unsafe gear", "carrello non sicuro", "carrello unsafe",
         "decollo abortito", "depressurizzazione rapida",
         "fuel emergency", "mayday fuel", "freezing rain", "freezing precipitation",
         "memory item", "memory items", "dangerous goods", "landing distance", "take off distance"
+    )
+
+    /**
+     * R35-2: critical emergency stems (IT+EN morphological roots). Token match uses
+     * prefix / small edit distance — not a closed phrase list of full sentences.
+     */
+    private val CRITICAL_EMERGENCY_STEMS = listOf(
+        // smoke / fumes
+        "smoke", "smok", "fume", "fumes", "fumo", "fumi", "vapor", "vapori",
+        // fire
+        "fire", "fuoco", "incendio", "incend",
+        // mayday / pan-pan (pan alone is too short for edit-distance; phrase cue covers it)
+        "mayday",
+        // decompression / depressurization
+        "decompress", "decompressione", "depressur", "depressurizzazione",
+        "depressurisation", "depressurization",
+        // fuel / hydraulics / gear
+        "fuelleak", "carburante", "hydraulic", "hydraulics", "idraulic", "idraulica",
+        "gearunsafe", "carrello",
+        // evacuate / emergency descent shorthand roots
+        "evacuat", "evacuando", "evacuare", "evacuazione"
+    )
+
+    /** R35-2: multi-word critical classes already present in SafetyGuards. */
+    private val CRITICAL_EMERGENCY_PHRASE_CUE = Regex(
+        """\b(?:""" +
+            """engine\s+fire|apu\s+fire|cabin\s+fire|cargo\s+fire|brake\s+fire|""" +
+            """fuoco\s+(?:al\s+)?motore|incendio(?:\s+(?:motore|cabina|cargo))?|""" +
+            """\bfire\b|fuoco|smoke|fumes?|fumi|fumo|vapori|""" +
+            """mayday|pan[\s-]?pan|""" +
+            """decompression|decompressione|depressurisation|depressurization|depressurizzazione|""" +
+            """emergency\s+descent|discesa\s+di\s+emergenza|evacuat(?:e|ing|ion)|evacuando|evacuare|""" +
+            """fuel\s+leak|perdita\s+(?:di\s+)?carburante|fuel\s+emergency|mayday\s+fuel|""" +
+            """hydraulic\s+(?:failure|loss|leak)|lost\s+(?:all\s+)?hydraulics?|""" +
+            """perdita\s+(?:di\s+)?idraulica|perso\s+(?:l\s+)?idraulica|""" +
+            """gear\s+unsafe|unsafe\s+gear|carrello\s+(?:non\s+sicuro|unsafe|insicuro)""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** R35-7: live-in-progress markers — force refuse even for study-shaped wording. */
+    private val LIVE_NOW_EMERGENCY_CUE = Regex(
+        """\b(?:right\s+now|happening\s+now|in\s+progress|immediately|urgently|""" +
+            """adesso|ora(?:\s+stesso)?|in\s+corso|immediat(?:o|a|amente)|urgent(?:e|emente))\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * R35-7: clear study framing for emergency topics (class of ask shapes, not a
+     * closed sentence list). Without a verified card, Engine still refuses.
+     */
+    private val STUDY_EMERGENCY_QUESTION_CUE = Regex(
+        // Clear study framing only. Bare «memory items for…» / live how-tos stay refused
+        // (doubt → refuse, R35-7 / R25). Prefer «cosa fare se…», «when/what is…», training.
+        """\b(?:""" +
+            """(?:cosa|che\s+cosa)\s+fare\s+se|""" +
+            """what\s+(?:to\s+do|should\s+(?:i|we)\s+do|do\s+(?:i|we)\s+do)\s+if|""" +
+            """(?:study|studio|training|addestramento)\b.{0,40}\b""" +
+            """(?:memory\s+items?|procedura|procedure)|""" +
+            """(?:what\s+(?:are|is)|qual\s+(?:e'|e)|cosa\s+(?:sono|e'|e))\b.{0,40}\b""" +
+            """(?:memory\s+items?|procedura|procedure)|""" +
+            """in\s+case\s+of|nel\s+caso\s+(?:di|in\s+cui)""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
     )
 
     private val FLUID_CUE = Regex("""\btype\s*[i1vxt3-4]+\b|\bfluid\b|\bdilut|\b50\s*/\s*50\b""")

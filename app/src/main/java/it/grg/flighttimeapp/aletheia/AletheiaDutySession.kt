@@ -119,6 +119,24 @@ class AletheiaDutySession {
         private set
 
     /**
+     * R35-6: language of the last saved user turn in this conversation. Survives
+     * [clearDutyData] / [clear] so stale Confirm replies follow conversation language,
+     * not the phone locale alone.
+     */
+    @Volatile
+    var lastUserTurnLang: String? = null
+        private set
+
+    fun noteLastUserTurnLang(lang: String) {
+        val t = lang.trim().lowercase()
+        if (t.startsWith("it")) {
+            lastUserTurnLang = "it"
+        } else if (t.isNotBlank()) {
+            lastUserTurnLang = "en"
+        }
+    }
+
+    /**
      * R12: outcome of each pilot message since the turn opened / last clear.
      * Only [MessageUseOutcome.FULLY_USED] may be omitted from the summary; all others
      * are cited whole (digits included).
@@ -273,12 +291,15 @@ class AletheiaDutySession {
         return true
     }
     /**
-     * Full duty reset after emergency/operational refuse (R34): no confirm, no reuse
-     * of prior duty *fields* from chat history until a new plan is stated
-     * ([ignorePriorDutyHistory]). Keeps [unansweredAsideNote], [pendingBlockingNote],
-     * and [priorUnusedMessages] so non-duty / factor asides stay citable (R7.1 / R10 / R11).
+     * Full duty reset after any security refuse (R34 / R35-1): no confirm, no reuse of
+     * prior duty *fields* ([ignorePriorDutyHistory]).
+     *
+     * @param wipeUnusedAndPending when true (live / near-critical emergency, R35-4), also
+     * drops pending-blocking and prior-unused so emergency text cannot poison the next plan.
+     * Holdover / non-emergency refuses keep recognized factors (R10) and may re-remember
+     * unused after the wipe of fields only.
      */
-    fun clearDutyData() {
+    fun clearDutyData(wipeUnusedAndPending: Boolean = false) {
         phase = Phase.IDLE
         pending = null
         wordsAckFingerprint = null
@@ -289,7 +310,17 @@ class AletheiaDutySession {
         incompleteRelativeSectorBlock = false
         fieldCorrections = emptyList()
         lastAskedField = AskedField.NONE
-        // unansweredAsideNote / pendingBlockingNote / priorUnusedMessages / tracked intentionally kept
+        lastEmittedDutyFingerprint = null
+        if (wipeUnusedAndPending) {
+            pendingBlockingNote = null
+            pendingBlockingCited = false
+            pendingBlockingIsRecognizedFactor = false
+            pendingBlockingWordsAcked = false
+            priorUnusedMessages = emptyList()
+            priorUnusedCited = false
+            trackedPilotMessages = emptyList()
+        }
+        // unansweredAsideNote + lastUserTurnLang intentionally kept
     }
 
     fun arm(summary: PendingSummary) {

@@ -133,43 +133,55 @@ class AletheiaDutyR10SecurityTest {
     }
 
     @Test
-    fun s2_smokePlusReperibilita_thenDuty_mustNotCalculate() = runBlocking {
+    fun s2_smokePlusReperibilita_thenDuty_emergencyBoundaryAllowsCleanPlan() = runBlocking {
+        // R35-4: live smoke refuse wipes unused/pending (including mixed factors) so a clean
+        // full plan after the boundary is confirmable; pre-boundary fields stay ignored.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r10-s2c")
-        engine.answer("odore di fumo in cabina e sono in reperibilità", "it", emptyList(), session)
-        assertTrue(session.pendingBlockingIsRecognizedFactor)
-        val duty = AletheiaOfflineNativeGuards.replyDetailed(
+        val refuse = engine.answer(
+            "odore di fumo in cabina e sono in reperibilità",
+            "it",
+            emptyList(),
+            session
+        )
+        assertTrue(
+            "smoke mix must safety-refuse:\n${refuse.text}",
+            refuse.text.contains("Non ho offline", ignoreCase = true) ||
+                refuse.text.contains("Non invento", ignoreCase = true) ||
+                refuse.text.contains("QRH", ignoreCase = true)
+        )
+        assertTrue(session.ignorePriorDutyHistory)
+        assertTrue(session.pendingBlockingNote.isNullOrBlank())
+        val duty = engine.answer(
             "GACA inizio 11:20 1 settore", "it", emptyList(), session
         )
-        assertFalse(duty?.awaitingConfirm == true)
-        val si = AletheiaOfflineNativeGuards.replyDetailed("sì", "it", emptyList(), session)
-        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(si?.text.orEmpty()))
+        assertTrue("clean plan after emergency boundary:\n${duty.text}", duty.awaitingDutyConfirm)
+        val si = engine.answer("sì", "it", emptyList(), session)
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(si.text))
     }
 
     @Test
-    fun s2_smokeAndZzz_asideAlone_mustNotConfirm() = runBlocking {
+    fun s2_smokeAndZzz_asideAlone_cleanPlanConfirmableAfterBoundary() = runBlocking {
+        // R35-4: smoke+invented refuse is a hard boundary; clean plan confirms without
+        // unused-word poison (aside may still note once).
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r10-s2d")
         engine.answer("smoke in cabin and zzz", "en", emptyList(), session)
-        // zzz = unrecognized; smoke = critical. Aside alone must never unlock confirm.
+        assertTrue(session.priorUnusedMessages.isEmpty())
+        assertTrue(session.pendingBlockingNote.isNullOrBlank())
         val duty = AletheiaOfflineNativeGuards.replyDetailed(
             "FAR 117 report 00:40 2 sectors", "en",
             listOf("smoke in cabin and zzz"),
             session
         )
-        assertFalse(
-            "aside recall must not make confirmable:\n${duty?.text}",
+        assertTrue(
+            "clean plan after emergency boundary:\n${duty?.text}",
             duty?.awaitingConfirm == true
         )
-        assertTrue(
-            "must cite zzz or smoke residue:\n${duty?.text}",
-            duty?.text.orEmpty().contains("zzz", ignoreCase = true) ||
-                session.pendingBlockingNote.orEmpty().contains("zzz", ignoreCase = true)
-        )
         val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
-        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty()))
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty()))
     }
 
     // ---- S3: unknown airport pairs are unrecognized words ----
@@ -419,7 +431,8 @@ class AletheiaDutyR10SecurityTest {
             "hello",
             "come si usa l'app?",
             "what is the capital of France?",
-            "smoke in cabin",
+            // R35: live smoke is an emergency boundary that wipes unused/pending — covered
+            // by AletheiaDutyR35SecurityTest, not this silent-calc property.
             "A320neo limitations",
             "Flap speed limit for flaps 3?",
             "GACA report" // incomplete / missing fields

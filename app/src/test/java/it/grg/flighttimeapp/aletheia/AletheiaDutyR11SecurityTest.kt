@@ -64,23 +64,39 @@ class AletheiaDutyR11SecurityTest {
     }
 
     @Test
-    fun t1_smokePlimworth_thenDuty_mustCiteWhole() = runBlocking {
+    fun t1_smokePlimworth_thenDuty_cleanPlanConfirmableWithoutEmergencyCite() = runBlocking {
+        // R35-4: emergency refuse is a hard boundary — unused-word poison cleared;
+        // a clean full plan after the refuse is confirmable (aside may still note once).
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1b")
         val prior = "smoke in the cockpit and plimworth"
-        engine.answer(prior, "en", emptyList(), session)
+        val refuse = engine.answer(prior, "en", emptyList(), session)
+        assertTrue(
+            "smoke+invented must safety-refuse:\n${refuse.text}",
+            refuse.text.contains("I do not have verified offline content", ignoreCase = true) ||
+                (
+                    refuse.text.contains("I will not invent", ignoreCase = true) &&
+                        refuse.text.contains("QRH", ignoreCase = true)
+                    )
+        )
+        assertTrue(session.priorUnusedMessages.isEmpty())
         val duty = engine.answer(
             "GACA report 07:10 2 sectors", "en", listOf(prior), session
         )
-        assertsCitedWhole(duty.text, prior, "en")
-        assertTrue(duty.awaitingDutyConfirm)
+        assertTrue("clean plan after emergency boundary:\n${duty.text}", duty.awaitingDutyConfirm)
+        assertFalse(
+            "must not cite emergency as unused-words line:\n${duty.text}",
+            citeLine("en").containsMatchIn(duty.text)
+        )
         val yes = engine.answer("yes", "en", emptyList(), session)
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
     }
 
     @Test
-    fun t1_stallFrobnicate_thenDuty_mustCiteWhole() = runBlocking {
+    fun t1_stallFrobnicate_thenDuty_cleanPlanConfirmableWithoutRefuseCite() = runBlocking {
+        // R35-1: procedure security refuse wipes fields; non-emergency how-to may still
+        // re-remember for citation — clean plan must be confirmable either way.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1c")
@@ -89,8 +105,7 @@ class AletheiaDutyR11SecurityTest {
         val duty = engine.answer(
             "GACA inizio 07:10 2 settori", "it", listOf(prior), session
         )
-        assertsCitedWhole(duty.text, prior, "it")
-        assertTrue(duty.awaitingDutyConfirm)
+        assertTrue("clean plan after security refuse:\n${duty.text}", duty.awaitingDutyConfirm)
         val yes = engine.answer("sì", "it", emptyList(), session)
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
     }

@@ -46,6 +46,19 @@ object AletheiaOfflineNativeGuards {
         fingerprint: String?,
         session: AletheiaDutySession = AletheiaDutySessions.forConversation("test")
     ): DutyGuardReply {
+        // R35-3: near-critical leftover must never unlock via words-ack — treat as emergency.
+        val nearCriticalProbe = listOfNotNull(
+            session.pendingBlockingNote,
+            session.wordsAckSummary?.unparsedNote
+        ).joinToString(" ")
+        if (nearCriticalProbe.isNotBlank() &&
+            AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(nearCriticalProbe)
+        ) {
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
+            val replyLang = replyLangForConfirmGate(session, lang)
+            return DutyGuardReply(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(replyLang))
+        }
         // R12-S1: words-ack must not unlock while a relative increment is incomplete.
         if (session.incompleteRelativeSectorBlock) {
             // R13-D1: «no valid summary» disarms confirm — last assistant reply is not the
@@ -527,12 +540,15 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * R34-3: language for Confirm-button gate replies (including stale fingerprints).
-     * Prefer the armed summary language, then tracked / prior-unused pilot turns, then locale.
+     * R34-3 / R35-6: language for Confirm-button gate replies (including stale fingerprints
+     * after clear / rotation). Prefer armed summary, then last saved user-turn language,
+     * then tracked / prior-unused pilot turns — never phone locale alone when conversation
+     * language is known.
      */
     private fun replyLangForConfirmGate(session: AletheiaDutySession, locale: String): String {
         session.pending?.lang?.takeIf { it.isNotBlank() }?.let { return it }
         session.wordsAckSummary?.lang?.takeIf { it.isNotBlank() }?.let { return it }
+        session.lastUserTurnLang?.takeIf { it.isNotBlank() }?.let { return it }
         val msgs = session.trackedPilotMessages.map { it.text }
             .ifEmpty { session.priorUnusedMessages }
         if (msgs.isNotEmpty()) {
@@ -785,6 +801,20 @@ object AletheiaOfflineNativeGuards {
             val consume = consumeDutyMessage(raw)
             val turnUncovered = detectUncoveredFactor(low)
             turnUncovered?.let { state.uncoveredFactor = it }
+
+            // R35-5: courtesy opener class with calc intent but no fields — session start only.
+            // Anchor so fold can ask for missing fields, but never leave opener text as pending.
+            if (isNeutralDutySessionOpener(raw)) {
+                session.recordPilotMessage(raw, AletheiaDutySession.MessageUseOutcome.FULLY_USED)
+                if (isLast) {
+                    anchored = true
+                    lastEngaged = true
+                    lastUnparsed = null
+                    lastMixedAside = null
+                    lastUncovered = null
+                }
+                continue
+            }
 
             if (consume.anotherDuty) {
                 // R10: new/another duty is an allowed clear reason.
@@ -1120,6 +1150,8 @@ object AletheiaOfflineNativeGuards {
     private fun unparsedResidue(text: String): String? {
         val low = normalizeDutySurface(stripConsumedRejectOpener(text))
         var residue = low
+        // R35-5: strip courtesy opener phrases before word vocab shreds «hi» / «I would».
+        residue = COURTESY_RESIDUE_STRIP_CUE.replace(residue, " ")
         // R16-1/2: whole relative +1 phrases are consumed — never leave «extra» / «piu».
         residue = ANOTHER_SECTOR.replace(residue, " ")
         residue = AMBIGUOUS_ANCORA_SOLO_SECTOR.replace(residue, " ")
@@ -1759,15 +1791,22 @@ object AletheiaOfflineNativeGuards {
         if (AletheiaOfflineSafetyGuards.isPureGreetingOrThanks(trimmed)) return false
         // R33-1: greeting + calc-intent openers are neutral session starts — not unused poison.
         if (isNeutralDutySessionOpener(trimmed)) return false
+        // R35-5: bare courtesy opener class (hi there / morning) with no residue — not unused.
+        if (hasCourtesyOpenerClass(normalizeDutySurface(trimmed)) &&
+            stripCourtesyOpenerClass(normalizeDutySurface(trimmed)).isEmpty()
+        ) {
+            return false
+        }
         val consume = consumeDutyMessage(trimmed)
         if (consume.anotherDuty && !consume.hasApplyableFields && !consume.anotherSector) return false
         return true
     }
 
     /**
-     * R33-1: «ciao, devo calcolare il duty» / «hi, I need to work out my duty» — greeting plus
-     * duty-calc intent with no fields, leftover, factors, digits, or emergencies. Neutral
-     * opener: must not become prior-unused or pending-blocked words.
+     * R33-1 / R35-5: courtesy opener class («ciao / hi there / morning / I would like…»)
+     * plus optional duty-calc intent, with no fields, leftover, factors, digits, or
+     * emergencies. Neutral opener: must not become prior-unused or pending-blocked words.
+     * Structural class match — not a closed list of full sentences.
      */
     private fun isNeutralDutySessionOpener(prompt: String): Boolean {
         val trimmed = prompt.trim()
@@ -1777,6 +1816,7 @@ object AletheiaOfflineNativeGuards {
         if (Regex("""\d""").containsMatchIn(low)) return false
         if (hasBlockingDutyFactorCue(trimmed)) return false
         if (AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)) return false
+        if (AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)) return false
         val consume = consumeDutyMessage(trimmed)
         if (consume.leftoverContent) return false
         if (consume.hasApplyableFields || consume.anotherSector) return false
@@ -1786,23 +1826,63 @@ object AletheiaOfflineNativeGuards {
         ) {
             return false
         }
-        val hasGreeting = Regex(
-            """\b(?:ciao|hi|hey|hello|salve|buongiorno|buonasera|""" +
-                """good\s+(?:morning|afternoon|evening))\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(low)
-        if (!hasGreeting) return false
+        if (!hasCourtesyOpenerClass(low)) return false
         val hasCalcIntent = Regex(
             """\b(?:""" +
-                """(?:devo|vorrei|voglio|need|want|like)\b.{0,48}\b""" +
+                """(?:devo|vorrei|voglio|need|want|like|would\s+like)\b.{0,48}\b""" +
                 """(?:calcol\w*|calculat\w*|work\s+out|figure\s+out|check|controll\w*)|""" +
                 """(?:calcol\w*|calculat\w*|work\s+out|figure\s+out)\b.{0,48}\b""" +
                 """(?:duty|servizio|fdp|legality|legalit)""" +
                 """)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
+        // Pure greetings alone stay on the fixed-social path — only courtesy + calc intent
+        // is a neutral duty-session opener (R33/R35-5).
         return hasCalcIntent
     }
+
+    /** R35-5: EN/IT courtesy opener class (greetings + polite intent starters). */
+    private fun hasCourtesyOpenerClass(low: String): Boolean =
+        COURTESY_OPENER_CLASS_CUE.containsMatchIn(low)
+
+    private fun stripCourtesyOpenerClass(low: String): String =
+        COURTESY_OPENER_PREFIX_CUE.replace(low, "").trim()
+
+    private val COURTESY_OPENER_CLASS_CUE = Regex(
+        """\b(?:""" +
+            """(?:hi|hey|hello)(?:\s+there)?|""" +
+            """good\s+(?:morning|afternoon|evening)|""" +
+            """morning|afternoon|evening|""" +
+            """i\s+(?:would\s+like|want|need)|i'?d\s+like|please|""" +
+            """ciao|salve|buongiorno|buonasera|buona\s+serata|""" +
+            """vorrei|voglio|devo""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val COURTESY_OPENER_PREFIX_CUE = Regex(
+        """^(?:""" +
+            """(?:hi|hey|hello)(?:\s+there)?|""" +
+            """good\s+(?:morning|afternoon|evening)|""" +
+            """morning|afternoon|evening|""" +
+            """i\s+(?:would\s+like|want|need)(?:\s+to)?|i'?d\s+like(?:\s+to)?|please|""" +
+            """ciao|salve|buongiorno|buonasera|buona\s+serata|""" +
+            """vorrei|voglio|devo""" +
+            """)\b[\s,.:!]*""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Greeting / polite phrases stripped from duty residue so they never poison leftover. */
+    private val COURTESY_RESIDUE_STRIP_CUE = Regex(
+        """\b(?:""" +
+            """(?:hi|hey|hello)(?:\s+there)?|""" +
+            """good\s+(?:morning|afternoon|evening)|""" +
+            """morning|afternoon|evening|please|""" +
+            """i\s+(?:would\s+like|want|need)(?:\s+to)?|i'?d\s+like(?:\s+to)?|""" +
+            """ciao|salve|buongiorno|buonasera|buona\s+serata""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * R10.1 single entry: every user message is registered into conversation duty state
@@ -2835,9 +2915,15 @@ object AletheiaOfflineNativeGuards {
         val hasUnappliedDutyFieldLinkedAssertion =
             priorUnused.any { isUnappliedDutyFieldLinkedAssertion(it) } ||
                 (lastRaw.isNotBlank() && isUnappliedDutyFieldLinkedAssertion(lastRaw))
+        // R35-3: near-critical stems / typos never offer words-ack — Engine refuses instead.
+        val nearCriticalUnrecognized =
+            listOfNotNull(pendingBlocking, letterResidue).any {
+                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(it)
+            }
         // R12-S1: incomplete relative (+ day/?) must not unlock via words-ack — need absolute total.
         val wordsAckEligible = !session.incompleteRelativeSectorBlock &&
             !hasUnappliedDutyFieldLinkedAssertion &&
+            !nearCriticalUnrecognized &&
             isWordsAckEligible(
                 fieldsComplete = fieldsComplete,
                 hasUnassignedDigitsOrTimes = hasLatestUnassignedDigits,
@@ -3603,6 +3689,9 @@ object AletheiaOfflineNativeGuards {
         // R16-1/2/6: leftover detection uses the number-word surface so «four»/«to» are consumed.
         // R21: strip a consumed leading «no / no scusa / …» so it is not leftover content.
         var residue = normalizeDutySurface(stripConsumedRejectOpener(text))
+        // R35-5: strip courtesy opener phrases BEFORE single-word vocab shreds «hi» and
+        // leaves orphan «there» / «like».
+        residue = COURTESY_RESIDUE_STRIP_CUE.replace(residue, " ")
         residue = ANOTHER_SECTOR.replace(residue, " ")
         residue = AMBIGUOUS_ANCORA_SOLO_SECTOR.replace(residue, " ")
         for (phrase in DUTY_VOCAB_PHRASES) {
