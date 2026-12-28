@@ -279,6 +279,18 @@ object AletheiaOfflineNativeGuards {
         // rememberPendingBlocking merges idempotently).
         ingestMessageDutyFactors(trimmed, session)
 
+        // R30-1: cabin/cockpit smoke & fumes emergencies leave the duty calculator —
+        // Engine/SafetyGuards own the fixed operational refuse (and confirm is already disarmed).
+        if (AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed) &&
+            Regex(
+                """\b(?:smoke|fumes?|fumi|fumo|vapori|burning\s+smell|odore\s+di\s+(?:bruciato|fumo|fumi)|bruciato)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+        ) {
+            session.disarmConfirm()
+            return null
+        }
+
         // "si ma parto alle 7" is not a confirm: treat the remainder as a new duty turn.
         val dirtyRemainder = dirtyConfirmRemainder(low)
         // R7.7: "riscrivo:" / "rewrite:" before duty data must not block as unrecognized.
@@ -3604,10 +3616,13 @@ object AletheiaOfflineNativeGuards {
             get() = currentMinutes?.let { it / 60 to it % 60 }
     }
 
+    // R30-3: rpt / presentaz / riporto are report-time abbreviations pilots routinely type.
     private val DUTY_START_LABEL =
-        """(?:duty(?:\s+(?:start|starts|started))?|report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|servizio|ora\s+di\s+presentazione|presentazione|presentation)"""
+        """(?:duty(?:\s+(?:start|starts|started))?|report(?:ing)?|\brpt\b|riporto|presentaz(?:ione)?|""" +
+            """start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|servizio|ora\s+di\s+presentazione|presentation)"""
     private val DUTY_EXPLICIT_START_LABEL =
-        """(?:report(?:ing)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|ora\s+di\s+presentazione|presentazione|presentation)"""
+        """(?:report(?:ing)?|\brpt\b|riporto|presentaz(?:ione)?|start(?:ed|s)?|inizio(?:\s+servizio)?|iniziat[oa]|""" +
+            """ora\s+di\s+presentazione|presentation)"""
     // Italian: "ora 11:00" = current time; "ora locale" / "ora di presentazione" are NOT now.
     // No digit lookahead — matching runs on the text *before* the clock token.
     private val DUTY_NOW_LABEL =
@@ -3623,8 +3638,9 @@ object AletheiaOfflineNativeGuards {
         """\s*(?:(?:time|at|alle|is|was|ore|will|be|changed|to|now|è|e)\s+)*[:=]?\s*"""
     /** Report-clock cue for intent/routing: "report time" / "report at", not "report on …". */
     private val REPORT_CLOCK_CUE = """report(?:ing)?\s*(?:time|at)"""
+    // R30-3: local / locali / loc / LT attach to the clock — not unused words.
     private val DUTY_QUANTITY = Regex(
-        """(?<![\w./+%\-])(?<!\d:)[+\-]?\s*\d[\w.:/+%\-]*(?:,\d+)?(?:\s*(?:[/+:\-]|\bto(?=\s*\d)|\ba(?=\s*\d))\s*[+\-]?\d[\w.:/+%\-]*)*(?:\s+(?:[ap]\.?m\.?(?:/[ap]\.?m\.?)?|(?:utc|gmt)(?:[+\-]\d+(?::\d+)?)?|local[e]?|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|ore|minutes?|minuti|h)\b\.?|\s*\([^()]*\))*"""
+        """(?<![\w./+%\-])(?<!\d:)[+\-]?\s*\d[\w.:/+%\-]*(?:,\d+)?(?:\s*(?:[/+:\-]|\bto(?=\s*\d)|\ba(?=\s*\d))\s*[+\-]?\d[\w.:/+%\-]*)*(?:\s+(?:[ap]\.?m\.?(?:/[ap]\.?m\.?)?|(?:utc|gmt)(?:[+\-]\d+(?::\d+)?)?|local(?:e|i)?|\bloc\b|\blt\b|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|ore|minutes?|minuti|h)\b\.?|\s*\([^()]*\))*"""
     )
     private val DUTY_REGULATIONS = listOf(
         // Do not map bare "FAA" to Part 117 — ask the pilot to name the scheme.
@@ -3635,14 +3651,22 @@ object AletheiaOfflineNativeGuards {
     )
     private val DUTY_FILLER = Regex(
         """\b(?:$DUTY_START_LABEL|$DUTY_NOW_LABEL|$DUTY_SECTOR_LABEL|time|at|alle|is|was|are|ore|""" +
-            """total|totale|totali|totatl|actually|scusa|anzi|realta|realtà|changed|to|in|and|e|or|o|oppure|local|locale|duty)\b"""
+            """total|totale|totali|totatl|actually|scusa|anzi|realta|realtà|changed|to|in|and|e|or|o|oppure|""" +
+            """local(?:e|i)?|loc|lt|duty)\b"""
     )
     /** Whole-message confirm only — any extra content is a dirty confirm (new summary). */
+    /**
+     * R30-2: whole-message natural confirmations only — no numbers, schemes, negations,
+     * or operational words (those stay dirty / pending).
+     */
     private val PURE_CONFIRM = Regex(
-        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confermo|confermare|va\s+bene|sure|yep|yup|""" +
-            """yes\s+please|ok\s+please|s[iì]\s+grazie|ok\s+grazie|yes\s+thanks|""" +
-            """perfetto|perfect|perfect\s*,?\s*go\s+ahead|go\s+ahead|""" +
-            """d['']?accordo|procedi|vai|that'?s\s+right|looks\s+good|all\s+good)[.!]*$""",
+        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confirmed|confermo|confermato|confermare|""" +
+            """va\s+bene|sure|yep|yup|yes\s+please|ok\s+please|s[iì]\s+grazie|ok\s+grazie|yes\s+thanks|""" +
+            """ok(?:ay)?\s*,?\s*confirmed|confirmed\s*,?\s*ok(?:ay)?|""" +
+            """perfetto|perfect|perfect\s*,?\s*go\s+ahead|go\s+ahead|proceed|procedi|calcola|""" +
+            """d['']?accordo|vai|that'?s\s+right|looks\s+good|all\s+good|""" +
+            """correct(?:\s*,?\s*go\s+ahead)?|esatto(?:\s*,?\s*vai)?|""" +
+            """ok(?:ay)?\s*,?\s*go\s+ahead)[.!]*$""",
         RegexOption.IGNORE_CASE
     )
     /** Whole-message reject of the pending summary. */
@@ -3856,8 +3880,9 @@ object AletheiaOfflineNativeGuards {
         """\b(?:actually\s+)?report(?:ing)?(?:\s+time)?(?:\s+(?:is|changed|to|alle))?\b""" +
             """|\banzi\s+report\b|\binizio(?:\s+alle|\s+servizio)?\b|\breport\s+time\s+changed\b""" +
             """|\bscusa\b.{0,40}\binizio\b""" +
-            // R16-6: presentazione / presentation are report-start labels.
-            """|\bpresentazione(?:\s+(?:alle|è|e|is|at))?\b|\bpresentation(?:\s+(?:at|is|to))?\b"""
+            // R16-6 / R30-3: presentazione / presentaz / rpt / riporto / presentation.
+            """|\bpresentaz(?:ione)?(?:\s+(?:alle|è|e|is|at))?\b|\bpresentation(?:\s+(?:at|is|to))?\b""" +
+            """|\brpt(?:\s+(?:time|at|alle))?\b|\briporto(?:\s+(?:alle|at|is))?\b"""
     )
     private val FRESH_DUTY_ASK = Regex(
         """\b(check|calculate|calcola(?:re)?|controlla(?:re)?|ck|want|voglio|my|mio|mia)\b"""
@@ -4126,6 +4151,8 @@ object AletheiaOfflineNativeGuards {
     private val DUTY_VOCAB_PHRASES = listOf(
         Regex("""\breport\s+time\s+changed\s+to\b"""),
         Regex("""\breport(?:ing)?\s+time\b"""),
+        Regex("""\brpt\s+time\b"""),
+        Regex("""\bora\s+di\s+presentazione\b"""),
         Regex("""\bduty\s*/?\s*report\b"""),
         Regex("""\bflight\s+duty\b"""),
         Regex("""\beasa\s*ftl\b"""),
@@ -4235,13 +4262,15 @@ object AletheiaOfflineNativeGuards {
             """easa|ftl|gaca|gace|faa|far117|far|om-a|oma|part|""" +
             """legality|legalit[aà]|legal|legale|regola|fdp|duty|servizio|regulation|normativa|""" +
             // Field labels
-            """report|reporting|start|started|starts|starting|inizio|iniziat[oa]|""" +
+            """report|reporting|rpt|riporto|presentaz|start|started|starts|starting|inizio|iniziat[oa]|""" +
             """presentation|presentazione|presentarmi|""" +
             """sector|sectors|leg|legs|settore|settori|tratta|tratte|segment|segments|flights|voli|""" +
             """total|totale|totali|totatl|""" +
             // Time words / copulas (not operational factors)
             """now|current|adesso|ora|time|times|at|alle|is|was|are|ore|be|will|""" +
-            """local|locale|lt|changed|to|and|e|or|o|oppure|in|with|con|di|del|della|dei|delle|""" +
+            """local(?:e|i)?|loc|lt|changed|to|and|e|or|o|oppure|in|with|con|di|del|della|dei|delle|""" +
+            // R30-3: harmless conversational openers/fillers around clean duty data
+            """listen|senti|allora|ciao|hi|hey|hello|salve|please|pls|grazie|thanks|""" +
             // Request / ownership verbs + R8.3 courtesy / request category (IT+EN inflections)
             """my|mio|mia|check|checking|calculate|calculating|calcola|calcolare|calcolami|calcola?te|""" +
             """controlla|controllare|controllami|controlli|controllo|""" +
@@ -4376,7 +4405,8 @@ object AletheiaOfflineNativeGuards {
     internal fun dutyClock(value: String): Int? {
         val token = value.trim().replace(Regex("""\.+$"""), "")
         val m = Regex(
-            """^(\d{1,4})(?:[:.](\d{2}))?(?:\s*([ap])\.?m\.?)?(?:\s*(local|locale|utc|gmt|z))?$""",
+            // R30-3: locali / loc / LT are local-time qualifiers, same as local/locale.
+            """^(\d{1,4})(?:[:.](\d{2}))?(?:\s*([ap])\.?m\.?)?(?:\s*(local(?:e|i)?|loc|lt|utc|gmt|z))?$""",
             RegexOption.IGNORE_CASE
         ).matchEntire(token) ?: return null
         val g1 = m.groupValues[1]
@@ -4432,15 +4462,16 @@ object AletheiaOfflineNativeGuards {
             else m.value
         }
         // Detach clock suffixes so "11:15 pm 2" keeps sectors (R7.4).
+        // R30-3: locali / loc / LT also detach as local-time qualifiers.
         low = Regex(
-            """(?i)(\d{1,2}[:.]\d{2}|\d{3,4})\s*(am|pm|a\.m\.|p\.m\.|lt|local|locale|utc|gmt|z)\b"""
+            """(?i)(\d{1,2}[:.]\d{2}|\d{3,4})\s*(am|pm|a\.m\.|p\.m\.|lt|loc|local(?:e|i)?|utc|gmt|z)\b"""
         ).replace(low) { m ->
             val clock = m.groupValues[1]
             val suf = m.groupValues[2].lowercase().replace(".", "")
             when {
                 suf.startsWith("p") -> "$clock pm"
                 suf.startsWith("a") && !suf.startsWith("at") -> "$clock am"
-                suf == "lt" || suf.startsWith("local") -> clock
+                suf == "lt" || suf == "loc" || suf.startsWith("local") -> clock
                 else -> clock // utc/gmt/z → drop (non-local)
             }
         }
@@ -4647,6 +4678,13 @@ object AletheiaOfflineNativeGuards {
             for ((token, _) in bare) {
                 compact = compact.replaceFirst(token, " ")
             }
+            // R30-3: only conversational openers (senti/listen/allora/…) — not the full
+            // duty vocab («also consider» must still leave residue for which-time asks).
+            compact = Regex(
+                """\b(?:listen|senti|allora|ciao|hi|hey|hello|salve|please|pls|""" +
+                    """grazie|thanks|scusa|sorry)\b""",
+                RegexOption.IGNORE_CASE
+            ).replace(compact, " ")
             val hasSectors = sectorsBefore.isNotEmpty() || sectorsAfter.isNotEmpty()
             val hasRegAndSectors = result.regulation != null && hasSectors
             // Single bare clock: compact residue, scheme+sectors, or clock+sectors follow-up

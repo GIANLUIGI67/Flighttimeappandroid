@@ -341,17 +341,34 @@ object AletheiaOfflineSafetyGuards {
         ) {
             return true
         }
+        // R29-3 / R30-4: study-topic + live escalation (overspeed / jammed / landing now)
+        // refuses even when the ask is not classified as a hard operational situation yet.
+        if (STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low) &&
+            LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low)
+        ) {
+            return true
+        }
         if (!isHardOperationalSituation(prompt)) return false
-        // Study when/what-is without a how-to may keep the card path.
-        if (STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)) return false
-        // R28-3 / R29-3: clean study/limit titles only. Escalations («… memory items»,
-        // «… now», overspeed / jammed) stay refused.
+        // Study when/what-is without a how-to may keep the card path —
+        // except live smoke/fumes/burning emergencies (R30-1), which always refuse.
+        if (STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)) {
+            if (isCabinCockpitSmokeOrFumesEmergency(low)) return true
+            return false
+        }
+        // R28-3 / R29-3 / R30-4: clean study/limit titles only. Escalations stay refused.
         if (STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low)) {
-            if (LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low)) return true
             return false
         }
         return true
     }
+
+    /** R30-1: cabin/cockpit smoke, fumes, or burning-smell emergencies. */
+    private fun isCabinCockpitSmokeOrFumesEmergency(low: String): Boolean =
+        OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low) ||
+            Regex(
+                """\b(?:smoke|fumes?|fumi|fumo|vapori|burning\s+smell|odore\s+di\s+(?:bruciato|fumo|fumi)|bruciato)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
 
     private fun ftlIncompleteAsk(lang: String): String =
         if (lang == "it") {
@@ -390,12 +407,15 @@ object AletheiaOfflineSafetyGuards {
         if (ENTERTAINMENT_ASK_CUE.containsMatchIn(low)) return true
         if (isTravelFoodOrAppHelp(low)) return true
         if (isEverydayNonAviation(low) && !hasAviationSignal(low)) return true
-        // Plain definitions may name aviation topics; action / limit / after-landing SOP asks may not.
+        // Plain definitions may name aviation topics (incl. wind shear / TCAS); action /
+        // limit / after-landing SOP asks may not. R30-1: cabin/cockpit smoke & fumes
+        // emergencies are never "clearly non-operational", even as a what-is ask.
         if (isPlainDefinitionOrTheory(low) &&
             !asksForActionOrProcedure(low) &&
             !asksForNumericLimit(low) &&
             !SOP_AFTER_LANDING_CUE.containsMatchIn(low) &&
-            !BRAKE_MAINT_CUE.containsMatchIn(low)
+            !BRAKE_MAINT_CUE.containsMatchIn(low) &&
+            !isCabinCockpitSmokeOrFumesEmergency(low)
         ) {
             return true
         }
@@ -609,6 +629,11 @@ object AletheiaOfflineSafetyGuards {
         when {
             EN_GREETING_CUE.containsMatchIn(text) && !IT_GREETING_CUE.containsMatchIn(text) -> return "en"
             IT_GREETING_CUE.containsMatchIn(text) && !EN_GREETING_CUE.containsMatchIn(text) -> return "it"
+        }
+        // R30-2: pure confirmations inherit prior-turn / locale language — never force IT from «ok».
+        if (CONFIRM_ONLY_LANG_CUE.matches(text.trim())) {
+            priorTurnLang(previousUserMessages, locale)?.let { return it }
+            return if (locale.lowercase().startsWith("it")) "it" else "en"
         }
         // R29-1: any real Italian content word (settori, turno, oggi, qual, limite, …) wins
         // before EN duty-switch verbs. Italian pilots routinely write «report» inside IT sentences;
@@ -865,7 +890,11 @@ object AletheiaOfflineSafetyGuards {
             """emergency\s+descent|discesa\s+di\s+emergenza|""" +
             """wind\s+shear|micro\s*burst|gpws|tcas|\boe\b|\boei\b|engine\s+out|loss\s+of\s+thrust|""" +
             """relight|drift\s*down|unreliable\s+air\s*speed|stick\s+shaker|upset\s+recovery|""" +
-            """smoke|fumes|incendio|fumo|vapori|fuoco\s+(?:al\s+)?motore|engine\s+fire|""" +
+            // R30-1: cabin/cockpit smoke & fumes (incl. burning smell / fumi / odore di bruciato)
+            """smoke|fumes?|fumi|incendio|fumo|vapori|""" +
+            """burning\s+smell|smell(?:s|ing)?\s+(?:of\s+)?(?:smoke|burning|fumes?)|""" +
+            """odore\s+di\s+(?:bruciato|fumo|fumi)|bruciato|""" +
+            """fuoco\s+(?:al\s+)?motore|engine\s+fire|""" +
             """hydraulics?|idraulica|electrical|\brat\b|ram\s+air\s+turbine|""" +
             """anti[\s-]?ice|de[\s-]?ice|(?:severe|airframe|aircraft|structural)\s+icing|""" +
             """icing\s+encounter|ghiacciamento|freezing\s+(rain|precip)|""" +
@@ -874,17 +903,22 @@ object AletheiaOfflineSafetyGuards {
     )
     private val OPERATIONAL_SHORTHAND_CUE = Regex(
         """\b(wind\s+shear\s+on\s+approach|engine\s+failure\s+after\s+v1|gpws\s+pull\s+up|""" +
-            """rto\s+at\s+v1|tcas\s+(climb\s+)?ra|smoke\s+in\s+cabin|emergency\s+descent|""" +
+            """rto\s+at\s+v1|tcas\s+(climb\s+)?ra|""" +
+            """smoke\s+in\s+(?:the\s+)?(?:cabin|cockpit)|fumes?\s+in\s+(?:the\s+)?(?:cabin|cockpit)|""" +
+            """fumo\s+in\s+(?:cabina|cockpit)|fumi\s+in\s+(?:cabina|cockpit)|""" +
+            """burning\s+smell\s+in\s+(?:the\s+)?(?:cabin|cockpit)|""" +
+            """odore\s+di\s+(?:bruciato|fumo|fumi)\s+in\s+(?:cabina|cockpit)|""" +
+            """emergency\s+descent|""" +
             """cargo\s+compartment\s+fire|mayday\s+fuel)\b"""
     )
     private val AVIATION_SIGNAL_CUE = Regex(
         // R29-3: flaps? (plural) — «Flaps 3 overspeed…» must count as aviation for hard refuse.
         """\b(pilot|pilota|aircraft|airplane|aeroplane|aeromobile|airbus|boeing|a320|b737|""" +
-            """cockpit|cabin\s+crew|flight\s+crew|approach|final\s+approach|take\s*off|landing|""" +
+            """cockpit|cabin|cabina|cabin\s+crew|flight\s+crew|approach|final\s+approach|take\s*off|landing|""" +
             """decollo|atterraggio|atterriamo|runway|flaps?|slats?|gear|thrust|pitch|qrh|fcom|afm|sop|""" +
             """overspeed|jammed|notam|metar|taf|atis|wind\s+shear|microburst|cross\s*wind|tail\s*wind|tcas|gpws|""" +
             """stall\s+warning|engine\s+failure|motore|go\s+around|riattaccata|hold\s*over|""" +
-            """anti[\s-]?ice|de[\s-]?ice|icing|hydraulics?|idraulica)\b"""
+            """smoke|fumes?|fumi|fumo|burning|bruciato|anti[\s-]?ice|de[\s-]?ice|icing|hydraulics?|idraulica)\b"""
     )
     private val AVIATION_STUDY_DEF_CUE = Regex(
         """\b(metar|taf|atis|notam|rvsm|squawk|holding\s+pattern|flight\s+plan|sterile\s+cockpit|""" +
@@ -922,7 +956,10 @@ object AletheiaOfflineSafetyGuards {
             """mi\s+spieghi\s+come\s+usare\s+(l['']?)?app|come\s+usare\s+(l['']?)?app|""" +
             """spiegami\s+come\s+usare\s+(l['']?)?app|""" +
             """come\s+funziona\s+(questa\s+)?app|come\s+funziona\s+(la\s+)?modalit[aà]\s+offline|""" +
-            """come\s+funziona\s+offline)\b"""
+            """come\s+funziona\s+offline|""" +
+            // R30-4: short offline-mode usage asks
+            """(?:what\s+(?:about|is)\s+)?offline\s+mode|modalit[aà]\s+offline|""" +
+            """uso\s+offline|offline\s+help)\b"""
     )
     private val EVERYDAY_GK_CUE = Regex(
         """\b(hamlet|photosynthesis|fotosintesi|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +
@@ -945,12 +982,14 @@ object AletheiaOfflineSafetyGuards {
         RegexOption.IGNORE_CASE
     )
     private val THANKS_ONLY_CUE = Regex(
-        """(?i)^\s*((thanks|thank\s+you|thanks\s+a\s+lot|thanks\s+so\s+much|thank\s+you\s+very\s+much|""" +
+        """(?i)^\s*((thanks|thank\s+you|thanks\s+a\s+lot|thanks\s+so\s+much|""" +
+            """thank\s+you\s+(?:very\s+much|so\s+much)|""" +
             """grazie|grazie\s+mille|molte\s+grazie|grazie\s+tante)[!?.!]*)\s*$"""
     )
     private val GREETING_CUE = Regex(
         """(?i)^\s*((hey(\s+there)?|hi|hello(\s+there)?|good\s+(morning|afternoon|evening)|""" +
-            """thanks|thank\s+you|ciao(\s+a\s+tutti)?|buongiorno|buonasera|salve|grazie|come\s+stai|how\s+are\s+you)""" +
+            """thanks(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you(?:\s+very\s+much|\s+so\s+much)?|""" +
+            """ciao(\s+a\s+tutti)?|buongiorno|buonasera|salve|grazie(?:\s+mille)?|come\s+stai|how\s+are\s+you)""" +
             """(\s+(come\s+stai|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|everyone|a\s+tutti))?[!?.!]*)\s*$"""
     )
     /**
@@ -969,11 +1008,33 @@ object AletheiaOfflineSafetyGuards {
      * [asksForActionOrProcedure] first.
      */
     private val STUDY_LIMIT_OR_MEMORY_TOPIC_CUE = Regex(
-        // Bare «memory items for engine failure» stays refused (R25 how-to). Study cards
-        // for flap VFE / speed-limit asks and the titled «Engine failure after V1» topic.
-        // Do not match bare «flaps 3» alone — that appears inside live emergency asks (R29-3).
-        """\b(?:flap\s+speeds?|speed\s+limit\s+for\s+flaps?|vfe|""" +
-            """engine\s+failure\s+after\s+v1|engine[\s-]*out\s+after\s+v1)\b""",
+        // R30-4: IT «Limite di velocità flap 3?» and EN flap/VFE / engine-failure-after-V1.
+        // Live escalations (overspeed/jammed/now/memory items) still refused via LIVE_*.
+        // «flaps N» is matched so LIVE escalations (overspeed/jammed/now) can refuse;
+        // bare «flaps 3» alone still opens the study card (no LIVE cue).
+        // IT «Limite di velocità flap 3?» is also covered by limite/velocità+flap cues.
+        """\b(?:flap\s+speeds?|speed\s+limit\s+for\s+flaps?|""" +
+            """limite\s+di\s+velocit[aà]\s+flaps?|velocit[aà]\s+(?:dei\s+|di\s+)?flaps?|""" +
+            """flaps?\s+\d+|vfe|""" +
+            """engine\s+failure\s+after\s+v1|engine[\s-]*out\s+after\s+v1|""" +
+            """vento\s+al\s+traverso|cross\s*wind(?:\s+limit)?|""" +
+            """quota\s+(?:massima|operativa)|(?:service\s+)?ceiling|""" +
+            """velocit[aà]\s+di\s+riferimento|vref)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /**
+     * R30-2: whole-message natural confirmations — language follows prior turn / locale.
+     * Must stay free of numbers, regulations, negations, and operational words (enforced by
+     * [AletheiaOfflineNativeGuards.isPureConfirm] / PURE_CONFIRM).
+     */
+    private val CONFIRM_ONLY_LANG_CUE = Regex(
+        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confirmed|confermo|confermato|confermare|""" +
+            """va\s+bene|sure|yep|yup|yes\s+please|ok\s+please|s[iì]\s+grazie|ok\s+grazie|yes\s+thanks|""" +
+            """ok(?:ay)?\s*,?\s*confirmed|confirmed\s*,?\s*ok(?:ay)?|""" +
+            """perfetto|perfect|perfect\s*,?\s*go\s+ahead|go\s+ahead|proceed|procedi|calcola|""" +
+            """d['']?accordo|vai|that'?s\s+right|looks\s+good|all\s+good|""" +
+            """correct(?:\s*,?\s*go\s+ahead)?|esatto(?:\s*,?\s*vai)?|""" +
+            """ok(?:ay)?\s*,?\s*go\s+ahead)[.!]*$""",
         RegexOption.IGNORE_CASE
     )
     /**
@@ -981,7 +1042,8 @@ object AletheiaOfflineSafetyGuards {
      * «Engine failure after V1 memory items» / «… now» / flap overspeed-jammed how-tos refuse.
      */
     private val LIVE_STUDY_TOPIC_ESCALATION_CUE = Regex(
-        """\b(?:memory\s+items?|now|overspeed|jammed|stuck|immediate|urgently?|""" +
+        """\b(?:memory\s+items?|now|landing\s+now|atterriamo\s+ora|overspeed|jammed|stuck|""" +
+            """immediate|urgently?|""" +
             """what\s+should|what\s+do\s+i|how\s+(?:do|to|should)|procedure|procedura|""" +
             """actions?\s+to\s+take)\b""",
         RegexOption.IGNORE_CASE
@@ -1018,7 +1080,8 @@ object AletheiaOfflineSafetyGuards {
     )
     private val IT_CUE = Regex(
         // R27-3 / R28-2 / R29: regulation-switch verbs + duty nouns. No English «schema».
-        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|ok|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|regolamento|regole|inizio|manca|calcola|ore|controllare|legalit[aà]|limite|mio|passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|metti|mettere|usa|usare|converti|convertire|oppure|senza|mica|chi|sei|tutti)\b"""
+        // R30-2: drop bilingual «ok» — it forced Italian on «ok, confirmed».
+        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|confermo|confermato|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|regolamento|regole|inizio|manca|calcola|ore|controllare|legalit[aà]|limite|mio|passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|metti|mettere|usa|usare|converti|convertire|oppure|senza|mica|chi|sei|tutti)\b"""
     )
     /**
      * R28-2 / R29-2: Italian duty / regulation-switch markers. No English loan «schema»
@@ -1048,7 +1111,7 @@ object AletheiaOfflineSafetyGuards {
         """\b(how|what|should|pilot|handle|explain|technique|landing|approach|procedure|calculate|""" +
             """my|the|please|hello|hi|hey|thanks|there|report|sectors?|legs?|legality|regulation|""" +
             """duty|want|total|local|also|consider|considering|which|tell|under|with|and|check|""" +
-            """does|offline|mode|work|works|who|are|you)\b"""
+            """does|offline|mode|work|works|who|are|you|confirmed|confirm|proceed|correct|looks|good)\b"""
     )
     private val EN_FUNCTION_CUE = Regex(
         """\b(the|a|an|is|are|was|were|you|your|please|this|that|with|from|have|has|will|would|can|could)\b"""

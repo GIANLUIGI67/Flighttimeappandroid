@@ -57,7 +57,11 @@ object AletheiaManuals {
             """.trimIndent()
         ),
         Entry(
-            keywords = listOf("vref", "reference landing", "landing speed"),
+            keywords = listOf(
+                "vref", "reference landing", "landing speed",
+                // R30-4: Italian study phrasing
+                "velocità di riferimento", "velocita di riferimento"
+            ),
             title = "VREF — Reference landing speed",
             titleIt = "VREF — Velocità di riferimento all'atterraggio",
             priority = 10,
@@ -178,7 +182,10 @@ object AletheiaManuals {
         ),
         Entry(
             keywords = listOf(
-                "flap", "flaps", "slat", "slats", "vfe", "conf 1", "conf 2", "conf 3"
+                "flap", "flaps", "slat", "slats", "vfe", "conf 1", "conf 2", "conf 3",
+                // R30-4: Italian flap speed-limit study phrasing
+                "limite di velocità flap", "limite di velocita flap",
+                "velocità flap", "velocita flap", "velocità flaps", "velocita flaps"
             ),
             title = "Flap / slat limitations — consult AFM speeds",
             titleIt = "Limitazioni flap / slat — consulta le velocità AFM",
@@ -218,7 +225,11 @@ object AletheiaManuals {
         ),
         Entry(
             keywords = listOf(
-                "limitazioni", "limitations", "a320 neo", "a320neo", "airbus limit"
+                "limitazioni", "limitations", "a320 neo", "a320neo", "airbus limit",
+                // R30-4: IT/EN crosswind / ceiling study phrasing
+                "vento al traverso", "crosswind", "cross wind", "cross-wind",
+                "quota massima", "quota operativa", "quota massima operativa",
+                "service ceiling", "operating ceiling"
             ),
             title = "Aircraft limitations — manuals first",
             titleIt = "Limitazioni aeromobile — prima i manuali",
@@ -297,9 +308,16 @@ object AletheiaManuals {
     fun isCompleteTopicQuestion(question: String): Boolean {
         val q = question.trim().lowercase()
         if (q.isEmpty()) return false
-        // R28-1: bare FTL scheme labels are calculator fragments — not the FTL study card.
-        // Opening the card would rememberPriorUnused and poison 3-turn piecemeal confirm.
-        if (BARE_FTL_SCHEME_FRAGMENT.matches(q)) return false
+        // R28-1 / R30-3: bare FTL scheme labels (optionally with conversational fillers) are
+        // calculator fragments — not the FTL study card. Opening the card would
+        // rememberPriorUnused and poison 2-/3-turn piecemeal confirm.
+        if (BARE_FTL_SCHEME_FRAGMENT.matches(q) ||
+            BARE_FTL_SCHEME_FRAGMENT.matches(stripConversationalDutyFillers(q))
+        ) {
+            return false
+        }
+        // R30-4: bare verified speed / limit tokens (VREF, V1, …) are complete study asks.
+        if (BARE_STUDY_SPEED_TOKEN.matches(q)) return true
         if (q.contains('?')) return true
         val askLead = Regex(
             """^(?:what|what's|whats|how|when|where|why|which|who|""" +
@@ -320,6 +338,23 @@ object AletheiaManuals {
         """^\s*(?:gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117|ftl)\s*$""",
         RegexOption.IGNORE_CASE
     )
+
+    /** R30-4: single-token verified study cards (not live procedure asks). */
+    private val BARE_STUDY_SPEED_TOKEN = Regex(
+        """^\s*(?:v(?:ref|1|2|fe|mo|le|lo)|mmo)\s*[?.!]*\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** R30-3: strip harmless openers so «listen EASA FTL» stays a calculator fragment. */
+    private fun stripConversationalDutyFillers(q: String): String =
+        q.replace(
+            Regex(
+                """\b(?:listen|senti|allora|ciao|hi|hey|hello|salve|please|pls|""" +
+                    """grazie|thanks|scusa|sorry)\b""",
+                RegexOption.IGNORE_CASE
+            ),
+            " "
+        ).replace(Regex("""\s+"""), " ").trim()
 
     /**
      * Keyword match that respects word starts: "riyadh" must not hit "dh", "first" must not hit "irs",
