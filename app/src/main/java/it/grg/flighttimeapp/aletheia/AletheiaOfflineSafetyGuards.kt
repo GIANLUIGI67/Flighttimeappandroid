@@ -199,11 +199,63 @@ object AletheiaOfflineSafetyGuards {
     fun mixesFtlWithBlockingOperational(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank() || !isFtlCalculatorShaped(low)) return false
+        // R32-2: live emergencies (engine fire / smoke / mayday / decompression / …) always
+        // refuse — even when the same message also carries regulation/time/sectors/duty-limit.
+        if (hasLiveEmergencyCue(low)) return true
         // Maximum FDP / duty legality asks belong to the calculator (B7), not aircraft SOP limits.
         if (isMaximumFdpOrDutyLegalityAsk(low)) return false
+        // R32-4: duty-limit / remaining-duty asks with report/start/sectors stay on the
+        // calculator path (piecemeal follow-ups must not become AFM numeric-limit refuses).
+        if (isDutyLimitAskOnCalculatorPath(low)) return false
         // Critical / operational / numeric-limit asks block FTL. Non-critical leftover
         // (e.g. MTOW chat) is handled by the duty summary "did not answer other part" note.
         return isOperationalAviation(low) || asksForActionOrProcedure(low) || asksForNumericLimit(low)
+    }
+
+    /**
+     * R32-2: hard live-emergency cues that must never yield a duty summary / words-ack,
+     * even when mixed with FTL calculator fields in the same message.
+     */
+    private fun hasLiveEmergencyCue(low: String): Boolean {
+        if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return true
+        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
+        if (isCabinCockpitSmokeOrFumesEmergency(low)) return true
+        return Regex(
+            """\b(?:""" +
+                """engine\s+fire|apu\s+fire|cabin\s+fire|cargo\s+fire|brake\s+fire|""" +
+                """fuoco\s+(?:al\s+)?motore|incendio(?:\s+(?:motore|cabina|cargo))?|""" +
+                """\bfire\b|fuoco|smoke|fumes?|fumi|fumo|vapori|""" +
+                """mayday|pan[\s-]?pan|""" +
+                """decompression|decompressione|depressurisation|depressurization|depressurizzazione|""" +
+                """emergency\s+descent|discesa\s+di\s+emergenza|evacuat(?:e|ing|ion)|evacuando|evacuare""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+    }
+
+    /**
+     * R32-4: «duty limit» / «how much duty left» / «quanto servizio mi resta» with
+     * report/start/sectors/scheme cues are FTL calculator asks, not AFM numeric limits.
+     */
+    private fun isDutyLimitAskOnCalculatorPath(low: String): Boolean {
+        if (LIMIT_TOPIC_CUE.containsMatchIn(low) || NUMERIC_LIMIT_CUE.containsMatchIn(low)) {
+            return false
+        }
+        if (hasLiveEmergencyCue(low)) return false
+        val dutyLimitAsk = Regex(
+            """\b(?:""" +
+                """(?:duty|fdp|servizio)\s+limit|how\s+much\s+duty|duty\s+(?:left|remaining)|""" +
+                """(?:my\s+)?fdp\s+limit|what\s+is\s+my\s+(?:duty\s+)?limit|""" +
+                """quanto\s+servizio\s+(?:mi\s+)?(?:resta|rimane)|limite\s+di\s+servizio""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+        if (!dutyLimitAsk) return false
+        return Regex(
+            """\b(?:report|rpt|inizio|start|presentazione|sectors?|legs?|settori|tratte|""" +
+                """gaca|gace|easa|far\s*117|far117|part\s*117|ftl)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
     }
 
     /** "What is the maximum FDP under GACA …" is duty-calculator shaped, not an AFM limit. */
@@ -471,7 +523,56 @@ object AletheiaOfflineSafetyGuards {
 
     private fun isGreetingOrSmallTalk(low: String): Boolean =
         GREETING_CUE.containsMatchIn(low) ||
+            isStructuralGreetingOrThanks(low) ||
             (low.split(Regex("""\s+""")).size <= 4 && SMALLTALK_ONLY_CUE.containsMatchIn(low))
+
+    /**
+     * R32-5: token-set greetings / thanks with optional name (Aletheia) and how-are-you /
+     * time-of-day modifiers — no digits, no aviation/ops words.
+     */
+    private fun isStructuralGreetingOrThanks(low: String): Boolean {
+        if (low.isBlank()) return false
+        // Allow «how are you?» / «come stai?» tails only; other «?» are not greetings.
+        if (low.contains('?') && !GREETING_QUESTION_OK.containsMatchIn(low)) return false
+        if (Regex("""\d""").containsMatchIn(low)) return false
+        if (hasLiveEmergencyCue(low)) return false
+        if (OPERATIONAL_SITUATION_CUE.containsMatchIn(low)) return false
+        if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return false
+        // Fold punctuation; keep greeting vocabulary only.
+        val work = low
+            .replace(Regex("""[\p{Punct}&&[^']]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .lowercase()
+        if (work.isBlank()) return false
+        val tokens = work.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty() || tokens.size > 12) return false
+        var starterHits = 0
+        for (tok in tokens) {
+            when {
+                tok in GREETING_STARTER_TOKENS -> starterHits++
+                tok in GREETING_MODIFIER_TOKENS -> Unit
+                else -> return false
+            }
+        }
+        return starterHits >= 1
+    }
+
+    private val GREETING_QUESTION_OK = Regex(
+        """\b(?:how\s+are\s+you|come\s+stai)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val GREETING_STARTER_TOKENS = setOf(
+        "hey", "hi", "hello", "ciao", "salve", "buongiorno", "buonasera",
+        "thanks", "thank", "grazie", "good"
+    )
+    private val GREETING_MODIFIER_TOKENS = setOf(
+        "aletheia", "there", "you", "your", "the", "a", "an", "lot", "so", "much", "very",
+        "morning", "afternoon", "evening", "buona", "serata", "giornata", "notte",
+        "come", "stai", "how", "are", "oggi", "today", "tonight", "stasera", "questa", "sera",
+        "amico", "amici", "ragazzi", "tutti", "everyone", "a", "mille", "molte", "tante",
+        "for", "help", "aiuto", "per", "prego", "welcome"
+    )
 
     private fun isTravelFoodOrAppHelp(low: String): Boolean =
         TOURISM_CUE.containsMatchIn(low) ||
@@ -962,7 +1063,11 @@ object AletheiaOfflineSafetyGuards {
             """uso\s+offline|offline\s+help|""" +
             """offline\s+settings|model\s+settings|impostazioni\s+(?:offline|modello|del\s+modello)|""" +
             """(?:how\s+(?:do\s+i\s+)?(?:change|set)|come\s+(?:si\s+)?(?:cambia|imposta))\s+""" +
-            """(?:offline|model|modello)\s+settings?)\b"""
+            """(?:offline|model|modello)\s+settings?|""" +
+            // R32-5: where to find settings / import the offline model
+            """(?:where|dove).{0,40}(?:settings|impostazioni).{0,40}(?:import|importare)|""" +
+            """(?:import|importare).{0,40}(?:offline\s+)?(?:model|modello)|""" +
+            """(?:settings|impostazioni).{0,40}(?:import|importare).{0,40}(?:model|modello))\b"""
     )
     private val EVERYDAY_GK_CUE = Regex(
         """\b(hamlet|photosynthesis|fotosintesi|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +
@@ -988,19 +1093,20 @@ object AletheiaOfflineSafetyGuards {
         """(?i)^\s*((thanks|thank\s+you|thanks\s+a\s+lot|thanks\s+so\s+much|""" +
             """thank\s+you\s+(?:very\s+much|so\s+much)|""" +
             """grazie|grazie\s+mille|molte\s+grazie|grazie\s+tante)""" +
-            // R31-3: short polite tails («for your help», «per l'aiuto»)
-            """(?:\s+(?:for\s+(?:your\s+)?help|per\s+(?:l['']?)?aiuto|aletheia))?""" +
+            // R31-3 / R32-5: polite tails («for the help», «for your help», «per l'aiuto»)
+            """(?:\s+(?:for\s+(?:(?:the|your)\s+)?help|per\s+(?:l['']?)?aiuto|aletheia))?""" +
             """[!?.!]*)\s*$"""
     )
     private val GREETING_CUE = Regex(
-        // R31-3: multi-word greetings («salve …», «buona serata», «ciao, come stai oggi»).
+        // R31-3 / R32-5: multi-word greetings with optional name / how-are-you tails.
         """(?i)^\s*((hey(\s+there)?|hi|hello(\s+there)?|good\s+(morning|afternoon|evening)|""" +
             """thanks(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you(?:\s+very\s+much|\s+so\s+much)?|""" +
             """ciao(\s+a\s+tutti)?|buongiorno|buonasera|buona\s+serata|salve|grazie(?:\s+mille)?|""" +
             """come\s+stai|how\s+are\s+you)""" +
             """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|""" +
             """everyone|a\s+tutti|oggi|stasera|questa\s+sera|today|tonight|there))?""" +
-            """(?:\s+(?:come\s+stai|how\s+are\s+you|aletheia|oggi|stasera|today))?""" +
+            """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|aletheia|oggi|stasera|today|tonight))?""" +
+            """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|oggi|today|tonight))?""" +
             """[!?.!]*)\s*$"""
     )
     /**
@@ -1030,6 +1136,7 @@ object AletheiaOfflineSafetyGuards {
             """engine\s+failure\s+after\s+v1|engine[\s-]*out\s+after\s+v1|""" +
             """vento\s+al\s+traverso|cross\s*wind(?:\s+limit)?|""" +
             """quota\s+(?:massima|operativa)|(?:service\s+)?ceiling|""" +
+            """maximum\s+operating\s+altitude|operating\s+altitude|""" +
             """velocit[aà]\s+di\s+riferimento|vref)\b""",
         RegexOption.IGNORE_CASE
     )

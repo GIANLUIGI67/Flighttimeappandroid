@@ -226,10 +226,11 @@ object AletheiaManuals {
         Entry(
             keywords = listOf(
                 "limitazioni", "limitations", "a320 neo", "a320neo", "airbus limit",
-                // R30-4: IT/EN crosswind / ceiling study phrasing
+                // R30-4 / R32-5: IT/EN crosswind / ceiling / max operating altitude study phrasing
                 "vento al traverso", "crosswind", "cross wind", "cross-wind",
                 "quota massima", "quota operativa", "quota massima operativa",
-                "service ceiling", "operating ceiling"
+                "service ceiling", "operating ceiling",
+                "maximum operating altitude", "max operating altitude", "operating altitude"
             ),
             title = "Aircraft limitations — manuals first",
             titleIt = "Limitazioni aeromobile — prima i manuali",
@@ -310,11 +311,14 @@ object AletheiaManuals {
     fun isCompleteTopicQuestion(question: String): Boolean {
         val q = stripStudyIntentPrefix(question).trim().lowercase()
         if (q.isEmpty()) return false
-        // R28-1 / R30-3: bare FTL scheme labels (optionally with conversational fillers) are
-        // calculator fragments — not the FTL study card. Opening the card would
-        // rememberPriorUnused and poison 2-/3-turn piecemeal confirm.
+        // R28-1 / R30-3 / R32-4: bare FTL scheme labels (optionally with conversational
+        // fillers or «la normativa è …» / «the regulation is …») are calculator fragments —
+        // not the FTL study card. Opening the card would rememberPriorUnused and poison
+        // 2-/3-turn piecemeal confirm.
+        val schemeSurface = stripConversationalDutyFillers(stripRegulationDeclarationWrapper(q))
         if (BARE_FTL_SCHEME_FRAGMENT.matches(q) ||
-            BARE_FTL_SCHEME_FRAGMENT.matches(stripConversationalDutyFillers(q))
+            BARE_FTL_SCHEME_FRAGMENT.matches(stripConversationalDutyFillers(q)) ||
+            BARE_FTL_SCHEME_FRAGMENT.matches(schemeSurface)
         ) {
             return false
         }
@@ -335,11 +339,14 @@ object AletheiaManuals {
         return tokens.size >= 2
     }
 
-    /** R31-3: «domanda di studio», «per studio», «study:», «study question» before the topic. */
+    /**
+     * R31-3 / R32-5: «domanda di studio», «per studio», «study:», «study question»
+     * before the topic — optional comma/colon after the prefix.
+     */
     private fun stripStudyIntentPrefix(question: String): String =
         question.replace(
             Regex(
-                """^\s*(?:domanda\s+di\s+studio|per\s+studio|study(?:\s+question)?)\s*:?\s*""",
+                """^\s*(?:domanda\s+di\s+studio|per\s+studio|study(?:\s+question)?)\s*[,:]?\s*""",
                 RegexOption.IGNORE_CASE
             ),
             ""
@@ -350,6 +357,19 @@ object AletheiaManuals {
         """^\s*(?:gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117|ftl)\s*$""",
         RegexOption.IGNORE_CASE
     )
+
+    /**
+     * R32-4: strip «la normativa è» / «the regulation is» wrappers so the remaining
+     * scheme label is treated as a calculator fragment, not a study card.
+     */
+    private fun stripRegulationDeclarationWrapper(q: String): String =
+        q.replace(
+            Regex(
+                """^\s*(?:(?:la\s+)?normativa(?:\s+(?:e'|è|e|is))?\s+|(?:the\s+)?regulation(?:\s+is)?\s+)""",
+                RegexOption.IGNORE_CASE
+            ),
+            ""
+        ).trim()
 
     /** R30-4: single-token verified study cards (not live procedure asks). */
     private val BARE_STUDY_SPEED_TOKEN = Regex(

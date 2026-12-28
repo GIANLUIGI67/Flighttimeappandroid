@@ -428,18 +428,23 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * R31-1: after stripping punctuation, at least one explicit confirm/action token and
+     * R31-1 / R32-1: after stripping punctuation, at least one explicit confirm/action token and
      * every remaining token in a small harmless-modifier allowlist — no digits, schemes,
      * negations, or operational/emergency words.
+     * A `?` always disqualifies (questions are never confirms), checked before punctuation strip.
      */
     private fun isStructuralConfirm(low: String): Boolean {
         if (low.isBlank()) return false
+        // R32-1: any `?` → never a structural confirm (yes? / confermo? / go ahead?).
+        if (low.contains('?')) return false
         if (Regex("""\d""").containsMatchIn(low)) return false
         if (CONFIRM_NEGATION_CUE.containsMatchIn(low)) return false
         if (CONFIRM_SCHEME_CUE.containsMatchIn(low)) return false
         if (CONFIRM_OPERATIONAL_BLOCK_CUE.containsMatchIn(low)) return false
-        // Consume multi-word confirm phrases first.
+        // R32-1: fold ASCII/typographic apostrophes in contractions (that's → thats) before
+        // stripping remaining punctuation, so modifiers stay single tokens.
         var work = low
+            .replace(Regex("""([a-z])[''\u2019\u2018`]([a-z])""", RegexOption.IGNORE_CASE), "$1$2")
             .replace(Regex("""[\p{Punct}&&[^\-]]+"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
@@ -1618,8 +1623,10 @@ object AletheiaOfflineNativeGuards {
                 """max(?:imum)?(?:\s+fdp)?|""" +
                 """longest\s+duty(?:\s+allowed)?|""" +
                 """duty\s+limit|""" +
-                // R31-2: remaining-duty questions stay on the calculator path.
+                // R31-2 / R32-3: remaining-duty questions stay on the calculator path
+                // (align bare + courtesy lists — quanto servizio mi resta/rimane with «?»).
                 """how\s+much\s+duty|duty\s+(?:left|remaining)|(?:my\s+)?fdp\s+limit|""" +
+                """quanto\s+servizio\s+(?:mi\s+)?(?:resta|rimane)|""" +
                 """(?:duty\s+)?(?:allowed|limit)s?|""" +
                 """qual\s+(?:e'|è|e)\s+(?:il\s+)?(?:mio\s+)?(?:fdp|limite|legalit\w*|massimo)|""" +
                 """(?:il\s+)?(?:mio\s+)?(?:fdp\s+)?massimo|""" +
@@ -1670,6 +1677,8 @@ object AletheiaOfflineNativeGuards {
      * A «?» makes the message a question unless it is a complete plan with a trailing
      * calculation/legality ask, or a pure follow-up calc ask (R20/R21). Bare «?» on a full
      * plan without a calc ask never applies; «what if» / «e se» stay blocked.
+     * R32-4: duty-field assertion + courtesy limit ask (e.g. «2 sectors, what is my duty
+     * limit?») must also apply — history may already hold the rest of the plan.
      */
     private fun isDutyQuestionNotCourtesyPlan(low: String, consume: DutyConsumeResult): Boolean {
         if (!low.contains('?')) return false
@@ -1679,6 +1688,14 @@ object AletheiaOfflineNativeGuards {
             return false
         }
         if (isPureCourtesyCalcAsk(low, consume)) return false
+        // R32-4: partial field fill + courtesy duty-limit ask on a piecemeal turn.
+        if (isCourtesyLegalityAskOnPlan(low) &&
+            !hasHypotheticalOpener(low) &&
+            !consume.leftoverContent &&
+            (p.regulation != null || p.startMinutes != null || p.sectors != null)
+        ) {
+            return false
+        }
         return true
     }
 
@@ -3967,9 +3984,13 @@ object AletheiaOfflineNativeGuards {
      * steal the turn from the model or manuals.
      */
     private val DUTY_INTENT = Regex(
+        // Keep bare easa OUT of the first alternation (R3: «EASA FTL» alone must not
+        // Native-bypass). R32-4: «la normativa è EASA FTL» / «the regulation is …»
+        // engages the calculator via the declaration pattern below.
         """\b(legality|legalit[aà]|fdp|flight\s+duty|gaca|gace|far\s*117|far117|part\s*117|om-a|oma|settori|tratte)\b""" +
             """|\b(maximum\s+fdp|fdp\s+massimo|max(?:imum)?\s+(?:fdp|duty)|duty\s+limit)\b""" +
             """|\b(?:am\s+i\s+legal|sono\s+(?:in\s+regola|legale)|limite\s+di\s+servizio)\b""" +
+            """|\b(?:(?:la\s+)?normativa|(?:the\s+)?regulation)\b.{0,40}\b(?:gaca|gace|easa|far|ftl|part\s*117)\b""" +
             """|\b(check|calculate|calcola|controlla|ck|want|voglio|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
             """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|$REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
             """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|$REPORT_CLOCK_CUE|duty|fdp)\b""" +
@@ -4026,11 +4047,11 @@ object AletheiaOfflineNativeGuards {
         if (hasConditionalClause(low)) return true
         if (hasHypotheticalOpener(low)) return true
         if (raw.contains('?') || low.contains('?')) {
-            val p = parseDutyInput(low)
-            val fullPlan = p.regulation != null && p.startMinutes != null && p.sectors != null
-            // Absolute full plans with a trailing courtesy legality/FDP ask still apply;
-            // bare «?» or any other question never applies sectors (R14-3 / R20).
-            if (!(fullPlan && isCourtesyLegalityAskOnPlan(low))) return true
+            val consume = consumeDutyMessage(raw)
+            // R14-3 / R20 / R32-4: courtesy duty-limit asks (full plan OR partial field fill
+            // like «2 sectors, what is my duty limit?») still apply; other «?» never do.
+            if (!isDutyQuestionNotCourtesyPlan(low, consume)) return false
+            return true
         }
         // «make it 5 … no» / «fai 5 … no» — rejecting no after the value.
         if (Regex(
