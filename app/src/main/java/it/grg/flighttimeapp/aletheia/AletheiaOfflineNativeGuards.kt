@@ -930,13 +930,14 @@ object AletheiaOfflineNativeGuards {
                 // if we are last and have residue/uncovered, engage enough to surface a note.
                 // R27-5: clean bare scheme («EASA FTL») must NOT be locked as an unused prior —
                 // history will apply it on the next field message so piecemeal can confirm.
+                // R33-1: neutral greeting+calc openers likewise must not poison confirmability.
                 val bareSchemeOnly = consume.parsed.regulation != null &&
                     !consume.leftoverContent &&
                     consume.parsed.startMinutes == null &&
                     consume.parsed.sectors == null &&
                     consume.parsed.currentMinutes == null &&
                     consume.parsed.issues.isEmpty()
-                if (!bareSchemeOnly) {
+                if (!bareSchemeOnly && !isNeutralDutySessionOpener(raw)) {
                     session.rememberPriorUnusedMessage(raw)
                 }
                 persistDigitBearingTurn(session, raw, consume, state, isLast)
@@ -1034,6 +1035,17 @@ object AletheiaOfflineNativeGuards {
                 consume.parsed.sectors != null
         // Trailing courtesy «?» on a complete plan still applies (gaca_1640 style).
         val courtesyQuestionOnFullPlan = raw.contains('?') && fullPlan
+        // R33-1: last field + courtesy duty-limit ask («4 sectors, what is my duty limit?»)
+        // that applied is not an unused question prior.
+        val courtesyLimitOnAppliedField = raw.contains('?') &&
+            isCourtesyLegalityAskOnPlan(low) &&
+            !hasHypotheticalOpener(low) &&
+            !consume.leftoverContent &&
+            (
+                consume.parsed.regulation != null ||
+                    consume.parsed.startMinutes != null ||
+                    consume.parsed.sectors != null
+                )
         val bareOnly = Regex("""^\s*(?:\d{1,2}[:.]\d{2}|\d{1,4})\s*$""")
             .matches(low.trim())
         val bareAppliedAsField = bareOnly && (
@@ -1043,7 +1055,7 @@ object AletheiaOfflineNativeGuards {
                 (consume.parsed.sectors != null && state.sectors == consume.parsed.sectors)
             )
         val looksApplied = isPrimarilyDutyInstruction(low, consume) &&
-            (!raw.contains('?') || courtesyQuestionOnFullPlan) &&
+            (!raw.contains('?') || courtesyQuestionOnFullPlan || courtesyLimitOnAppliedField) &&
             consume.parsed.unassignedQuantities.isEmpty()
         when {
             bareOnly && !bareAppliedAsField -> {
@@ -1591,8 +1603,11 @@ object AletheiaOfflineNativeGuards {
      * R18-7: bare «what is my limit?» / «Am I legal?» / «qual è il mio limite?» with no
      * duty fields — ask for regulation/start/sectors instead of «case not covered».
      */
-    private fun isBareDutyLimitOrLegalAsk(low: String): Boolean =
-        Regex(
+    private fun isBareDutyLimitOrLegalAsk(low: String): Boolean {
+        // R33-2: aircraft / wind / tire limits («qual è il limite di vento al traverso?»)
+        // must not steal the manuals card — same exclusion as courtesy FTL asks.
+        if (hasNonDutyNumericLimitAsk(low)) return false
+        return Regex(
             """\b(?:""" +
                 """what\s+is\s+my\s+limit|am\s+i\s+legal|duty\s+limit|""" +
                 // R31-2: remaining-duty / FDP-limit phrasing
@@ -1603,6 +1618,7 @@ object AletheiaOfflineNativeGuards {
                 """)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
+    }
 
     /**
      * Calculation / legality / FDP / hours ask (gaca_1640 / WholeMessage / R15-9 / R18-8 / R21/R22).
@@ -1719,9 +1735,50 @@ object AletheiaOfflineNativeGuards {
         val low = normalizedParameterText(trimmed)
         if (isPureConfirm(low) || isPureReject(low)) return false
         if (AletheiaOfflineSafetyGuards.isPureGreetingOrThanks(trimmed)) return false
+        // R33-1: greeting + calc-intent openers are neutral session starts — not unused poison.
+        if (isNeutralDutySessionOpener(trimmed)) return false
         val consume = consumeDutyMessage(trimmed)
         if (consume.anotherDuty && !consume.hasApplyableFields && !consume.anotherSector) return false
         return true
+    }
+
+    /**
+     * R33-1: «ciao, devo calcolare il duty» / «hi, I need to work out my duty» — greeting plus
+     * duty-calc intent with no fields, leftover, factors, digits, or emergencies. Neutral
+     * opener: must not become prior-unused or pending-blocked words.
+     */
+    private fun isNeutralDutySessionOpener(prompt: String): Boolean {
+        val trimmed = prompt.trim()
+        if (trimmed.isBlank()) return false
+        val low = normalizedParameterText(trimmed)
+        if (Regex("""\d""").containsMatchIn(low)) return false
+        if (hasBlockingDutyFactorCue(trimmed)) return false
+        if (AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)) return false
+        val consume = consumeDutyMessage(trimmed)
+        if (consume.leftoverContent) return false
+        if (consume.hasApplyableFields || consume.anotherSector) return false
+        val p = consume.parsed
+        if (p.regulation != null || p.startMinutes != null || p.sectors != null ||
+            p.currentMinutes != null || p.issues.isNotEmpty()
+        ) {
+            return false
+        }
+        val hasGreeting = Regex(
+            """\b(?:ciao|hi|hey|hello|salve|buongiorno|buonasera|""" +
+                """good\s+(?:morning|afternoon|evening))\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+        if (!hasGreeting) return false
+        val hasCalcIntent = Regex(
+            """\b(?:""" +
+                """(?:devo|vorrei|voglio|need|want|like)\b.{0,48}\b""" +
+                """(?:calcol\w*|calculat\w*|work\s+out|figure\s+out|check|controll\w*)|""" +
+                """(?:calcol\w*|calculat\w*|work\s+out|figure\s+out)\b.{0,48}\b""" +
+                """(?:duty|servizio|fdp|legality|legalit)""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+        return hasCalcIntent
     }
 
     /**
@@ -1968,6 +2025,10 @@ object AletheiaOfflineNativeGuards {
                 state.currentIssue
             )
         if (!isPrimarilyDutyInstruction(low, consume) && !bareFieldAnswer) {
+            // R33-1: greeting+calc openers are not unused poison when they engage the path.
+            if (isNeutralDutySessionOpener(raw)) {
+                return SectorApplyResult(changed = false, relativeIncrement = false)
+            }
             session.rememberPriorUnusedMessage(raw)
             session.recordPilotMessage(raw, AletheiaDutySession.MessageUseOutcome.UNUSED)
             // Non-applied correction that names a sector/time digit: words-ack alone must not
@@ -2038,8 +2099,10 @@ object AletheiaOfflineNativeGuards {
                 !ANOTHER_SECTOR.containsMatchIn(low) &&
                 !calculatorFieldFragment(raw) &&
                 !regulationOnlyKeepPlan &&
-                // R23: «What is my maximum FDP?» / «Duty limit?» must not wipe an open plan.
-                !isPureCourtesyCalcAsk(low, consume)
+                // R23 / R33-1: personal duty-limit asks («quanto è il mio limite di servizio?»,
+                // also with a same-turn regulation declaration) must not wipe piecemeal fields.
+                !isPureCourtesyCalcAsk(low, consume) &&
+                !isCourtesyLegalityAskOnPlan(low)
 
         if (p.regulation != null && "regulation" !in p.issues) {
             val oldReg = state.regulation
@@ -2546,11 +2609,12 @@ object AletheiaOfflineNativeGuards {
         // persisted cite flag — the question is already listed in citeMessages this turn.
         // Use the actual last turn text — trackedPilotMessages order can leave an older
         // fully-used plan at the end when a earlier question is only updated in place.
+        // R33-1: applied courtesy duty-limit asks («3 settori, quanto servizio mi resta?»)
+        // are not rejected questions — bare «?» alone is already covered by the helpers.
         val lastIsQuestionOrRejected = lastRaw.isNotBlank() && run {
             val pl = normalizedParameterText(lastRaw)
             val lastConsume = consumeDutyMessage(lastRaw)
-            lastRaw.contains('?') ||
-                isDutyQuestionNotCourtesyPlan(pl, lastConsume) ||
+            isDutyQuestionNotCourtesyPlan(pl, lastConsume) ||
                 sectorValueMustNotApply(lastRaw, pl)
         }
         val hasStrictQuestionOrRejectedPrior = priorUnused.any { msg ->
@@ -3150,6 +3214,20 @@ object AletheiaOfflineNativeGuards {
         // R21: pure calc/limit follow-ups («Max FDP?», «Qual è il massimo?») are soft —
         // they must not keep a complete plan non-confirmable.
         if (isPureCourtesyCalcAsk(low, consumeDutyMessage(message))) return false
+        // R33-1: greeting+calc openers and applied last-field+limit asks are soft.
+        if (isNeutralDutySessionOpener(message)) return false
+        val courtesyConsume = consumeDutyMessage(message)
+        if (isCourtesyLegalityAskOnPlan(low) &&
+            !hasHypotheticalOpener(low) &&
+            !courtesyConsume.leftoverContent &&
+            (
+                courtesyConsume.parsed.regulation != null ||
+                    courtesyConsume.parsed.startMinutes != null ||
+                    courtesyConsume.parsed.sectors != null
+                )
+        ) {
+            return false
+        }
         if (hasBlockingDutyFactorCue(message)) return true
         if (parseDutyInput(low).unassignedQuantities.isNotEmpty()) return true
         if (hasFtlSchemeOrDutyFields(low)) return true
@@ -4288,6 +4366,12 @@ object AletheiaOfflineNativeGuards {
         Regex("""\briposo\s+precedente\b"""),
         Regex("""\bhow\s+long\b"""),
         Regex("""\bquanto\s+tempo\b"""),
+        // R33-1: duty-calc intent openers / remaining-duty phrases consumed as wholes.
+        Regex("""\bwork\s+out\b"""),
+        Regex("""\bfigure\s+out\b"""),
+        Regex("""\bdevo\s+calcolare\b"""),
+        Regex("""\bneed\s+to\s+work\s+out\b"""),
+        Regex("""\bquanto\s+(?:e'|è|e)\s+(?:il\s+)?(?:mio\s+)?limite\b"""),
         // R18-8: courtesy length / max-FDP asks on a complete plan.
         Regex("""\bquanto\s+pu[oò](?:'|\u2019)?\s+durare(?:\s+il\s+servizio)?\b"""),
         Regex("""\bdurare(?:\s+il\s+servizio)?\b"""),
@@ -4367,8 +4451,10 @@ object AletheiaOfflineNativeGuards {
             // Time words / copulas (not operational factors)
             """now|current|adesso|ora|time|times|at|alle|is|was|are|ore|be|will|""" +
             """local(?:e|i)?|loc|lt|changed|to|and|e|or|o|oppure|in|with|con|di|del|della|dei|delle|""" +
-            // R30-3: harmless conversational openers/fillers around clean duty data
+            // R30-3 / R33-1: harmless conversational openers/fillers around clean duty data
+            // (devo / work out stay innocent so greeting+calc openers leave no residue).
             """listen|senti|allora|ciao|hi|hey|hello|salve|please|pls|grazie|thanks|""" +
+            """devo|work|out|figure|""" +
             // R31-2: remaining-duty question words (how much duty left / remaining)
             """much|left|remaining|have|has|resta|rimane|rimasti|avanza|""" +
             // Request / ownership verbs + R8.3 courtesy / request category (IT+EN inflections)
