@@ -229,7 +229,7 @@ object AletheiaOfflineNativeGuards {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return null
 
-        val lang = effectiveLang(trimmed, locale)
+        val lang = effectiveLang(trimmed, locale, previousUserMessages)
         val low = normalizedParameterText(trimmed)
 
         // Explicit confirm of the armed complete summary only — never invent a calc.
@@ -2123,6 +2123,15 @@ object AletheiaOfflineNativeGuards {
                     state.startMinutes = p.startMinutes
                     state.startIssue = false
                 }
+                // R25-3: scheme already known, start still missing — bare clock fills start.
+                state.regulation != null &&
+                    state.startMinutes == null &&
+                    !state.startIssue &&
+                    p.startMinutes != null &&
+                    p.sectors == null -> {
+                    state.startMinutes = p.startMinutes
+                    state.startIssue = false
+                }
                 isLast && state.regulation != null && state.sectors != null &&
                     state.startMinutes != null && !state.startIssue &&
                     asked == AletheiaDutySession.AskedField.NONE -> {
@@ -2606,6 +2615,14 @@ object AletheiaOfflineNativeGuards {
             if (ANOTHER_SECTOR.containsMatchIn(pl) || RELATIVE_INCREMENT_CUE.containsMatchIn(pl)) {
                 return true
             }
+            // R25-2: unapplied correction / scheme / rule signals never unlock via words-ack.
+            if (UNAPPLIED_CORRECTION_SIGNAL_CUE.containsMatchIn(pl)) return true
+            // R25-2: mixed operational / flight leftover on an open plan — rewrite, not tap.
+            if (AletheiaOfflineSafetyGuards.isHardOperationalSituation(msg) ||
+                AletheiaOfflineSafetyGuards.looksLikeAircraftLimitTopic(msg)
+            ) {
+                return true
+            }
             if (Regex("""\d""").containsMatchIn(pl)) return true
             if (NUMBER_WORD_ALT.isNotEmpty() &&
                 Regex("""\b(?:$NUMBER_WORD_ALT)\b""", RegexOption.IGNORE_CASE).containsMatchIn(pl)
@@ -2738,6 +2755,8 @@ object AletheiaOfflineNativeGuards {
                     when {
                         needStart && !needSectors -> AletheiaDutySession.AskedField.START
                         needSectors && !needStart -> AletheiaDutySession.AskedField.SECTORS
+                        // R25-3: piecemeal — when both missing, ask start next so a bare clock applies.
+                        needStart && needSectors -> AletheiaDutySession.AskedField.START
                         else -> AletheiaDutySession.AskedField.NONE
                     }
                 )
@@ -3604,7 +3623,9 @@ object AletheiaOfflineNativeGuards {
     )
     /** Whole-message confirm only — any extra content is a dirty confirm (new summary). */
     private val PURE_CONFIRM = Regex(
-        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confermo|confermare|va\s+bene|sure|yep|yup)[.!]*$""",
+        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confermo|confermare|va\s+bene|sure|yep|yup|""" +
+            """yes\s+please|ok\s+please|s[iì]\s+grazie|ok\s+grazie|yes\s+thanks|""" +
+            """perfetto|d['']?accordo|procedi|vai|that'?s\s+right|looks\s+good|all\s+good)[.!]*$""",
         RegexOption.IGNORE_CASE
     )
     /** Whole-message reject of the pending summary. */
@@ -3780,6 +3801,16 @@ object AletheiaOfflineNativeGuards {
     /** R14: «wait, 3 sectors» / «aspetta, 3 settori» remain valid corrections. */
     private val WAIT_SECTOR_CORRECTION = Regex(
         """\b(?:no\s*[,\s]+)?(?:wait|aspetta)\b\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /**
+     * R25-2: correction / replacement signals that, when not fully applied, must never
+     * unlock via words-ack (rewrite required).
+     */
+    private val UNAPPLIED_CORRECTION_SIGNAL_CUE = Regex(
+        """\b(?:actually|instead|invece|in\s+realt[aà]|scheme|rules?|normativa|ruleset|""" +
+            """regola(?:mento)?|change\s+(?:the\s+)?(?:scheme|rule|regulation)|""" +
+            """cambia\s+(?:lo\s+)?schema|rather)\b""",
         RegexOption.IGNORE_CASE
     )
     /**
@@ -4814,23 +4845,17 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * Prefer the language of the question. English cues on an Italian phone → English.
+     * Prefer the language of the question (and prior turns). Phone locale only when ambiguous.
+     * R25-5: align with [AletheiaOfflineSafetyGuards.questionLang].
      */
-    internal fun effectiveLang(prompt: String, locale: String): String {
-        val low = prompt.lowercase()
-        val hasIt = Regex(
-            """\b(voglio|controllare|legalit[aà]|settori|tratte|normativa|servizio|inizio|manca|calcola|ore|quale|anche)\b"""
-        ).containsMatchIn(low)
-        val hasEn = Regex(
-            """\b(what|my|legality|sectors?|legs?|report|regulation|check|calculate|duty|want|total|local|""" +
-                """also|consider|considering|which|please|tell|under|with|and)\b"""
-        ).containsMatchIn(low)
-        return when {
-            hasEn && !hasIt -> "en"
-            hasIt && !hasEn -> "it"
-            hasEn -> "en"
-            hasIt -> "it"
-            else -> if (locale.lowercase().startsWith("it")) "it" else "en"
-        }
-    }
+    internal fun effectiveLang(
+        prompt: String,
+        locale: String,
+        previousUserMessages: List<String> = emptyList()
+    ): String =
+        AletheiaOfflineSafetyGuards.questionLang(
+            AletheiaOfflineSafetyGuards.normalize(prompt),
+            locale,
+            previousUserMessages
+        )
 }

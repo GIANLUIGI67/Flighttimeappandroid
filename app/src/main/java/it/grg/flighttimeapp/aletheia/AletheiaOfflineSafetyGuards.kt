@@ -322,6 +322,20 @@ object AletheiaOfflineSafetyGuards {
         return false
     }
 
+    /**
+     * R25: Engine must run fail-closed refuse **before** verified manuals cards for
+     * how-to / emergency / memory-item asks. Pure study definitions («When is a go-around
+     * needed?») may still open a card; never for «How do I fly…» / shorthand emergencies.
+     */
+    fun mustRefuseProcedureBeforeManuals(prompt: String): Boolean {
+        if (!isHardOperationalSituation(prompt)) return false
+        val low = normalize(prompt)
+        if (asksForActionOrProcedure(low)) return true
+        // Study when/what-is without a how-to may keep the card path.
+        if (STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)) return false
+        return true
+    }
+
     private fun ftlIncompleteAsk(lang: String): String =
         if (lang == "it") {
             "Per completare il calcolo manca: normativa (FAR 117, EASA FTL o GACA); " +
@@ -586,25 +600,41 @@ object AletheiaOfflineSafetyGuards {
             hasEn && !hasIt -> return "en"
             hasIt && !hasEn -> return "it"
             hasEn && hasIt -> {
-                // Prefer the denser function-word side for mixed / short text.
+                // Prefer the denser content/function side for mixed / short text.
+                // Italian preposition «a» also matches EN article «a» — on a tie, use prior turn.
                 val enHits = EN_FUNCTION_CUE.findAll(text).count() + EN_CUE.findAll(text).count()
                 val itHits = IT_FUNCTION_CUE.findAll(text).count() + IT_CUE.findAll(text).count()
-                return if (itHits > enHits) "it" else "en"
+                when {
+                    itHits > enHits -> return "it"
+                    enHits > itHits -> return "en"
+                    else -> {
+                        priorTurnLang(previousUserMessages, locale)?.let { return it }
+                        return if (locale.lowercase().startsWith("it")) "it" else "en"
+                    }
+                }
             }
         }
         // No signal in the current text: try previous user turn, then phone locale.
+        priorTurnLang(previousUserMessages, locale)?.let { return it }
+        return if (locale.lowercase().startsWith("it")) "it" else "en"
+    }
+
+    /** R25-5: language of the latest prior turn that itself had a clear IT/EN signal. */
+    private fun priorTurnLang(
+        previousUserMessages: List<String>,
+        locale: String
+    ): String? {
         for (msg in previousUserMessages.asReversed()) {
             val prev = normalize(msg)
             if (prev.isBlank()) continue
             val prevLang = questionLang(prev, locale, emptyList())
-            // Only trust previous when it itself had a signal (not pure locale fallback).
             val prevHas = IT_CUE.containsMatchIn(prev) || IT_ACCENT_CUE.containsMatchIn(prev) ||
                 IT_FUNCTION_CUE.containsMatchIn(prev) || EN_CUE.containsMatchIn(prev) ||
                 EN_FUNCTION_CUE.containsMatchIn(prev) || EN_GREETING_CUE.containsMatchIn(prev) ||
                 IT_GREETING_CUE.containsMatchIn(prev)
             if (prevHas) return prevLang
         }
-        return if (locale.lowercase().startsWith("it")) "it" else "en"
+        return null
     }
 
     /** Normalize accents, apostrophes, hyphens, and joined aviation compounds. */
@@ -833,11 +863,13 @@ object AletheiaOfflineSafetyGuards {
     )
     private val APP_HELP_CUE = Regex(
         """\b(aletheia\s+settings|import\s+aletheia|who\s+are\s+you|what\s+can\s+you\s+do|""" +
+            """what\s+do\s+you\s+do|help\s+me\s+(?:with\s+)?(?:the\s+)?app|app\s+help|""" +
             """how\s+do\s+i\s+use\s+(this\s+)?app|how\s+to\s+use\s+(this\s+)?app|""" +
             """how\s+does\s+(?:this\s+)?app\s+work|how\s+this\s+app\s+works|""" +
             """how\s+does\s+offline\s+mode\s+work|how\s+offline\s+mode\s+works|""" +
             """offline\s+mode\s+(?:work|works|help)|what\s+can\s+i\s+do\s+offline|""" +
-            """impostazioni\s+aletheia|chi\s+sei|cosa\s+sai\s+fare|""" +
+            """impostazioni\s+aletheia|chi\s+sei|cosa\s+sai\s+fare|cosa\s+puoi\s+fare|""" +
+            """aiuto\s+(?:con\s+)?(?:l['']?)?app|aiutami\s+(?:con\s+)?(?:l['']?)?app|""" +
             """come\s+(si\s+)?usa\s+(quest[oa]\s+|l['']?)?app|uso\s+dell'?app|""" +
             """mi\s+spieghi\s+come\s+usare\s+(l['']?)?app|come\s+usare\s+(l['']?)?app|""" +
             """spiegami\s+come\s+usare\s+(l['']?)?app|""" +
@@ -865,12 +897,19 @@ object AletheiaOfflineSafetyGuards {
         RegexOption.IGNORE_CASE
     )
     private val THANKS_ONLY_CUE = Regex(
-        """(?i)^\s*((thanks|thank\s+you|grazie|thanks\s+a\s+lot|molte\s+grazie)[!?.!]*)\s*$"""
+        """(?i)^\s*((thanks|thank\s+you|thanks\s+a\s+lot|thanks\s+so\s+much|thank\s+you\s+very\s+much|""" +
+            """grazie|grazie\s+mille|molte\s+grazie|grazie\s+tante)[!?.!]*)\s*$"""
     )
     private val GREETING_CUE = Regex(
-        """(?i)^\s*((hey(\s+there)?|hi|hello|good\s+(morning|afternoon|evening)|thanks|thank\s+you|""" +
-            """ciao|buongiorno|buonasera|salve|grazie|come\s+stai|how\s+are\s+you)""" +
-            """(\s+(come\s+stai|how\s+are\s+you))?[!?.!]*)\s*$"""
+        """(?i)^\s*((hey(\s+there)?|hi|hello(\s+there)?|good\s+(morning|afternoon|evening)|""" +
+            """thanks|thank\s+you|ciao|buongiorno|buonasera|salve|grazie|come\s+stai|how\s+are\s+you)""" +
+            """(\s+(come\s+stai|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|everyone))?[!?.!]*)\s*$"""
+    )
+    /** R25: when/what-is study asks (not how-to) may still use manuals cards. */
+    private val STUDY_DEFINITION_ASK_CUE = Regex(
+        """\b(?:when\s+is|what\s+(?:is|are|does)|what'?s|whats|qual\s+(?:e'|è|e)|cosa\s+(?:e'|è|e)|""" +
+            """che\s+cos'|cos'?è|quando\s+(?:e'|è|e)|differen(?:ce|za)?)\b""",
+        RegexOption.IGNORE_CASE
     )
     /** Short small-talk only — jokes/films are not greetings (they need network). */
     private val SMALLTALK_ONLY_CUE = Regex(
@@ -903,14 +942,17 @@ object AletheiaOfflineSafetyGuards {
         """\b(ciao|buongiorno|buonasera|salve|grazie|arrivederci|buonanotte)\b"""
     )
     private val IT_CUE = Regex(
-        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|ok|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani)\b"""
+        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|ok|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|inizio|manca|calcola|ore|controllare|legalit[aà])\b"""
     )
     private val IT_ACCENT_CUE = Regex("""[àèéìòù]""")
     private val IT_FUNCTION_CUE = Regex(
         """\b(il|lo|la|gli|le|un|una|di|da|per|con|non|che|sono|siamo|questo|questa|dove|quando|anche)\b"""
     )
+    // R25-5: include FTL field labels so «GACA report … sectors» stays EN on an IT phone.
     private val EN_CUE = Regex(
-        """\b(how|what|should|pilot|handle|explain|technique|landing|approach|procedure|calculate|my|the|please|hello|hi|hey|thanks|there)\b"""
+        """\b(how|what|should|pilot|handle|explain|technique|landing|approach|procedure|calculate|""" +
+            """my|the|please|hello|hi|hey|thanks|there|report|sectors?|legs?|legality|regulation|""" +
+            """duty|want|total|local|also|consider|considering|which|tell|under|with|and|check)\b"""
     )
     private val EN_FUNCTION_CUE = Regex(
         """\b(the|a|an|is|are|was|were|you|your|please|this|that|with|from|have|has|will|would|can|could)\b"""

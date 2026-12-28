@@ -92,20 +92,24 @@ class AletheiaOfflineEngine(
         }
 
         // Peek recognized non-duty answers before R8.1 isolated pending-blocking.
-        val manualsHit = AletheiaManuals.lookup(trimmed)
         val safetyHit = AletheiaOfflineSafetyGuards.reply(trimmed, locale, previousUserMessages)
         val route = safetyHit?.route
         val clearlyNonOperationalAsk = AletheiaOfflineSafetyGuards.isClearlyNonOperationalAsk(trimmed)
         val hardSituation = AletheiaOfflineSafetyGuards.isHardOperationalSituation(trimmed)
+        val manualsHit = AletheiaManuals.lookup(trimmed, promptLangEarly)
 
-        // 1) Verified manuals card (complete topic questions only — R9.2 gate is inside lookup)
-        manualsHit?.let { (text, source) ->
+        // R25-1: fail-closed emergency / how-to / memory-item asks BEFORE verified cards.
+        // Study definitions («When is a go-around needed?») may still open a card.
+        if (AletheiaOfflineSafetyGuards.mustRefuseProcedureBeforeManuals(trimmed)) {
             rememberPriorUnusedIfNeeded()
             session.rememberUnansweredAside(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+            val refuse = safetyHit?.text
+                ?: AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
+            return@withContext fixed(refuse)
         }
-        // 2) Greeting / thanks / app-use
+
+        // R25-4: greeting / thanks / app-use before pending «Ho preso nota».
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL ||
             route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP
         ) {
@@ -113,13 +117,26 @@ class AletheiaOfflineEngine(
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
-        // 3) Holdover / hard emergency-procedure refuses (keep operational refuse path).
+        // Holdover always refuses (never a manuals card).
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER) {
+            rememberPriorUnusedIfNeeded()
+            session.rememberUnansweredAside(trimmed)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // Verified manuals card for study definitions (how-to already refused above).
+        manualsHit?.let { (text, source) ->
+            rememberPriorUnusedIfNeeded()
+            session.rememberUnansweredAside(trimmed)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+        }
+        // Hard emergency-procedure refuses when no study card matched.
         // R10: factors already ingested stay pending; never session.clear() here.
-        if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER ||
-            (hardSituation && (
+        if (hardSituation && (
                 route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
                     route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
-                ))
+                )
         ) {
             rememberPriorUnusedIfNeeded()
             session.rememberUnansweredAside(trimmed)
