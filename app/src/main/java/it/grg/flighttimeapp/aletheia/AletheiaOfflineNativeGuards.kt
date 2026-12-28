@@ -794,6 +794,21 @@ object AletheiaOfflineNativeGuards {
                     session.rememberPriorUnusedMessage(raw)
                     session.recordPilotMessage(raw, AletheiaDutySession.MessageUseOutcome.UNUSED)
                     persistDigitBearingTurn(session, raw, consume, state, isLast)
+                    // R20: first-message *full plan* or hedge/negation/condition correction
+                    // refused by R1 must still answer (cite + ask rewrite). Bare «3 settori?»
+                    // alone stays a non-engaging prior so the next plan is the cite turn (R13-D5).
+                    val fullPlanShape = consume.parsed.regulation != null &&
+                        consume.parsed.startMinutes != null &&
+                        consume.parsed.sectors != null
+                    val r1BlockedDutyAsk = hasR1StructuralApplyBlocker(low, consume) &&
+                        (
+                            fullPlanShape ||
+                                hasDeclaredUncertainty(low) ||
+                                hasDeclaredNegation(low) ||
+                                hasConditionOrApproximationHedge(low) ||
+                                hasConditionalClause(low) ||
+                                hasHypotheticalOpener(low)
+                            )
                     if (state.hasAnyField()) {
                         anchored = true
                         if (isLast) {
@@ -807,6 +822,14 @@ object AletheiaOfflineNativeGuards {
                             lastMixedAside = unparsedResidue(raw)
                             lastUncovered = turnUncovered
                         }
+                    } else if (isLast && r1BlockedDutyAsk) {
+                        anchored = true
+                        lastEngaged = true
+                        lastUnparsed = mergeUnparsed(
+                            unparsedResidue(raw), consume.parsed.unassignedQuantities
+                        )
+                        lastMixedAside = unparsedResidue(raw)
+                        lastUncovered = turnUncovered
                     } else if (isLast) {
                         lastEngaged = false
                     }
@@ -864,13 +887,40 @@ object AletheiaOfflineNativeGuards {
             rememberWholeMessageWhenFactorPresent(session, raw, low)
             persistDigitBearingTurn(session, raw, consume, state, isLast)
             if (isLast) {
-                lastEngaged = true
-                // B1: always surface unrecognized content words from the latest turn.
-                lastUnparsed = mergeUnparsed(
-                    unparsedResidue(raw),
-                    consume.parsed.unassignedQuantities + state.unassignedQuantities
-                )
-                lastUncovered = turnUncovered
+                // R13-D5: bare «3 settori?» (incomplete sector/digit ask with «?») must not open
+                // the calculator alone — the next plan is the cite turn. Keep engaging bare
+                // legality asks («What is my legality?», «ck my legality») and R20 full-plan
+                // / hedge blocks.
+                val fullPlanShape = consume.parsed.regulation != null &&
+                    consume.parsed.startMinutes != null &&
+                    consume.parsed.sectors != null
+                val loneIncompleteSectorQuestion =
+                    !state.hasAnyField() &&
+                        !isPrimarilyDutyInstruction(low, consume) &&
+                        hasR1StructuralApplyBlocker(low, consume) &&
+                        !fullPlanShape &&
+                        !hasDeclaredUncertainty(low) &&
+                        !hasDeclaredNegation(low) &&
+                        !hasConditionOrApproximationHedge(low) &&
+                        !hasConditionalClause(low) &&
+                        !hasHypotheticalOpener(low) &&
+                        consume.parsed.regulation == null &&
+                        consume.parsed.startMinutes == null &&
+                        (
+                            consume.parsed.sectors != null ||
+                                Regex("""\d""").containsMatchIn(low)
+                            )
+                if (loneIncompleteSectorQuestion) {
+                    lastEngaged = false
+                } else {
+                    lastEngaged = true
+                    // B1: always surface unrecognized content words from the latest turn.
+                    lastUnparsed = mergeUnparsed(
+                        unparsedResidue(raw),
+                        consume.parsed.unassignedQuantities + state.unassignedQuantities
+                    )
+                    lastUncovered = turnUncovered
+                }
             }
         }
 
@@ -946,8 +996,13 @@ object AletheiaOfflineNativeGuards {
      * [DutyParsedInput.unassignedQuantities]. Conjunctions like "ma" / "but" / "però"
      * next to a correction are not listed as unparsed pieces.
      */
+    /**
+     * Identifier labels stripped only when they lead a typed id (A320 / AZ123).
+     * R20: bare «tipo» is an approximation hedge — never drop it as an identifier lead,
+     * or pending «tipo N settori» is masked and can re-arm confirm after a correction.
+     */
     private val IDENTIFIER_LEAD_TOKEN = Regex(
-        """^(?:flight|flights|volo|voli|aircraft|aeromobile|aereo|type|tipo|tail|registration|registrazione|fl)$""",
+        """^(?:flight|flights|volo|voli|aircraft|aeromobile|aereo|type|tail|registration|registrazione|fl)$""",
         RegexOption.IGNORE_CASE
     )
 
@@ -1176,11 +1231,9 @@ object AletheiaOfflineNativeGuards {
      * leftover on that plan is gated by [messageHasDutyLinkage] / words-ack eligibility.
      */
     private fun isPrimarilyDutyInstruction(low: String, consume: DutyConsumeResult): Boolean {
-        if (hasDeclaredUncertainty(low)) return false
-        if (hasDeclaredNegation(low)) return false
-        if (hasConditionOrApproximationHedge(low)) return false
+        // R20-R1: structural blockers — never apply (exception: explicit reject-then-correct).
+        if (hasR1StructuralApplyBlocker(low, consume)) return false
         if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low)) return false
-        if (isDutyQuestionNotCourtesyPlan(low, consume)) return false
         if (consume.anotherDuty) return true
         // R16-6: match corrections on the number-word-normalized surface («set sectors to four»).
         val surface = normalizeDutySurface(low)
@@ -1250,11 +1303,14 @@ object AletheiaOfflineNativeGuards {
         UNCERTAINTY_CUE.containsMatchIn(low)
 
     /**
-     * R19-R1: negation over an open plan («do not switch», «don't change», «non passa») —
-     * never apply embedded values.
+     * R19/R20-R1: negation over an open plan — never apply embedded values.
+     * Exception: explicit reject-then-correct («no, make it 4 sectors», «no wait, 3»,
+     * «no scusa, in totale 5 tratte») is not treated as a blocking negation.
      */
-    private fun hasDeclaredNegation(low: String): Boolean =
-        NEGATION_CUE.containsMatchIn(low)
+    private fun hasDeclaredNegation(low: String): Boolean {
+        if (isExplicitRejectThenCleanCorrection(low)) return false
+        return NEGATION_CUE.containsMatchIn(low)
+    }
 
     /**
      * R19-R1: condition / approximation hedges («if possible», «se possibile», «about 6»,
@@ -1262,6 +1318,52 @@ object AletheiaOfflineNativeGuards {
      */
     private fun hasConditionOrApproximationHedge(low: String): Boolean =
         CONDITION_OR_APPROXIMATION_HEDGE.containsMatchIn(low)
+
+    /** R20: conditional clauses («if on time», «unless», «a meno che», «se …»). */
+    private fun hasConditionalClause(low: String): Boolean =
+        CONDITIONAL_CLAUSE_CUE.containsMatchIn(low)
+
+    /** R20: hypothetical openers («what if», «e se», «suppose», «supponiamo»). */
+    private fun hasHypotheticalOpener(low: String): Boolean =
+        HYPOTHETICAL_OPENER_CUE.containsMatchIn(low)
+
+    /**
+     * R20: agreed exception — «no, wait / no aspetta / no scusa / no, make it / no, sono …»
+     * where «no» clearly rejects the previous value and a clean affirmative correction follows.
+     */
+    private fun isExplicitRejectThenCleanCorrection(low: String): Boolean {
+        val surface = normalizeDutySurface(low)
+        if (WAIT_SECTOR_CORRECTION.containsMatchIn(surface) ||
+            WAIT_SECTOR_CORRECTION.containsMatchIn(low)
+        ) {
+            return true
+        }
+        val rejectThen =
+            Regex(
+                """\bno\s*[,.]?\s*(?:wait|aspetta|scusa|sorry|make\s+it|cambia\s+a|sono|correggi|""" +
+                    """in\s+totale)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+        if (!rejectThen) return false
+        return SECTOR_CORRECTION.containsMatchIn(surface) ||
+            SECTOR_CORRECTION.containsMatchIn(low) ||
+            CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) ||
+            CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low)
+    }
+
+    /**
+     * R20-R1: any uncertainty / negation / hedge / condition / hypothesis / non-courtesy «?»
+     * on a duty plan or correction must neither apply nor be confirmable nor offer the tap.
+     */
+    private fun hasR1StructuralApplyBlocker(low: String, consume: DutyConsumeResult): Boolean {
+        if (hasDeclaredUncertainty(low)) return true
+        if (hasDeclaredNegation(low)) return true
+        if (hasConditionOrApproximationHedge(low)) return true
+        if (hasConditionalClause(low)) return true
+        if (hasHypotheticalOpener(low)) return true
+        if (isDutyQuestionNotCourtesyPlan(low, consume)) return true
+        return false
+    }
 
     /**
      * R18-7: bare «what is my limit?» / «Am I legal?» / «qual è il mio limite?» with no
@@ -1278,15 +1380,35 @@ object AletheiaOfflineNativeGuards {
         ).containsMatchIn(low)
 
     /**
+     * Trailing legality / FDP ask on an otherwise complete plan (gaca_1640 / WholeMessage /
+     * R15-9 / R18-8). Only these courtesy forms still apply; bare «?» or other questions do
+     * not (R20).
+     */
+    private fun isCourtesyLegalityAskOnPlan(low: String): Boolean =
+        Regex(
+            """\b(?:""" +
+                """what\s+is\s+my\s+(?:legality(?:\s+end\s+time)?|fdp|limit)|""" +
+                """am\s+i\s+legal|""" +
+                """maximum\s+fdp|fdp\s+massimo|""" +
+                """qual\s+(?:e'|è|e)\s+(?:il\s+mio\s+)?(?:fdp|limite|legalit\w*)|""" +
+                """mio\s+fdp\s+massimo|""" +
+                """limite|""" +
+                """quanto\s+pu[oò]'?\s+durare|""" +
+                """cosa\s+(?:e'|è|e)\s+consentito|""" +
+                """consentito""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+
+    /**
      * A «?» makes the message a question unless it is a complete plan with a trailing
-     * courtesy question (gaca_1640 style).
+     * courtesy legality/FDP ask (gaca_1640 style). Bare «?» on a full plan never applies (R20).
      */
     private fun isDutyQuestionNotCourtesyPlan(low: String, consume: DutyConsumeResult): Boolean {
         if (!low.contains('?')) return false
         val p = consume.parsed
         val fullPlan = p.regulation != null && p.startMinutes != null && p.sectors != null
-        // Courtesy ask on a complete plan still applies fields (leftover prose is noted).
-        if (fullPlan) return false
+        if (fullPlan && isCourtesyLegalityAskOnPlan(low)) return false
         return true
     }
 
@@ -1394,9 +1516,7 @@ object AletheiaOfflineNativeGuards {
                         (
                             sectorValueMustNotApply(prompt, low) ||
                                 isDutyQuestionNotCourtesyPlan(low, consume) ||
-                                hasDeclaredNegation(low) ||
-                                hasConditionOrApproximationHedge(low) ||
-                                hasDeclaredUncertainty(low)
+                                hasR1StructuralApplyBlocker(low, consume)
                             )
                 val skipPendingAsWholeCite =
                     factorParts.isEmpty() &&
@@ -2045,7 +2165,7 @@ object AletheiaOfflineNativeGuards {
                 isPrimarilyDutyInstruction(pl, lc) &&
                 !hasBlockingDutyFactorCue(lastRaw) &&
                 uncoveredNote.isNullOrBlank() &&
-                !hasDeclaredUncertainty(pl)
+                !hasR1StructuralApplyBlocker(pl, lc)
         }
         val cleanRewriteAfterCiteForFactor = hasPendingBlocking &&
             session.pendingBlockingCited &&
@@ -2086,13 +2206,12 @@ object AletheiaOfflineNativeGuards {
             lastIsFullCleanPlan &&
             priorUnused.any { msg ->
                 val pl = normalizedParameterText(msg)
+                val c = consumeDutyMessage(msg)
                 priorUnusedRequiresStrictRules(msg) &&
                     (
                         Regex("""\d""").containsMatchIn(msg) ||
                             AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(pl) ||
-                            hasDeclaredUncertainty(pl) ||
-                            hasDeclaredNegation(pl) ||
-                            hasConditionOrApproximationHedge(pl) ||
+                            hasR1StructuralApplyBlocker(pl, c) ||
                             REGULATION_SWITCH_CUE.containsMatchIn(pl) ||
                             hasDutyFieldLinkedQuantity(pl)
                         )
@@ -2133,6 +2252,13 @@ object AletheiaOfflineNativeGuards {
             priorUnusedRequiresStrictRules(msg) &&
                 (msg.contains('?') || sectorValueMustNotApply(msg, pl))
         }
+        // R20: prior that R1 refused (hedge/negation/condition/hypothesis/question) stays
+        // non-confirmable even after an earlier field correction — only a clean rewrite unlocks.
+        val hasStrictR1BlockedPrior = priorUnused.any { msg ->
+            val pl = normalizedParameterText(msg)
+            val c = consumeDutyMessage(msg)
+            priorUnusedRequiresStrictRules(msg) && hasR1StructuralApplyBlocker(pl, c)
+        }
         val sameFoldAbsoluteAfterQuestion =
             session.fieldCorrections.isNotEmpty() &&
                 !lastIsQuestionOrRejected &&
@@ -2161,6 +2287,37 @@ object AletheiaOfflineNativeGuards {
                 softPriorsOnly &&
                 (hasDigitBearingPrior || hasPriorUnassigned)
         }
+        // R20-R3: same-fold clean full rewrite after an R1-blocked *plan/correction*
+        // (negation / condition / hypothesis / hedge on duty fields, or a refused full plan)
+        // unlocks while keeping the blocked message cited. Bare «3 settori?» still needs a
+        // dedicated cite turn then rewrite (R13-D5) — do not unlock on the first plan.
+        val hasStrictR1BlockedPlanOrCorrectionPrior = priorUnused.any { msg ->
+            val pl = normalizedParameterText(msg)
+            val c = consumeDutyMessage(msg)
+            if (!hasR1StructuralApplyBlocker(pl, c)) return@any false
+            val fullShape = c.parsed.regulation != null &&
+                c.parsed.startMinutes != null &&
+                c.parsed.sectors != null
+            if (fullShape) return@any true
+            hasDeclaredUncertainty(pl) ||
+                hasDeclaredNegation(pl) ||
+                hasConditionOrApproximationHedge(pl) ||
+                hasConditionalClause(pl) ||
+                hasHypotheticalOpener(pl)
+        }
+        val sameFoldCleanRewriteAfterR1Block = lastRaw.isNotBlank() && run {
+            val pl = normalizedParameterText(lastRaw)
+            val lc = consumeDutyMessage(lastRaw)
+            val full = lc.parsed.regulation != null &&
+                lc.parsed.startMinutes != null &&
+                lc.parsed.sectors != null
+            full &&
+                isPrimarilyDutyInstruction(pl, lc) &&
+                !lastIsQuestionOrRejected &&
+                !hasUnrecognizedLatest &&
+                uncoveredNote.isNullOrBlank() &&
+                hasStrictR1BlockedPlanOrCorrectionPrior
+        }
         val factorGateOk = when {
             !hasPendingBlocking -> true
             cleanRewriteAfterCiteForFactor -> true
@@ -2180,7 +2337,8 @@ object AletheiaOfflineNativeGuards {
                         // R14-4: strict unused (questions, replaced plans) unlock after cite.
                         (hasStrictPriorUnused && priorUnusedAlreadyCited) ||
                         sameFoldAbsoluteAfterQuestion ||
-                        sameFoldCompletePlanCitesPriors
+                        sameFoldCompletePlanCitesPriors ||
+                        sameFoldCleanRewriteAfterR1Block
                     )
         // R14-5: words-ack unlocks unrecognized leftover words only — never a non-applied
         // sector/time correction attempt (digit-bearing unused / prior unassigned).
@@ -2198,6 +2356,13 @@ object AletheiaOfflineNativeGuards {
             hasStrictQuestionOrRejectedPrior &&
                 !cleanRewriteAfterCiteForFactor &&
                 !cleanRewriteAfterCiteForUnusedDigits &&
+                !wordsAckUnlocksUnrecognized -> false
+            // R20: R1-blocked priors (tipo / if on time / not … / what if / bare ?) never
+            // fall through to confirmable just because fieldCorrections is non-empty.
+            hasStrictR1BlockedPrior &&
+                !cleanRewriteAfterCiteForFactor &&
+                !cleanRewriteAfterCiteForUnusedDigits &&
+                !cleanRewriteAfterCiteForUnrecognized &&
                 !wordsAckUnlocksUnrecognized -> false
             (hasStrictPriorUnused || hasPriorUnassigned) &&
                 session.fieldCorrections.isEmpty() &&
@@ -2217,11 +2382,12 @@ object AletheiaOfflineNativeGuards {
         // was not applied in full, never offer the tap. Soft leftovers on a fully applied
         // plan still may.
         fun messageHasDutyLinkage(msg: String, pl: String): Boolean {
-            // R19-R2: tocco vietato when the whole original names scheme / digit / number-word /
-            // clock / increment / field / factor and was not applied in full.
+            // R19/R20-R2: tocco vietato when the whole original names scheme / digit / number-word /
+            // clock / increment / field / factor / R1 blocker and was not applied in full.
             if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(pl)) return true
             if (REGULATION_SWITCH_CUE.containsMatchIn(pl)) return true
             if (hasDeclaredNegation(pl) || hasConditionOrApproximationHedge(pl)) return true
+            if (hasConditionalClause(pl) || hasHypotheticalOpener(pl)) return true
             if (hasBlockingDutyFactorCue(msg)) return true
             if (hasFtlSchemeOrDutyFields(pl)) return true
             if (hasDutyFieldLinkedQuantity(pl)) return true
@@ -2243,7 +2409,7 @@ object AletheiaOfflineNativeGuards {
             ) {
                 return true
             }
-            if (hasDeclaredUncertainty(pl) &&
+            if ((hasDeclaredUncertainty(pl) || msg.contains('?')) &&
                 (hasFtlSchemeOrDutyFields(pl) || hasDutyFieldLinkedQuantity(pl) ||
                     Regex("""\d""").containsMatchIn(pl))
             ) {
@@ -2334,10 +2500,16 @@ object AletheiaOfflineNativeGuards {
                 // Cite turn for rewrite-after-cite when this reply lists unused/unassigned
                 // with a real unassigned digit (0-sectors) or a partial plan. Cold «3 settori?»
                 // alone (no unassigned tokens, no plan fields) is not the cite turn (R13-D5).
+                val citesR1BlockedPrior =
+                    (priorUnused + citeMessages).any { msg ->
+                        val pl = normalizedParameterText(msg)
+                        hasR1StructuralApplyBlocker(pl, consumeDutyMessage(msg))
+                    }
                 val citesBlocking =
                     (priorUnused.isNotEmpty() || citeMessages.isNotEmpty()) &&
                         (hasLatestUnassignedDigits || hasPriorUnassigned || state.sectorIssue ||
-                            (label != null && state.startMinutes != null))
+                            (label != null && state.startMinutes != null) ||
+                            citesR1BlockedPrior)
                 if (citesBlocking) {
                     if (priorUnused.isNotEmpty() || citeMessages.isNotEmpty()) {
                         session.markPriorUnusedCited()
@@ -2672,6 +2844,7 @@ object AletheiaOfflineNativeGuards {
         }
         if (REGULATION_SWITCH_CUE.containsMatchIn(low)) return true
         if (hasDeclaredNegation(low) || hasConditionOrApproximationHedge(low)) return true
+        if (hasConditionalClause(low) || hasHypotheticalOpener(low)) return true
         // R13-D5 / R14-3/8: sector / another-sector questions need rewrite-after-cite
         // (even without a digit — «posso fare un altro settore?»).
         if (message.contains('?') && (
@@ -2680,7 +2853,8 @@ object AletheiaOfflineNativeGuards {
                         """\b(?:sectors?|legs?|settor[ei]|tratt[ae])\b""",
                         RegexOption.IGNORE_CASE
                     ).containsMatchIn(low) ||
-                    CONVERSATIONAL_REPORT_CUE.containsMatchIn(low)
+                    CONVERSATIONAL_REPORT_CUE.containsMatchIn(low) ||
+                    hasFtlSchemeOrDutyFields(low)
                 )
         ) {
             return true
@@ -3331,29 +3505,47 @@ object AletheiaOfflineNativeGuards {
     private val CONVERSATIONAL_DUTY_CORRECTION = Regex(
         """\b(?:actually|scusa|anzi|in\s+realt[aà]|in\s+totale|totale|changed\s+to)\b"""
     )
-    /** R14-2 / R18-3: declared uncertainty — cite only, never apply. */
+    /** R14-2 / R18-3 / R20: declared uncertainty — cite only, never apply. */
     private val UNCERTAINTY_CUE = Regex(
         """\b(?:maybe|perhaps|possibly|forse|magari|probabilmente|eventualmente|""" +
-            """somehow|i\s+guess|guess|should\s+be|dovrebbe|in\s+qualche\s+modo)\b""",
+            """supposedly|probably|i\s+think|i\s+guess|guess|credo|penso|suppongo|""" +
+            """somehow|should\s+be|dovrebbe|in\s+qualche\s+modo)\b""",
         RegexOption.IGNORE_CASE
     )
     /**
-     * R19-R1: negation — cite whole, never apply («do not switch to X», «don't change to X»).
-     * Italian «non» / «mai» next to a switch/change/passa/cambia verb.
+     * R19/R20-R1: negation — cite whole, never apply.
+     * Explicit reject-then-correct is exempted in [hasDeclaredNegation].
      */
     private val NEGATION_CUE = Regex(
-        """\b(?:do\s+not|dont|never)\b""" +
-            """|\b(?:non|mai)\b.{0,24}\b(?:passa|cambia|switch|change|metti|usa|use)\b""" +
+        """\b(?:do\s+not|don'?t|does\s+not|doesn'?t|never|not)\b""" +
+            """|\bno\b""" +
+            """|\b(?:non|mai|mica|senza)\b""" +
             """|\b(?:passa|cambia|switch|change|metti|usa|use)\b.{0,24}\b(?:non|mai)\b""",
         RegexOption.IGNORE_CASE
     )
     /**
-     * R19-R1: condition / approximation — never apply («if possible», «about 6 sectors»,
-     * «tipo 6 settori», «roughly speaking», «direi passa»).
+     * R19/R20-R1: approximation / soft hedges — never apply («about 6», «tipo 6», «direi»).
+     * Conditional clauses live in [CONDITIONAL_CLAUSE_CUE].
      */
     private val CONDITION_OR_APPROXIMATION_HEDGE = Regex(
         """\b(?:if\s+possible|se\s+possibile|if\s+you\s+can|se\s+puoi)\b""" +
-            """|\b(?:about|roughly(?:\s+speaking)?|approximately|around|circa|tipo|quasi|direi)\b""",
+            """|\b(?:about|roughly(?:\s+speaking)?|approximately|around|circa|tipo|quasi|""" +
+            """direi|pi[uù]\s+o\s+meno)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    /**
+     * R20: conditional clauses — never apply («if on time», «unless delayed», «a meno che»,
+     * «purché», «qualora», Italian «se …» that is not the soft «se possibile/puoi» hedge).
+     */
+    private val CONDITIONAL_CLAUSE_CUE = Regex(
+        """\b(?:if|unless|provided(?:\s+that)?|whenever)\b""" +
+            """|\b(?:a\s+meno\s+che|purch[eé]|qualora)\b""" +
+            """|\bse\b(?!\s+(?:possibile|puoi)\b)""",
+        RegexOption.IGNORE_CASE
+    )
+    /** R20: hypothetical openers — never apply («what if», «e se», «suppose»). */
+    private val HYPOTHETICAL_OPENER_CUE = Regex(
+        """\b(?:what\s+if|e\s+se|suppose|supposing|supponiamo|ipotizziamo|hypothetically)\b""",
         RegexOption.IGNORE_CASE
     )
     /** R14: «wait, 3 sectors» / «aspetta, 3 settori» remain valid corrections. */
@@ -3447,12 +3639,16 @@ object AletheiaOfflineNativeGuards {
      */
     private fun sectorValueMustNotApply(raw: String, low: String): Boolean {
         if (hasDeclaredUncertainty(low)) return true
+        if (hasDeclaredNegation(low)) return true
+        if (hasConditionOrApproximationHedge(low)) return true
+        if (hasConditionalClause(low)) return true
+        if (hasHypotheticalOpener(low)) return true
         if (raw.contains('?') || low.contains('?')) {
             val p = parseDutyInput(low)
             val fullPlan = p.regulation != null && p.startMinutes != null && p.sectors != null
-            // Absolute full plans with a trailing courtesy question still apply;
-            // any other «?» never applies sectors (R14-3: questions never change fields).
-            if (!fullPlan) return true
+            // Absolute full plans with a trailing courtesy legality/FDP ask still apply;
+            // bare «?» or any other question never applies sectors (R14-3 / R20).
+            if (!(fullPlan && isCourtesyLegalityAskOnPlan(low))) return true
         }
         // «make it 5 … no» / «fai 5 … no» — rejecting no after the value.
         if (Regex(
