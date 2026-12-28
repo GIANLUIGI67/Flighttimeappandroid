@@ -726,7 +726,7 @@ object AletheiaOfflineNativeGuards {
                 lastEngaged = isLast
                 // Apply same-turn fields even with leftover (D005–D024: never silently skip).
                 if (consume.hasApplyableFields || consume.anotherSector ||
-                    turnEngagesDutyCalculator(low, raw, state)
+                    turnEngagesDutyCalculator(low, raw, state, consume)
                 ) {
                     val applied = applyDutyTurn(state, low, raw, consume, session, isLast)
                     noteSectorSourceAfterApply(
@@ -838,7 +838,7 @@ object AletheiaOfflineNativeGuards {
                 anchored = true
                 // Still apply recognised duty fields — leftover must be reported, not skipped (D005–D024).
                 if (consume.hasApplyableFields || consume.anotherSector ||
-                    turnEngagesDutyCalculator(low, raw, state)
+                    turnEngagesDutyCalculator(low, raw, state, consume)
                 ) {
                     val applied = applyDutyTurn(state, low, raw, consume, session, isLast)
                     noteSectorSourceAfterApply(
@@ -866,7 +866,7 @@ object AletheiaOfflineNativeGuards {
                 consume.parsed.issues.isNotEmpty() ||
                 consume.parsed.unassignedQuantities.isNotEmpty() ||
                 (consume.parsed.regulation != null && (state.hasAnyField() || !isLast))
-            if (!turnEngagesDutyCalculator(low, raw, state) && !fieldEngage) {
+            if (!turnEngagesDutyCalculator(low, raw, state, consume) && !fieldEngage) {
                 // Real topic change: keep prior duty state, do not answer from this turn.
                 // R8.1/R8.4: isolated unrecognized on last turn still records pending via Engine;
                 // if we are last and have residue/uncovered, engage enough to surface a note.
@@ -1345,9 +1345,22 @@ object AletheiaOfflineNativeGuards {
         HYPOTHETICAL_OPENER_CUE.containsMatchIn(low)
 
     /**
-     * R20/R21: «no / no, / no scusa / no sorry / no wait / no aspetta» followed only by a
+     * R22: idiomatic «no need / no reason / no point / …» (and IT «non serve…») keep «no»
+     * bound to the negation — never strip it as a reject-then-correct opener.
+     */
+    private fun isIdiomaticNoNegationPhrase(low: String): Boolean =
+        Regex(
+            """^\s*no\s*(?:,\s*)?(?:no\s+)?(?:need|reason|point|sense|use|way|change|switch(?:ing)?)\b""" +
+                """|\bno\s*,\s*no\s+need\b""" +
+                """|\b(?:non\s+serve|non\s+occorre|non\s+c['’]?\s*[eè]\s+bisogno|non\s+ha\s+senso)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+
+    /**
+     * R20/R21/R22: «no / no, / no scusa / no sorry / no wait / no aspetta» followed only by a
      * clean unique field correction (sectors / report / regulation) — apply as affirmation.
      * Full-plan messages («no FAR 117 report …») and further negation/doubt/condition stay blocked.
+     * Never detach «no» from idiomatic «no need / no reason / no switch …».
      */
     private fun isExplicitRejectThenCleanCorrection(low: String): Boolean {
         val surface = normalizeDutySurface(low)
@@ -1358,11 +1371,22 @@ object AletheiaOfflineNativeGuards {
         }
         // Must open with «no» (not «not» / «non» / «mica»).
         if (!Regex("""^\s*no\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) return false
+        // R22: «no need to switch…» / «no reason…» / «no, no need…» stay negations.
+        if (isIdiomaticNoNegationPhrase(low)) return false
         val rest = Regex(
             """^\s*no\s*(?:[,.]?\s*(?:wait|aspetta|scusa|sorry))?[,.]?\s*""",
             RegexOption.IGNORE_CASE
         ).replace(low, "").trim()
         if (rest.isBlank()) return false
+        // After stripping, refuse idiomatic tails that were only a comma away («no, need to…»).
+        if (isIdiomaticNoNegationPhrase("no $rest") ||
+            Regex(
+                """^(?:need|reason|point|sense|use|way|change|switch(?:ing)?)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(rest)
+        ) {
+            return false
+        }
         return isCleanAffirmativeFieldCorrection(rest)
     }
 
@@ -1375,6 +1399,14 @@ object AletheiaOfflineNativeGuards {
         if (low.isBlank() || low.contains('?')) return false
         if (Regex(
                 """\b(?:not|never|non|mai|mica|senza|do\s+not|don'?t|no)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+        ) {
+            return false
+        }
+        // R22: never treat «need/reason/… to switch» as a clean regulation correction.
+        if (Regex(
+                """^(?:need|reason|point|sense|use|way|change|switch(?:ing)?)\b""",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(low)
         ) {
@@ -1398,7 +1430,7 @@ object AletheiaOfflineNativeGuards {
             SECTOR_CORRECTION.containsMatchIn(surface) ||
                 SECTOR_CORRECTION.containsMatchIn(low) ||
                 Regex(
-                    """^(?:(?:in\s+totale|totale|sono)\s+)?\d+\s*""" +
+                    """^(?:(?:in\s+total(?:e)?|totale|sono)\s+)?\d+\s*""" +
                         """(?:sectors?|legs?|settori|tratte|flights|voli)""" +
                         """(?:\s+total(?:e|i)?)?\s*$""",
                     RegexOption.IGNORE_CASE
@@ -1462,15 +1494,16 @@ object AletheiaOfflineNativeGuards {
     private fun isBareDutyLimitOrLegalAsk(low: String): Boolean =
         Regex(
             """\b(?:""" +
-                """what\s+is\s+my\s+limit|am\s+i\s+legal|""" +
-                """qual\s+(?:e'|è|e)\s+il\s+mio\s+limite|""" +
+                """what\s+is\s+my\s+limit|am\s+i\s+legal|duty\s+limit|""" +
+                """qual\s+(?:e'|è|e)\s+(?:il\s+)?(?:mio\s+)?limite|""" +
+                """limite\s+di\s+servizio|""" +
                 """sono\s+(?:in\s+regola|legale)""" +
                 """)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
 
     /**
-     * Calculation / legality / FDP / hours ask (gaca_1640 / WholeMessage / R15-9 / R18-8 / R21).
+     * Calculation / legality / FDP / hours ask (gaca_1640 / WholeMessage / R15-9 / R18-8 / R21/R22).
      * Distinguishes limit questions from bare «?» or hypothesis («what if» / «e se»).
      */
     private fun isCourtesyLegalityAskOnPlan(low: String): Boolean =
@@ -1479,12 +1512,15 @@ object AletheiaOfflineNativeGuards {
                 """what(?:'s|\s+is)\s+(?:my\s+)?(?:(?:max(?:imum)?\s+)?(?:fdp|limit|legality)|max)|""" +
                 """what\s+is\s+my\s+(?:legality(?:\s+end\s+time)?|fdp|limit|max(?:imum)?(?:\s+fdp)?)|""" +
                 """am\s+i\s+legal|""" +
+                """sono\s+(?:in\s+regola|legale)|""" +
                 """(?:max(?:imum)?\s+)?fdp(?:\s+(?:limit|massimo))?|fdp\s+(?:limit|massimo)|""" +
                 """max(?:imum)?(?:\s+fdp)?|""" +
                 """longest\s+duty(?:\s+allowed)?|""" +
+                """duty\s+limit|""" +
                 """(?:duty\s+)?(?:allowed|limit)s?|""" +
                 """qual\s+(?:e'|è|e)\s+(?:il\s+)?(?:mio\s+)?(?:fdp|limite|legalit\w*|massimo)|""" +
                 """(?:il\s+)?massimo|""" +
+                """limite\s+di\s+servizio|""" +
                 """quante\s+ore\s+(?:posso\s+)?(?:fare|volare)|""" +
                 """mio\s+fdp\s+massimo|""" +
                 """limite|""" +
@@ -1730,14 +1766,22 @@ object AletheiaOfflineNativeGuards {
         return hit.value.trim()
     }
 
-    private fun turnEngagesDutyCalculator(low: String, raw: String, state: DutyState): Boolean {
+    private fun turnEngagesDutyCalculator(
+        low: String,
+        raw: String,
+        state: DutyState,
+        consume: DutyConsumeResult = consumeDutyMessage(raw)
+    ): Boolean {
         if (ANOTHER_SECTOR.containsMatchIn(low)) return true
         if (SECTOR_CORRECTION.containsMatchIn(low)) return true
         if (DUTY_INTENT.containsMatchIn(low)) return true
+        // R22: pure courtesy calc/limit asks («Duty limit?», «Sono in regola?») on an open
+        // plan must keep the confirmable summary (same path as «Max FDP?»).
+        if (state.hasAnyField() && isPureCourtesyCalcAsk(low, consume)) return true
         if (calculatorRequestDomain(raw) == "duty") return true
         if (calculatorFieldFragment(raw)) return true
         if (CONVERSATIONAL_DUTY_CORRECTION.containsMatchIn(low)) return true
-        val parsed = parseDutyInput(low)
+        val parsed = consume.parsed
         // A bare scheme name alone ("EASA report on …") must not open the calculator.
         // Engage only when fields/issues are present, or a prior duty state is being clarified.
         val hasDutyFields = parsed.sectors != null ||
@@ -3702,7 +3746,8 @@ object AletheiaOfflineNativeGuards {
      */
     private val DUTY_INTENT = Regex(
         """\b(legality|legalit[aà]|fdp|flight\s+duty|gaca|gace|far\s*117|far117|part\s*117|om-a|oma|settori|tratte)\b""" +
-            """|\b(maximum\s+fdp|fdp\s+massimo|max(?:imum)?\s+(?:fdp|duty))\b""" +
+            """|\b(maximum\s+fdp|fdp\s+massimo|max(?:imum)?\s+(?:fdp|duty)|duty\s+limit)\b""" +
+            """|\b(?:am\s+i\s+legal|sono\s+(?:in\s+regola|legale)|limite\s+di\s+servizio)\b""" +
             """|\b(check|calculate|calcola|controlla|ck|want|voglio|my|mio|mia)\b.{0,40}\b(legality|legalit[aà]|duty|servizio|fdp)\b""" +
             """|\b(legality|legalit[aà]|duty|servizio|fdp)\b.{0,40}\b(check|calculate|calcola|controlla|$REPORT_CLOCK_CUE|start|inizio|sector|sectors|legs?|settori|tratte)\b""" +
             """|\b(sectors?|legs?|settori|tratte)\b.{0,40}\b(gaca|gace|easa|far|$REPORT_CLOCK_CUE|duty|fdp)\b""" +
@@ -4066,7 +4111,7 @@ object AletheiaOfflineNativeGuards {
         """\b(?:""" +
             // Scheme / regulation labels
             """easa|ftl|gaca|gace|faa|far117|far|om-a|oma|part|""" +
-            """legality|legalit[aà]|legal|fdp|duty|servizio|regulation|normativa|""" +
+            """legality|legalit[aà]|legal|legale|regola|fdp|duty|servizio|regulation|normativa|""" +
             // Field labels
             """report|reporting|start|started|starts|starting|inizio|iniziat[oa]|""" +
             """presentation|presentazione|presentarmi|""" +
