@@ -274,14 +274,16 @@ object AletheiaManuals {
     )
 
     fun lookup(question: String, locale: String = "en"): Pair<String, AletheiaSource>? {
-        val q = question.lowercase()
+        // R31-3: strip benign study-intent prefixes before topic matching.
+        val stripped = stripStudyIntentPrefix(question)
+        val q = stripped.lowercase()
         val hit = entries
             .filter { entry -> entry.keywords.any { kw -> containsKeyword(q, kw) } }
             .maxByOrNull { it.priority }
             ?: return null
         // R9.2: bare factor / FTL fragments never open the card; complete topic asks still do
         // (including study phrasing like "A320 memory item…" / "flap limit speeds VFE").
-        if (!isCompleteTopicQuestion(question)) return null
+        if (!isCompleteTopicQuestion(stripped)) return null
         val it = locale.lowercase().startsWith("it")
         val title = if (it) hit.titleIt else hit.title
         val body = if (it) hit.bodyIt else hit.body
@@ -306,7 +308,7 @@ object AletheiaManuals {
      * return false so they enter pending words instead of the study card.
      */
     fun isCompleteTopicQuestion(question: String): Boolean {
-        val q = question.trim().lowercase()
+        val q = stripStudyIntentPrefix(question).trim().lowercase()
         if (q.isEmpty()) return false
         // R28-1 / R30-3: bare FTL scheme labels (optionally with conversational fillers) are
         // calculator fragments — not the FTL study card. Opening the card would
@@ -332,6 +334,16 @@ object AletheiaManuals {
         // Multi-word study requests ("A320neo limitations", "flap limit speeds VFE").
         return tokens.size >= 2
     }
+
+    /** R31-3: «domanda di studio», «per studio», «study:», «study question» before the topic. */
+    private fun stripStudyIntentPrefix(question: String): String =
+        question.replace(
+            Regex(
+                """^\s*(?:domanda\s+di\s+studio|per\s+studio|study(?:\s+question)?)\s*:?\s*""",
+                RegexOption.IGNORE_CASE
+            ),
+            ""
+        ).trim()
 
     /** Bare scheme-only turns that start piecemeal duty (not «What is EASA FTL?»). */
     private val BARE_FTL_SCHEME_FRAGMENT = Regex(

@@ -420,8 +420,49 @@ object AletheiaOfflineNativeGuards {
     fun confirmToken(lang: String): String =
         if (lang.lowercase().startsWith("it")) "conferma" else "confirm"
 
-    fun isPureConfirm(text: String): Boolean =
-        PURE_CONFIRM.matches(normalizedParameterText(text).trim())
+    fun isPureConfirm(text: String): Boolean {
+        val low = normalizedParameterText(text).trim()
+        if (PURE_CONFIRM.matches(low)) return true
+        // R31-1: structural token-set confirms (si, confermo / yes please calculate / …).
+        return isStructuralConfirm(low)
+    }
+
+    /**
+     * R31-1: after stripping punctuation, at least one explicit confirm/action token and
+     * every remaining token in a small harmless-modifier allowlist — no digits, schemes,
+     * negations, or operational/emergency words.
+     */
+    private fun isStructuralConfirm(low: String): Boolean {
+        if (low.isBlank()) return false
+        if (Regex("""\d""").containsMatchIn(low)) return false
+        if (CONFIRM_NEGATION_CUE.containsMatchIn(low)) return false
+        if (CONFIRM_SCHEME_CUE.containsMatchIn(low)) return false
+        if (CONFIRM_OPERATIONAL_BLOCK_CUE.containsMatchIn(low)) return false
+        // Consume multi-word confirm phrases first.
+        var work = low
+            .replace(Regex("""[\p{Punct}&&[^\-]]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        var confirmHits = 0
+        for (phrase in CONFIRM_ACTION_PHRASES) {
+            val re = Regex("""\b${Regex.escape(phrase)}\b""", RegexOption.IGNORE_CASE)
+            if (re.containsMatchIn(work)) {
+                confirmHits += re.findAll(work).count()
+                work = re.replace(work, " ")
+            }
+        }
+        work = work.replace(Regex("""\s+"""), " ").trim()
+        val tokens = work.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        for (tok in tokens) {
+            val t = tok.lowercase()
+            when {
+                t in CONFIRM_ACTION_TOKENS -> confirmHits++
+                t in CONFIRM_MODIFIER_TOKENS -> Unit
+                else -> return false
+            }
+        }
+        return confirmHits >= 1
+    }
 
     /** Plain «no» — rejects the open summary; does not close the duty turn (R17). */
     fun isPureNo(text: String): Boolean =
@@ -1549,8 +1590,10 @@ object AletheiaOfflineNativeGuards {
         Regex(
             """\b(?:""" +
                 """what\s+is\s+my\s+limit|am\s+i\s+legal|duty\s+limit|""" +
+                // R31-2: remaining-duty / FDP-limit phrasing
+                """how\s+much\s+duty|duty\s+(?:left|remaining)|(?:my\s+)?fdp\s+limit|""" +
                 """qual\s+(?:e'|è|e)\s+(?:il\s+)?(?:mio\s+)?limite|""" +
-                """limite\s+di\s+servizio|""" +
+                """limite\s+di\s+servizio|quanto\s+servizio\s+(?:mi\s+)?(?:resta|rimane)|""" +
                 """sono\s+(?:in\s+regola|legale)""" +
                 """)\b""",
             RegexOption.IGNORE_CASE
@@ -1575,6 +1618,8 @@ object AletheiaOfflineNativeGuards {
                 """max(?:imum)?(?:\s+fdp)?|""" +
                 """longest\s+duty(?:\s+allowed)?|""" +
                 """duty\s+limit|""" +
+                // R31-2: remaining-duty questions stay on the calculator path.
+                """how\s+much\s+duty|duty\s+(?:left|remaining)|(?:my\s+)?fdp\s+limit|""" +
                 """(?:duty\s+)?(?:allowed|limit)s?|""" +
                 """qual\s+(?:e'|è|e)\s+(?:il\s+)?(?:mio\s+)?(?:fdp|limite|legalit\w*|massimo)|""" +
                 """(?:il\s+)?(?:mio\s+)?(?:fdp\s+)?massimo|""" +
@@ -3651,13 +3696,15 @@ object AletheiaOfflineNativeGuards {
     )
     private val DUTY_FILLER = Regex(
         """\b(?:$DUTY_START_LABEL|$DUTY_NOW_LABEL|$DUTY_SECTOR_LABEL|time|at|alle|is|was|are|ore|""" +
-            """total|totale|totali|totatl|actually|scusa|anzi|realta|realtà|changed|to|in|and|e|or|o|oppure|""" +
+            """total|totale|totali|totatl|altogether|complessivamente|tutto|""" +
+            """actually|scusa|anzi|realta|realtà|changed|to|in|and|e|or|o|oppure|""" +
             """local(?:e|i)?|loc|lt|duty)\b"""
     )
     /** Whole-message confirm only — any extra content is a dirty confirm (new summary). */
     /**
-     * R30-2: whole-message natural confirmations only — no numbers, schemes, negations,
-     * or operational words (those stay dirty / pending).
+     * R30-2 / R31-1: whole-message natural confirmations only — no numbers, schemes, negations,
+     * or operational words (those stay dirty / pending). Structural token-set confirms are
+     * handled in [isStructuralConfirm].
      */
     private val PURE_CONFIRM = Regex(
         """^(?:s[iì]|yes|ok|okay|conferma|confirm|confirmed|confermo|confermato|confermare|""" +
@@ -3667,6 +3714,34 @@ object AletheiaOfflineNativeGuards {
             """d['']?accordo|vai|that'?s\s+right|looks\s+good|all\s+good|""" +
             """correct(?:\s*,?\s*go\s+ahead)?|esatto(?:\s*,?\s*vai)?|""" +
             """ok(?:ay)?\s*,?\s*go\s+ahead)[.!]*$""",
+        RegexOption.IGNORE_CASE
+    )
+    /** R31-1: explicit confirmation / action tokens (single words). */
+    private val CONFIRM_ACTION_TOKENS = setOf(
+        "si", "yes", "confermo", "confermato", "confirm", "confirmed",
+        "procedi", "calcola", "proceed", "calculate", "conferma", "confermare"
+    )
+    /** R31-1: multi-word confirm actions consumed before tokenisation. */
+    private val CONFIRM_ACTION_PHRASES = listOf("go ahead")
+    /** R31-1: harmless modifiers allowed alongside confirm tokens. */
+    private val CONFIRM_MODIFIER_TOKENS = setOf(
+        "ok", "okay", "va", "bene", "esatto", "corretto", "correct", "giusto", "perfetto",
+        "perfect", "certo", "sure", "vai", "i", "please", "per", "favore", "tutto", "dati",
+        "the", "data", "all", "thanks", "thank", "you", "grazie", "pure", "now",
+        "looks", "good", "yep", "yup", "accordo", "daccordo", "thats", "right", "also", "anche"
+    )
+    private val CONFIRM_NEGATION_CUE = Regex(
+        """\b(?:no|non|not|nope|nah|dont|don't|without|senza|mica|mai|never|cancel|annulla|cancella)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CONFIRM_SCHEME_CUE = Regex(
+        """\b(?:gaca|gace|easa|ftl|faa|far\s*117|far117|part\s*117|om-?a)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CONFIRM_OPERATIONAL_BLOCK_CUE = Regex(
+        """\b(?:smoke|fumes?|fumi|fumo|fire|fuoco|emergency|emergenza|stall|stallo|jammed|""" +
+            """overspeed|mayday|pan[\s-]?pan|wind\s*shear|gpws|tcas|evacuate|qrh|""" +
+            """engine\s+fail|go\s+around|riattaccata|landing\s+now|atterriamo)\b""",
         RegexOption.IGNORE_CASE
     )
     /** Whole-message reject of the pending summary. */
@@ -4266,11 +4341,15 @@ object AletheiaOfflineNativeGuards {
             """presentation|presentazione|presentarmi|""" +
             """sector|sectors|leg|legs|settore|settori|tratta|tratte|segment|segments|flights|voli|""" +
             """total|totale|totali|totatl|""" +
+            // R31-2: total-count adverbs around sector counts
+            """altogether|complessivamente|tutto|""" +
             // Time words / copulas (not operational factors)
             """now|current|adesso|ora|time|times|at|alle|is|was|are|ore|be|will|""" +
             """local(?:e|i)?|loc|lt|changed|to|and|e|or|o|oppure|in|with|con|di|del|della|dei|delle|""" +
             // R30-3: harmless conversational openers/fillers around clean duty data
             """listen|senti|allora|ciao|hi|hey|hello|salve|please|pls|grazie|thanks|""" +
+            // R31-2: remaining-duty question words (how much duty left / remaining)
+            """much|left|remaining|have|has|resta|rimane|rimasti|avanza|""" +
             // Request / ownership verbs + R8.3 courtesy / request category (IT+EN inflections)
             """my|mio|mia|check|checking|calculate|calculating|calcola|calcolare|calcolami|calcola?te|""" +
             """controlla|controllare|controllami|controlli|controllo|""" +

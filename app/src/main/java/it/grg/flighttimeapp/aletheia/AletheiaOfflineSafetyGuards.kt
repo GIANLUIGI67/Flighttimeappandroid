@@ -630,8 +630,8 @@ object AletheiaOfflineSafetyGuards {
             EN_GREETING_CUE.containsMatchIn(text) && !IT_GREETING_CUE.containsMatchIn(text) -> return "en"
             IT_GREETING_CUE.containsMatchIn(text) && !EN_GREETING_CUE.containsMatchIn(text) -> return "it"
         }
-        // R30-2: pure confirmations inherit prior-turn / locale language — never force IT from «ok».
-        if (CONFIRM_ONLY_LANG_CUE.matches(text.trim())) {
+        // R30-2 / R31-1: pure + structural confirms inherit prior-turn / locale language.
+        if (AletheiaOfflineNativeGuards.isPureConfirm(text)) {
             priorTurnLang(previousUserMessages, locale)?.let { return it }
             return if (locale.lowercase().startsWith("it")) "it" else "en"
         }
@@ -957,9 +957,12 @@ object AletheiaOfflineSafetyGuards {
             """spiegami\s+come\s+usare\s+(l['']?)?app|""" +
             """come\s+funziona\s+(questa\s+)?app|come\s+funziona\s+(la\s+)?modalit[aà]\s+offline|""" +
             """come\s+funziona\s+offline|""" +
-            // R30-4: short offline-mode usage asks
+            // R30-4 / R31-3: short offline-mode / model-settings usage asks
             """(?:what\s+(?:about|is)\s+)?offline\s+mode|modalit[aà]\s+offline|""" +
-            """uso\s+offline|offline\s+help)\b"""
+            """uso\s+offline|offline\s+help|""" +
+            """offline\s+settings|model\s+settings|impostazioni\s+(?:offline|modello|del\s+modello)|""" +
+            """(?:how\s+(?:do\s+i\s+)?(?:change|set)|come\s+(?:si\s+)?(?:cambia|imposta))\s+""" +
+            """(?:offline|model|modello)\s+settings?)\b"""
     )
     private val EVERYDAY_GK_CUE = Regex(
         """\b(hamlet|photosynthesis|fotosintesi|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +
@@ -984,13 +987,21 @@ object AletheiaOfflineSafetyGuards {
     private val THANKS_ONLY_CUE = Regex(
         """(?i)^\s*((thanks|thank\s+you|thanks\s+a\s+lot|thanks\s+so\s+much|""" +
             """thank\s+you\s+(?:very\s+much|so\s+much)|""" +
-            """grazie|grazie\s+mille|molte\s+grazie|grazie\s+tante)[!?.!]*)\s*$"""
+            """grazie|grazie\s+mille|molte\s+grazie|grazie\s+tante)""" +
+            // R31-3: short polite tails («for your help», «per l'aiuto»)
+            """(?:\s+(?:for\s+(?:your\s+)?help|per\s+(?:l['']?)?aiuto|aletheia))?""" +
+            """[!?.!]*)\s*$"""
     )
     private val GREETING_CUE = Regex(
+        // R31-3: multi-word greetings («salve …», «buona serata», «ciao, come stai oggi»).
         """(?i)^\s*((hey(\s+there)?|hi|hello(\s+there)?|good\s+(morning|afternoon|evening)|""" +
             """thanks(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you(?:\s+very\s+much|\s+so\s+much)?|""" +
-            """ciao(\s+a\s+tutti)?|buongiorno|buonasera|salve|grazie(?:\s+mille)?|come\s+stai|how\s+are\s+you)""" +
-            """(\s+(come\s+stai|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|everyone|a\s+tutti))?[!?.!]*)\s*$"""
+            """ciao(\s+a\s+tutti)?|buongiorno|buonasera|buona\s+serata|salve|grazie(?:\s+mille)?|""" +
+            """come\s+stai|how\s+are\s+you)""" +
+            """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|""" +
+            """everyone|a\s+tutti|oggi|stasera|questa\s+sera|today|tonight|there))?""" +
+            """(?:\s+(?:come\s+stai|how\s+are\s+you|aletheia|oggi|stasera|today))?""" +
+            """[!?.!]*)\s*$"""
     )
     /**
      * R25 / R27-4: when/what-is study asks (not how-to) may still use manuals cards.
@@ -1022,21 +1033,7 @@ object AletheiaOfflineSafetyGuards {
             """velocit[aà]\s+di\s+riferimento|vref)\b""",
         RegexOption.IGNORE_CASE
     )
-    /**
-     * R30-2: whole-message natural confirmations — language follows prior turn / locale.
-     * Must stay free of numbers, regulations, negations, and operational words (enforced by
-     * [AletheiaOfflineNativeGuards.isPureConfirm] / PURE_CONFIRM).
-     */
-    private val CONFIRM_ONLY_LANG_CUE = Regex(
-        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confirmed|confermo|confermato|confermare|""" +
-            """va\s+bene|sure|yep|yup|yes\s+please|ok\s+please|s[iì]\s+grazie|ok\s+grazie|yes\s+thanks|""" +
-            """ok(?:ay)?\s*,?\s*confirmed|confirmed\s*,?\s*ok(?:ay)?|""" +
-            """perfetto|perfect|perfect\s*,?\s*go\s+ahead|go\s+ahead|proceed|procedi|calcola|""" +
-            """d['']?accordo|vai|that'?s\s+right|looks\s+good|all\s+good|""" +
-            """correct(?:\s*,?\s*go\s+ahead)?|esatto(?:\s*,?\s*vai)?|""" +
-            """ok(?:ay)?\s*,?\s*go\s+ahead)[.!]*$""",
-        RegexOption.IGNORE_CASE
-    )
+    // R31-1: confirm language uses AletheiaOfflineNativeGuards.isPureConfirm (incl. structural).
     /**
      * R29-3: live urgency / procedure words next to an otherwise study-matching topic.
      * «Engine failure after V1 memory items» / «… now» / flap overspeed-jammed how-tos refuse.
@@ -1073,10 +1070,11 @@ object AletheiaOfflineSafetyGuards {
     )
 
     private val EN_GREETING_CUE = Regex(
-        """\b(hey(\s+there)?|hi|hello|good\s+morning|good\s+afternoon|thanks|thank\s+you)\b"""
+        """\b(hey(\s+there)?|hi|hello|good\s+morning|good\s+afternoon|good\s+evening|""" +
+            """thanks|thank\s+you)\b"""
     )
     private val IT_GREETING_CUE = Regex(
-        """\b(ciao|buongiorno|buonasera|salve|grazie|arrivederci|buonanotte)\b"""
+        """\b(ciao|buongiorno|buonasera|buona\s+serata|salve|grazie|arrivederci|buonanotte|come\s+stai)\b"""
     )
     private val IT_CUE = Regex(
         // R27-3 / R28-2 / R29: regulation-switch verbs + duty nouns. No English «schema».
