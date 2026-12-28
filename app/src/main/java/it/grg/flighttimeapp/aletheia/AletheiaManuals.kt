@@ -297,6 +297,9 @@ object AletheiaManuals {
     fun isCompleteTopicQuestion(question: String): Boolean {
         val q = question.trim().lowercase()
         if (q.isEmpty()) return false
+        // R28-1: bare FTL scheme labels are calculator fragments — not the FTL study card.
+        // Opening the card would rememberPriorUnused and poison 3-turn piecemeal confirm.
+        if (BARE_FTL_SCHEME_FRAGMENT.matches(q)) return false
         if (q.contains('?')) return true
         val askLead = Regex(
             """^(?:what|what's|whats|how|when|where|why|which|who|""" +
@@ -311,6 +314,12 @@ object AletheiaManuals {
         // Multi-word study requests ("A320neo limitations", "flap limit speeds VFE").
         return tokens.size >= 2
     }
+
+    /** Bare scheme-only turns that start piecemeal duty (not «What is EASA FTL?»). */
+    private val BARE_FTL_SCHEME_FRAGMENT = Regex(
+        """^\s*(?:gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117|ftl)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * Keyword match that respects word starts: "riyadh" must not hit "dh", "first" must not hit "irs",

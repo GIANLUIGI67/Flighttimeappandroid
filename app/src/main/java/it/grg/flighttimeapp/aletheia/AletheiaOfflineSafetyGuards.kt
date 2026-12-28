@@ -330,9 +330,13 @@ object AletheiaOfflineSafetyGuards {
     fun mustRefuseProcedureBeforeManuals(prompt: String): Boolean {
         if (!isHardOperationalSituation(prompt)) return false
         val low = normalize(prompt)
+        // Live how-to / what-should-I-do always refuse before any card.
         if (asksForActionOrProcedure(low)) return true
         // Study when/what-is without a how-to may keep the card path.
         if (STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)) return false
+        // R28-3: clean study/limit card topics (flap speed limit, engine failure after V1)
+        // without an action ask keep the verified card — never invent steps.
+        if (STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low)) return false
         return true
     }
 
@@ -592,6 +596,12 @@ object AletheiaOfflineSafetyGuards {
         when {
             EN_GREETING_CUE.containsMatchIn(text) && !IT_GREETING_CUE.containsMatchIn(text) -> return "en"
             IT_GREETING_CUE.containsMatchIn(text) && !EN_GREETING_CUE.containsMatchIn(text) -> return "it"
+        }
+        // R28-2: Italian duty/switch verbs beat EN article noise («a») and bare scheme tokens
+        // (FAR 117 / EASA FTL / GACA) that otherwise tip density to EN.
+        if (IT_DUTY_VERB_CUE.containsMatchIn(text)) return "it"
+        if (EN_DUTY_VERB_CUE.containsMatchIn(text) && !IT_DUTY_VERB_CUE.containsMatchIn(text)) {
+            return "en"
         }
         val hasIt = IT_CUE.containsMatchIn(text) || IT_ACCENT_CUE.containsMatchIn(text) ||
             IT_FUNCTION_CUE.containsMatchIn(text)
@@ -925,6 +935,18 @@ object AletheiaOfflineSafetyGuards {
             """quando\s+(?:si\s+fa|e'|e)|differen(?:ce|za)?)\b""",
         RegexOption.IGNORE_CASE
     )
+    /**
+     * R28-3: study/limit card topics without a live action ask. «Flap speed limit for flaps 3?»
+     * and bare «Engine failure after V1» open cards; «… what should I do» still refuses via
+     * [asksForActionOrProcedure] first.
+     */
+    private val STUDY_LIMIT_OR_MEMORY_TOPIC_CUE = Regex(
+        // Bare «memory items for engine failure» stays refused (R25 how-to). Study cards
+        // for flap VFE limits and the titled «Engine failure after V1» topic stay allowed.
+        """\b(?:flap\s+speeds?|speed\s+limit\s+for\s+flaps?|flaps?\s+\d+|vfe|""" +
+            """engine\s+failure\s+after\s+v1|engine[\s-]*out\s+after\s+v1)\b""",
+        RegexOption.IGNORE_CASE
+    )
     /** Short small-talk only — jokes/films are not greetings (they need network). */
     private val SMALLTALK_ONLY_CUE = Regex(
         """\b(chiacchiere|grazie|thanks)\b"""
@@ -956,8 +978,23 @@ object AletheiaOfflineSafetyGuards {
         """\b(ciao|buongiorno|buonasera|salve|grazie|arrivederci|buonanotte)\b"""
     )
     private val IT_CUE = Regex(
-        // R27-3: regulation-switch verbs + short identity asks stay IT on EN phones.
-        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|ok|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|inizio|manca|calcola|ore|controllare|legalit[aà]|passa|cambia|torna|metti|usa|chi|sei|tutti)\b"""
+        // R27-3 / R28-2: regulation-switch verbs (incl. conjugated) + short identity asks.
+        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|ok|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|inizio|manca|calcola|ore|controllare|legalit[aà]|passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|metti|mettere|usa|usare|converti|convertire|oppure|senza|mica|regole|schema|chi|sei|tutti)\b"""
+    )
+    /**
+     * R28-2: Italian duty / regulation-switch markers. Win over EN article density and
+     * bare scheme names — semantics of the message are unchanged (still blocked when
+     * oppure / senza / mica prevent applying a switch).
+     */
+    private val IT_DUTY_VERB_CUE = Regex(
+        """\b(?:passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|""" +
+            """converti|convertire|convertiamo|metti|mettere|mettiamo|usa|usare|usiamo|""" +
+            """oppure|senza|mica|normativa|regole|schema)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val EN_DUTY_VERB_CUE = Regex(
+        """\b(?:switch\s+to|change\s+(?:it\s+)?to|make\s+it|use|report|sectors?|legs?)\b""",
+        RegexOption.IGNORE_CASE
     )
     private val IT_ACCENT_CUE = Regex("""[àèéìòù]""")
     private val IT_FUNCTION_CUE = Regex(
