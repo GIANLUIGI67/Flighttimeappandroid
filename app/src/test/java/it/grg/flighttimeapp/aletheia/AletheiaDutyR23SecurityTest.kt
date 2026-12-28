@@ -129,6 +129,31 @@ class AletheiaDutyR23SecurityTest {
         }
     }
 
+    // ---- 2b: R24 «no, it's N sectors» contraction ----
+
+    @Test
+    fun p2b_noItsNSectors_apply() {
+        val cases = listOf(
+            "no, it's 5 sectors" to 5,
+            "no, it's 5 legs" to 5,
+            "no sorry, it's 6 sectors" to 6,
+            "no, it is 4 sectors" to 4
+        )
+        for ((corr, n) in cases) {
+            AletheiaDutySessions.clearAll()
+            val session = AletheiaDutySessions.forConversation("r24-its-${corr.hashCode()}")
+            val plan = "GACA report 10:00 2 sectors"
+            AletheiaOfflineNativeGuards.replyDetailed(plan, "en", emptyList(), session)
+            val r = AletheiaOfflineNativeGuards.replyDetailed(corr, "en", listOf(plan), session)!!
+            assertTrue("it's-form must confirm: $corr\n${r.text}", r.awaitingConfirm)
+            assertTrue(
+                "must show sectors $n: $corr\n${r.text}",
+                r.text.contains("$n")
+            )
+            assertFalse(r.awaitingWordsAck)
+        }
+    }
+
     // ---- 3: What is my maximum FDP? ----
 
     @Test

@@ -1066,6 +1066,8 @@ object AletheiaOfflineNativeGuards {
         s = Regex("""\bi'll\b""", RegexOption.IGNORE_CASE).replace(s, "i will")
         s = Regex("""\bi'd\b""", RegexOption.IGNORE_CASE).replace(s, "i would")
         s = Regex("""\bwhat's\b""", RegexOption.IGNORE_CASE).replace(s, "what is")
+        // R24: «it's N sectors» → «it is N sectors» (generic ' joiner would leave «its»).
+        s = Regex("""\bit's\b""", RegexOption.IGNORE_CASE).replace(s, "it is")
         s = Regex("""\bthats\b""", RegexOption.IGNORE_CASE).replace(s, "that is")
         s = Regex("""\bwon't\b""", RegexOption.IGNORE_CASE).replace(s, "will not")
         s = Regex("""\bcan't\b""", RegexOption.IGNORE_CASE).replace(s, "cannot")
@@ -1446,7 +1448,16 @@ object AletheiaOfflineNativeGuards {
             SECTOR_CORRECTION.containsMatchIn(surface) ||
                 SECTOR_CORRECTION.containsMatchIn(low) ||
                 Regex(
-                    """^(?:(?:in\s+total(?:e)?|total(?:e)?|totale|sono)\s+)?\d+\s*""" +
+                    // R24: optional «it is» / expanded «it's» before the count.
+                    """^(?:(?:it\s+is|in\s+total(?:e)?|total(?:e)?|totale|sono)\s+)?\d+\s*""" +
+                        """(?:sectors?|legs?|settori|tratte|flights|voli)""" +
+                        """(?:\s+(?:in\s+)?total(?:e|i)?)?\s*$""" +
+                        """|^total(?:e)?\s+\d+\s*""" +
+                        """(?:sectors?|legs?|settori|tratte|flights|voli)\s*$""",
+                    RegexOption.IGNORE_CASE
+                ).matches(surface.trim()) ||
+                Regex(
+                    """^(?:(?:it\s+is|in\s+total(?:e)?|total(?:e)?|totale|sono)\s+)?\d+\s*""" +
                         """(?:sectors?|legs?|settori|tratte|flights|voli)""" +
                         """(?:\s+(?:in\s+)?total(?:e|i)?)?\s*$""" +
                         """|^total(?:e)?\s+\d+\s*""" +
@@ -4235,6 +4246,8 @@ object AletheiaOfflineNativeGuards {
     private val SECTOR_CORRECTION = Regex(
         """\b(?:make\s+it|change\s+(?:it\s+)?to|imposta|metti|fai|porta(?:lo)?\s+a|cambia\s+a|ora\s+siamo\s+a)\b.{0,24}\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
             """|\b(?:\d+\s+)?(?:sectors?|legs?|settori|tratte|flights|voli)\s+total(?:e|i)?\b""" +
+            // R24: «it is N sectors/legs» (and expanded «it's N …»).
+            """|\bit\s+is\s+\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
             """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa|wait|aspetta|no\s+wait)[,.]?.{0,40}\b\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
             """|\b(?:no\s+aspetta|sorry\s+wrong|anzi|scusa)[,.]?.{0,40}\b(?:report|inizio|start|presentazione)\b.{0,12}\d""" +
             """|\b(?:no|correggi(?:\s+a)?|correction|correzione|sono)\s*[,:]?\s*\d+\s*(?:sectors?|legs?|settori|tratte|flights|voli)\b""" +
