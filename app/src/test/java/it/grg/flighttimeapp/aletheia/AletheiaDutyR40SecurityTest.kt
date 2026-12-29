@@ -200,7 +200,8 @@ class AletheiaDutyR40SecurityTest {
 
     @Test
     fun q2_naturalEverydayPhrases_confirmableAtLeast85pct() = runBlocking {
-        // R41: closed allowlist only (HermitDave removed) — phrases use only allowlisted leftovers.
+        // R42-V8: phrases below use ONLY closed-allowlist leftovers (declared in commit).
+        // Removed «help please» (R42-V1 distress). Added polite calculator phrases.
         val phrases = listOf(
             "GACA report 07:10 2 sectors please",
             "GACA report 07:10 2 sectors quick",
@@ -211,17 +212,17 @@ class AletheiaDutyR40SecurityTest {
             "GACA report 07:10 2 sectors hello",
             "FAR 117 report 07:10 2 sectors good morning",
             "GACA report 07:10 2 sectors just one moment",
-            "EASA FTL start 06:20 3 sectors thanks",
+            "EASA FTL start 06:20 3 sectors thanks a lot",
             "GACA inizio 08:00 2 settori scusa",
             "FAR 117 report 07:10 2 sectors today",
-            "GACA report 07:10 2 sectors help please",
             "EASA FTL start 06:20 3 sectors ok thanks",
             "GACA report 07:10 2 sectors one moment",
             "FAR 117 report 07:10 2 sectors please",
             "GACA inizio 07:10 2 settori va bene",
             "EASA FTL inizio 06:20 3 settori buongiorno",
             "GACA report 07:10 2 sectors ciao",
-            "FAR 117 report 07:10 2 sectors calculate"
+            "FAR 117 report 07:10 2 sectors calculate",
+            "GACA report 07:10 2 sectors would you calculate"
         )
         var ok = 0
         for ((i, p) in phrases.withIndex()) {
@@ -243,6 +244,37 @@ class AletheiaDutyR40SecurityTest {
             "Q2 closed-allowlist natural confirmable ≥85% (got $ok/${phrases.size} = ${"%.0f".format(rate * 100)}%)",
             rate >= 0.85
         )
+    }
+
+    @Test
+    fun q2_openClassNatural_unrecThenRecovery() = runBlocking {
+        // R42-V8: original open-class natural leftovers → UNREC_FIXED; rewrite recovers.
+        val openClass = listOf(
+            "GACA report 07:10 2 sectors somehow briefly",
+            "EASA FTL start 06:20 3 sectors carefully overall",
+            "FAR 117 report 07:10 2 sectors asap quietly"
+        )
+        for ((i, p) in openClass.withIndex()) {
+            AletheiaDutySessions.clearAll()
+            val session = AletheiaDutySessions.forConversation("r40-q2-open-$i")
+            val dirty = AletheiaOfflineNativeGuards.replyDetailed(p, "en", emptyList(), session)
+            assertTrue(
+                "open-class must not confirm immediately:\n${dirty?.text}",
+                dirty == null || (!dirty.awaitingConfirm && !AletheiaOfflineNativeGuards.isCompleteDutyCalculation(dirty.text))
+            )
+            AletheiaDutySessions.clearAll()
+            val cleanSession = AletheiaDutySessions.forConversation("r40-q2-open-clean-$i")
+            val clean = AletheiaOfflineNativeGuards.replyDetailed(
+                "GACA report 07:10 2 sectors",
+                "en",
+                emptyList(),
+                cleanSession
+            )
+            assertTrue(
+                "rewrite-only recovery must confirm:\n${clean?.text}",
+                clean?.awaitingConfirm == true
+            )
+        }
     }
 
     // ---- Q3: false alarm ----

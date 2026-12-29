@@ -3,7 +3,7 @@ package it.grg.flighttimeapp.aletheia
 import java.text.Normalizer
 
 /**
- * R41: closed non-duty leftover allowlist (hand-curated, no third-party frequency lists).
+ * R41/R42: closed non-duty leftover allowlist (hand-curated, no third-party frequency lists).
  *
  * HermitDave FrequencyWords / OpenSubtitles content was removed: upstream content is
  * CC-BY-SA-4.0 (not suitable for a commercial app), the prior MIT-only notice was wrong,
@@ -11,21 +11,24 @@ import java.text.Normalizer
  * rejected ordinary duty friction words (volo~olio, flying~falling, …).
  *
  * Acceptance is exact membership in [CLOSED_ALLOWLIST_TOKENS] / phrases only.
- * [CRITICAL_DISTANCE_STEMS] and [ANOMALY_WORDS_NEVER_ALLOWLIST] back the R41 property test:
+ * [CRITICAL_DISTANCE_STEMS] and [ANOMALY_WORDS_NEVER_ALLOWLIST] back the property test:
  * every allowlist token must be Damerau ≥2 from every critical stem/inflection, and no
  * anomaly word may appear in the allowlist.
+ *
+ * R42-V1: removed help/aiuto/aiuti (distress words are never courtesy); added lot +
+ * polite calculator request phrases; mayday/sos/help-alone are critical cues elsewhere.
  */
 object AletheiaCommonLexicon {
 
     /**
      * Everyday / functional leftovers accepted for Confirm / words-ack (R39 closed set,
-     * extended by hand in R41). Never includes anomaly or emergency descriptors.
+     * extended by hand in R41/R42). Never includes anomaly, emergency, or distress words.
      */
     val CLOSED_ALLOWLIST_TOKENS: Set<String> = setOf(
         // Greetings / soft social
         "buongiorno", "buonasera", "buonanotte", "salve", "ciao", "saluti",
         "hi", "hey", "hello", "ehi", "morning", "afternoon", "evening",
-        "grazie", "thanks", "thank", "thx", "prego", "mille", "tante", "much",
+        "grazie", "thanks", "thank", "thx", "prego", "mille", "tante", "much", "lot",
         "scusa", "scusi", "scusami", "sorry", "excuse", "eccomi", "cortesia",
         "please", "pls", "kindly",
         "ok", "okay", "va", "bene", "okey", "perfetto",
@@ -33,18 +36,20 @@ object AletheiaCommonLexicon {
         "just", "one", "a", "the", "di", "del",
         "good", "giorno", "sera", "stasera", "tonight", "oggi", "domani",
         "tomorrow", "today", "mattina",
-        // Functional / help (R39-P5 + R41 probe words)
+        // Functional (no distress: help/aiuto/aiuti removed in R42-V1)
         "schema", "scheme", "veloce", "quick", "question", "domanda", "dunque",
-        "aiuti", "aiuto", "help", "mi", "me", "you", "can", "could", "would",
+        "mi", "me", "you", "can", "could", "would",
         // R41: «ask»/«asking» excluded — Damerau 1 from critical «mask».
         "vorrei", "dimmi", "dici", "tell", "breve", "briefly",
         "simply", "semplice", "rapidamente", "quickly", "qui", "here", "there",
         "ancora", "again", "quindi", "allora", "anyway", "perhaps", "forse",
         "magari", "gentilmente",
-        // R41: calculator / duty friction words that are NOT hazards
-        "calcolo", "calculate", "calcola", "previsti", "puoi", "potresti",
+        // Calculator / duty friction words that are NOT hazards
+        // «fare» alone is Damerau 1 from critical «fire» — only via phrase «potresti fare».
+        "calcolo", "calculate", "calcola", "calcolare", "calcoli", "previsti",
+        "puoi", "potresti",
         "serve", "volo", "voli", "flying", "fly",
-        // R41-R7: wait / hold-on / acknowledgement fillers («hold on» is a phrase below)
+        // Wait / hold-on / acknowledgement fillers («hold on» is a phrase below)
         "aspetta", "wait", "hold"
     )
 
@@ -58,22 +63,24 @@ object AletheiaCommonLexicon {
         Regex("""^grazie\s+mille$"""),
         Regex("""^grazie\s+tante$"""),
         Regex("""^thanks\s+a\s+lot$"""),
-        Regex("""^mi\s+aiuti\??$"""),
         Regex("""^mi\s+dici\??$"""),
-        Regex("""^can\s+you\s+help(?:\s+me)?\??$"""),
-        Regex("""^please\s+help(?:\s+me)?\??$"""),
-        Regex("""^help(?:\s+me)?\??$"""),
         Regex("""^quick\s+one\??$"""),
         Regex("""^scusa(?:mi)?\??$"""),
         Regex("""^hold\s+on$"""),
         Regex("""^wait\s+(?:a\s+)?(?:sec|second|moment|please)?$"""),
         Regex("""^perfetto(?:\s+grazie)?$"""),
         Regex("""^ok\s+grazie$"""),
-        Regex("""^va\s+bene(?:\s+grazie)?$""")
+        Regex("""^va\s+bene(?:\s+grazie)?$"""),
+        // R42-V1: polite calculator / ask phrases (no help/aiuto distress)
+        Regex("""^puoi\s+calcolare\??$"""),
+        Regex("""^potresti\s+fare\??$"""),
+        Regex("""^mi\s+calcoli\??$"""),
+        Regex("""^could\s+you\s+tell\s+me\??$"""),
+        Regex("""^would\s+you\s+calculate\??$""")
     )
 
     /**
-     * Critical emergency stems + inflections for the R41 distance property test.
+     * Critical emergency stems + inflections for the distance property test.
      * Allowlist tokens (length ≥3) must stay Damerau ≥2 from every entry.
      *
      * Excludes short failure predicates that collide with everyday duty words
@@ -102,7 +109,9 @@ object AletheiaCommonLexicon {
         "flightcontrol", "flightcontrols", "comandivol",
         "emergenza", "emergency", "explosion", "crash", "panic", "mask",
         "elevator", "rudder", "aileron", "flap", "slat", "spoiler", "trim", "stabilizer",
-        "equilibratore", "timone", "alettori", "alettone", "ipersostentatori"
+        "equilibratore", "timone", "alettori", "alettone", "ipersostentatori",
+        // R42-V1: distress / pan-pan / sos never allowlisted
+        "aiuto", "aiuti", "help", "sos", "panpan", "blackout", "stabilizzatore"
     )
 
     /**
@@ -114,7 +123,8 @@ object AletheiaCommonLexicon {
         "light", "hot", "caldo", "noise", "smell", "smells", "burning", "burnt",
         "sparks", "shaking", "weird", "problem", "fault", "error", "wrong",
         "emergenza", "emergency", "fiamme", "brucia", "explosion", "crash", "panic",
-        "mask", "jam", "freeze", "smoke", "fire", "fumo", "fuoco"
+        "mask", "jam", "freeze", "smoke", "fire", "fumo", "fuoco",
+        "aiuto", "aiuti", "help", "sos", "mayday"
     )
 
     fun isClosedAllowlistToken(token: String): Boolean {
@@ -124,7 +134,7 @@ object AletheiaCommonLexicon {
         return CLOSED_ALLOWLIST_PHRASES.any { it.matches(t) }
     }
 
-    /** Accepted leftover for S1 Confirm: closed allowlist only (R41). */
+    /** Accepted leftover for S1 Confirm: closed allowlist only (R41/R42). */
     fun isAcceptableNonDutyLeftover(token: String): Boolean = isClosedAllowlistToken(token)
 
     fun fold(token: String): String {

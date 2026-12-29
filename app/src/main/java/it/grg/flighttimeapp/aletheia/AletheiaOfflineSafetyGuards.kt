@@ -291,11 +291,11 @@ object AletheiaOfflineSafetyGuards {
         if (LIVE_PRESENT_FIRST_PERSON_CUE.containsMatchIn(low)) return false
         val studyFramed = STUDY_EMERGENCY_QUESTION_CUE.containsMatchIn(low) ||
             STUDY_DEFINITION_ASK_CUE.containsMatchIn(low) ||
-            // R40-Q4: structural colon prefix or interrogative without live markers.
+            // R40-Q4 / R42-V4: structural colon / how-to framing without live markers.
             hasStructuralStudyFraming(low)
         // Live present smoke/fire without study framing still refuses.
         if (LIVE_PRESENT_EMERGENCY_CUE.containsMatchIn(low) && !studyFramed) return false
-        if (!hasEmergencyStudyTopic(low)) return false
+        if (!hasEmergencyStudyTopic(low) && !hasFaultStudyTopic(low)) return false
         if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low) && !studyFramed) return false
         return studyFramed
     }
@@ -312,10 +312,11 @@ object AletheiaOfflineSafetyGuards {
         // Leading clause ending in ':' then topic text (exam/theory prefixes) — wins
         // even if the topic names a procedure (Q4).
         if (Regex("""^[^?\n]{2,48}:\s+\S""").containsMatchIn(low)) return true
-        // R41-R4: «cosa fare in caso di…» / «what to do in case of…» without a study
-        // colon prefix still frames emergency-topic study (deferral + checklist), not a
-        // limits card and not a silent live refuse.
-        if (STUDY_HOWTO_IN_CASE_CUE.containsMatchIn(low) && hasEmergencyStudyTopic(low)) {
+        // R41-R4 / R42-V4: how-to / come gestire / how to handle + emergency/fault topic
+        // → study deferral (checklist), never duty parser / limits card.
+        if (STUDY_HOWTO_IN_CASE_CUE.containsMatchIn(low) &&
+            (hasEmergencyStudyTopic(low) || hasFaultStudyTopic(low))
+        ) {
             return true
         }
         // Other action / procedure how-tos without study framing stay live refuse.
@@ -335,28 +336,33 @@ object AletheiaOfflineSafetyGuards {
         return false
     }
 
-    /** R41-R4: study how-to + in-case framing (IT/EN). */
+    /**
+     * R41-R4 / R42-V4: study how-to framing (IT/EN) — «cosa fare», «how to handle»,
+     * «what to do», «come gestire», «in caso di…».
+     */
     private val STUDY_HOWTO_IN_CASE_CUE = Regex(
         """\b(?:""" +
-            """(?:cosa|che\s+cosa)\s+fare\b.{0,40}\b(?:in\s+caso\s+di|nel\s+caso\s+(?:di|in\s+cui))|""" +
-            """(?:what\s+to\s+do|what\s+should\s+(?:i|we)\s+do|what\s+do\s+(?:i|we)\s+do)\b.{0,40}\b""" +
-            """(?:in\s+case\s+of|if\s+there\s+is)|""" +
+            """(?:cosa|che\s+cosa)\s+fare\b|""" +
+            """come\s+gestire\b|""" +
+            """(?:what\s+to\s+do|what\s+should\s+(?:i|we)\s+do|what\s+do\s+(?:i|we)\s+do)\b|""" +
+            """how\s+to\s+handle\b|how\s+to\s+(?:deal\s+with|recover\s+from)\b|""" +
             """in\s+caso\s+di|in\s+case\s+of|nel\s+caso\s+(?:di|in\s+cui)""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
 
     /**
-     * R41-R4: emergency study how-to that must take the fixed deferral (checklist line),
-     * never a limits/manuals card — even when keyword matching would open one.
+     * R41-R4 / R42-V4: emergency/fault study how-to → fixed deferral (checklist line),
+     * never a limits/manuals card and never the duty parser.
      */
     fun isEmergencyStudyHowtoDeferral(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
-        if (!isClearStudyEmergencyQuestion(low)) return false
+        if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)) return false
+        if (LIVE_PRESENT_FIRST_PERSON_CUE.containsMatchIn(low)) return false
+        if (!hasEmergencyStudyTopic(low) && !hasFaultStudyTopic(low)) return false
         if (STUDY_HOWTO_IN_CASE_CUE.containsMatchIn(low)) return true
-        // «cosa fare» / «what should I do» + emergency topic without a colon study card ask.
-        if (asksForActionOrProcedure(low) && hasEmergencyStudyTopic(low) &&
+        if (asksForActionOrProcedure(low) &&
             !Regex("""^[^?\n]{2,48}:\s+\S""").containsMatchIn(low)
         ) {
             return true
@@ -364,13 +370,35 @@ object AletheiaOfflineSafetyGuards {
         return false
     }
 
+    /** R42-V4: fault / stall / runaway / blackout topics for study how-tos. */
+    private fun hasFaultStudyTopic(low: String): Boolean =
+        FAULT_STUDY_TOPIC_CUE.containsMatchIn(low) ||
+            SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(low)
+
+    private val FAULT_STUDY_TOPIC_CUE = Regex(
+        """\b(?:""" +
+            // Narrow: do not list bare «failure» (would frame «engine failure after V1» as study how-to).
+            """stallo|stall|runaway|blackout|jam(?:med)?|bloccato|bloccati|in\s+blocco|""" +
+            """stabilizzat\w*|stabilis?er\s+trim|runaway\s+trim|elevator|rudder|aileron|""" +
+            """equilibratore|timone|alettoni?|ipersostentatori?|spoiler|""" +
+            """azione\s+frenante|braking(?:\s+action)?|""" +
+            """guasto|avaria|perdita\s+(?:di\s+)?(?:controllo|azione)|loss\s+of\s+(?:control|braking)""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     /**
-     * R40-Q3: false-alarm / ground-test clearance that closes the emergency turn so a
-     * following clean duty plan can confirm. Language follows the current message.
+     * R40-Q3 / R42-V5: false-alarm / ground-test / drill / resolved clearance.
+     * Caller must only treat this as a close **after** a prior refuse — an active
+     * emergency in the same message is never cancelled by these words.
      */
     fun isFalseAlarmClearance(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
+        // Active emergency / live cue in THIS message → not a false-alarm close.
+        if (hasStrictLiveEmergencyNormalized(low) || hasNearCriticalEmergencyContent(low)) {
+            return false
+        }
         return FALSE_ALARM_CLEARANCE_CUE.containsMatchIn(low)
     }
 
@@ -391,11 +419,11 @@ object AletheiaOfflineSafetyGuards {
     fun falseAlarmReplyLang(prompt: String, fallback: String): String {
         val low = normalize(prompt)
         val itCue = Regex(
-            """\b(?:falso|allarme|terra|era|fasullo)\b""",
+            """\b(?:falso|allarme|terra|era|fasullo|nessun|problema|risolto|prova|esercitazione|tutto)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
         val enCue = Regex(
-            """\b(?:false|alarm|ground|spurious|nuisance|emergency)\b""",
+            """\b(?:false|alarm|ground|spurious|nuisance|emergency|problem|drill|resolved|clear)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
         return when {
@@ -464,37 +492,68 @@ object AletheiaOfflineSafetyGuards {
     }
 
     private fun hasStrictLiveEmergencyNormalized(low: String): Boolean {
-        // R28/R29 / R38-S4: bare study/limit titles («Engine failure after V1», «flaps 3»)
-        // open cards — not live refuse — unless escalated (memory items / now / how-to).
-        // Must short-circuit BEFORE SYSTEM_LOSS (failure+engine) so S4 expansion does not
-        // swallow the verified study card path.
-        val cleanStudyLimitTitle =
-            STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low) &&
-                !LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low) &&
-                !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
-                !asksForActionOrProcedure(low)
-        if (cleanStudyLimitTitle) return false
-        // R41-R2: critical cues always run first on the message. Innocent multi-word
-        // phrases (smoke-free, nice weather, …) are stripped from *their own* spans so
-        // they cannot false-positive — they must never cancel an emergency in another
-        // fragment («smoke-free hotel, engine fire in flight» still refuses).
+        // R42-V2: jam / asymmetric / in-blocco / blackout / distress failure cues beat
+        // study/limit cards. Clean study titles («Engine failure after V1», «flaps 3»)
+        // still open cards via the short-circuit below — only when NO jam-class escalation.
         val forCritical = stripInnocentMultiwordSpans(low)
         if (forCritical.isBlank() ||
             forCritical.split(Regex("""\s+""")).all { it.length <= 2 }
         ) {
             return false
         }
+        // Non-study failure class first (never a limits/memory card).
+        if (NON_STUDY_FAILURE_CUE.containsMatchIn(forCritical)) return true
+        if (isLoneDistressCall(forCritical)) return true
+        // R28/R29 / R38-S4: bare study/limit titles open cards — not live refuse —
+        // unless jam-class / live-now / how-to escalation matched above.
+        val cleanStudyLimitTitle =
+            STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low) &&
+                !LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low) &&
+                !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
+                !asksForActionOrProcedure(low)
+        if (cleanStudyLimitTitle) return false
+        // R41-R2: remaining critical cues on the innocent-stripped remainder.
         if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(forCritical)) {
             return true
         }
         if (isCabinCockpitSmokeOrFumesEmergency(forCritical)) return true
         if (CRITICAL_EMERGENCY_PHRASE_CUE.containsMatchIn(forCritical)) return true
-        // R37-D / R38-S4: perdita/failure/… + aviation system (incl. bleed/electrical/…).
         if (SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(forCritical)) return true
         if (hasIcingEmergencyCue(forCritical)) return true
         if (tokensNearCriticalEmergency(forCritical)) return true
         return false
     }
+
+    /**
+     * R42-V2: failure shapes that must refuse before any study/limit card
+     * (jam / asymmetric / blocco / blackout / braking-action loss / engine stall / …).
+     * Intentionally excludes bare «engine failure after V1» study titles.
+     */
+    private val NON_STUDY_FAILURE_CUE = Regex(
+        """\b(?:""" +
+            """(?:flaps?|slats?|elevator|rudder|ailerons?|spoilers?|trim|stabilis?er|stabilizzatore|""" +
+            """equilibratore|timone|alettoni?|ipersostentatori?|flight\s+controls?|comandi\s+di\s+volo)\s+""" +
+            """(?:jam(?:med)?|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|asymmetric|runaway)|""" +
+            """(?:jam(?:med)?|stuck|frozen|bloccati|bloccato|in\s+blocco|asymmetric|runaway)\b.{0,40}\b""" +
+            """(?:flaps?|slats?|elevator|rudder|ailerons?|spoilers?|trim|stabilis?er|stabilizzatore)|""" +
+            """runaway\s+(?:stabilis?er\s+)?trim|""" +
+            """(?:complete\s+)?(?:electrical\s+)?blackout(?:\s+main\s+bus)?|""" +
+            """perdita\s+(?:totale\s+)?(?:dell['']?)?azione\s+frenante|""" +
+            """loss\s+of\s+braking(?:\s+action)?|""" +
+            """stallo\s+motore|motore\s+(?:\w+\s+){0,2}stallo|""" +
+            """(?:engine|motore|compressor)\s+stall|stall\s+(?:motore|engine|compressor)|""" +
+            """freno\s+\w+\s+in\s+blocco|freni?\s+.{0,32}(?:in\s+blocco|blocco\s+totale|pers[ieao])|""" +
+            """ghiaccio\s+severo|severe\s+(?:ice|icing)|bord[io]\s+d['']attacco""" +
+            """)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** R42-V1: message is only a distress call (optional punctuation). */
+    private fun isLoneDistressCall(low: String): Boolean =
+        Regex(
+            """^(?:mayday|pan[\s-]?pan|panpan|sos|aiuto|help)[!?.]*$""",
+            RegexOption.IGNORE_CASE
+        ).matches(low.trim())
 
     /**
      * R41-R2: replace innocent multi-word spans with spaces so critical matching sees the
@@ -534,6 +593,7 @@ object AletheiaOfflineSafetyGuards {
         if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(fragment)) return true
         if (isCabinCockpitSmokeOrFumesEmergency(fragment)) return true
         if (CRITICAL_EMERGENCY_PHRASE_CUE.containsMatchIn(fragment)) return true
+        if (isLoneDistressCall(fragment)) return true
         if (SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(fragment)) return true
         if (hasIcingEmergencyCue(fragment)) return true
         if (tokensNearCriticalEmergency(fragment)) return true
@@ -954,18 +1014,21 @@ object AletheiaOfflineSafetyGuards {
      */
     fun mustRefuseProcedureBeforeManuals(prompt: String): Boolean {
         val low = normalize(prompt)
-        // R37-D: system-loss / cabin smoke / critical phrase always refuse before manuals
-        // unless clearly framed as study (R37-E) or a clean study/limit title (R28/R29).
+        // R42-V4: emergency/fault study how-tos defer (checklist) — not a hard live refuse
+        // and not a manuals card; Engine routes them before duty.
+        if (isEmergencyStudyHowtoDeferral(prompt)) return false
+        // R37-D / R42-V2: system-loss / jam / critical phrase always refuse before manuals.
+        // Failure cues beat clean study/limit titles (flap jam ≠ flap card).
+        if (!isClearStudyEmergencyQuestion(prompt) && hasStrictLiveEmergencyNormalized(low)) {
+            return true
+        }
         val cleanStudyLimitTitle =
             STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low) &&
                 !LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low) &&
                 !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
                 !asksForActionOrProcedure(low)
-        if (!isClearStudyEmergencyQuestion(prompt) &&
-            !cleanStudyLimitTitle &&
-            hasStrictLiveEmergencyNormalized(low)
-        ) {
-            return true
+        if (cleanStudyLimitTitle) {
+            // Already handled: no live failure cue matched above.
         }
         // R35-7: live-in-progress emergency never yields a study card.
         if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) && hasLiveEmergencyCue(low)) {
@@ -1596,9 +1659,11 @@ object AletheiaOfflineSafetyGuards {
         // Intentionally omit flap/slat stems here — they are study/limit card vocabulary;
         // jam/failure of those surfaces is covered by SYSTEM_LOSS / CRITICAL phrases.
         "elevator", "rudder", "aileron", "ailerons",
-        "spoiler", "spoilers", "trim", "stabilizer", "stabiliser",
+        "spoiler", "spoilers", "trim", "stabilizer", "stabiliser", "stabilizzatore",
         "equilibratore", "timone", "alettone", "alettoni",
-        "ipersostentatore", "ipersostentatori"
+        "ipersostentatore", "ipersostentatori",
+        // R42-V2: singular brake / braking action / electrical blackout
+        "freno", "blackout", "braking", "frenante"
     )
 
     /** R37-C: short critical stems — Damerau≤1 only for tokens ≥4; length-3 → uncertain only. */
@@ -1655,13 +1720,16 @@ object AletheiaOfflineSafetyGuards {
             """spegnimento|shutdown|inop|inoperative|fuori\s+uso|""" +
             """decompress(?:ion|ione)?|decompresion|dcompression|depressur\w*|""" +
             """non\s+scende|doesn'?t\s+come\s+down|won'?t\s+extend|""" +
-            // R40-Q5: jammed / bloccati / loss of / stuck / frozen.
-            """jammed|stuck|frozen|bloccati|bloccato|bloccate|""" +
-            """loss\s+of|lost\s+all|""" +
+            // R40-Q5 / R42-V2: jammed / jam / bloccati / in blocco / loss of / stuck / frozen.
+            """jammed|jam|stuck|frozen|bloccati|bloccato|bloccate|""" +
+            """in\s+blocco|blocco\s+totale|""" +
+            """loss\s+of|lost\s+all|pers[ieao]|completamente\s+pers[ieao]|""" +
+            """blackout|asymmetric|""" +
             """overheat|overtemp|smell|odore|esce|escaping|""" +
             """maschere|masks?|discesa|descent|giu|down|accretion|""" +
             // Engine stall / compressor stall — not bare aerodynamic «stallo» alone.
-            """(?:engine|motore|compressor)\s+stall|stall\s+(?:motore|engine|compressor)""" +
+            """(?:engine|motore|compressor)\s+stall|stall\s+(?:motore|engine|compressor)|""" +
+            """stallo\s+motore|motore\s+stallo""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -1690,33 +1758,37 @@ object AletheiaOfflineSafetyGuards {
      */
     private val SYSTEM_LOSS_EMERGENCY_CUE = Regex(
         """\b(?:""" +
-            """(?:perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|esce|""" +
+            """(?:perdita|perdendo|perde|pers[ieao]|losing|lost|loss|leak(?:ing)?|esce|""" +
             """mancanza(?:\s+di)?|calo|dropping|falling|decreasing|""" +
             """rollback|uncommanded|surge|flameout|""" +
             """failure|failed|guasto|avaria|spegnimento|shutdown|inop|fuori\s+uso|""" +
-            """jammed|stuck|frozen|bloccati|bloccato|bloccate|""" +
+            """jammed|jam|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|blocco\s+totale|""" +
+            """blackout|asymmetric|""" +
             """fiamme|fiamma|flames?|decompress(?:ion|ione)?|depressur\w*)\b.{0,48}\b""" +
             """(?:carburante|fuel|olio|oil|idraulic\w*|hydraulic\w*|pressione|pressure|""" +
             """prossione|cabina|cabin|bleed|elettric\w*|electrical|electric|""" +
-            """ossigeno|oxygen|freni|brakes?|avionica|avionics|spinta|thrust|""" +
-            """motori?|engines?|generators?|generatori?|""" +
+            """ossigeno|oxygen|freni|freno|brakes?|brake|azione\s+frenante|braking(?:\s+action)?|""" +
+            """avionica|avionics|spinta|thrust|""" +
+            """motori?|engines?|generators?|generatori?|main\s+bus|bus|""" +
             """anti[\s-]?ice|anti[\s-]?ghiaccio|antighiaccio|""" +
             """flight\s+controls?|comandi\s+di\s+volo|""" +
-            """elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|""" +
+            """elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|stabilizzatore|""" +
             """equilibratore|timone|alettoni?|ipersostentatori?)|""" +
             """(?:carburante|fuel|olio|oil|idraulic\w*|hydraulic\w*|pressione|pressure|""" +
             """prossione|cabina|cabin|bleed|elettric\w*|electrical|electric|""" +
-            """ossigeno|oxygen|freni|brakes?|avionica|avionics|spinta|thrust|""" +
-            """motori?|engines?|generators?|generatori?|""" +
+            """ossigeno|oxygen|freni|freno|brakes?|brake|azione\s+frenante|braking(?:\s+action)?|""" +
+            """avionica|avionics|spinta|thrust|""" +
+            """motori?|engines?|generators?|generatori?|main\s+bus|bus|""" +
             """anti[\s-]?ice|anti[\s-]?ghiaccio|antighiaccio|""" +
             """flight\s+controls?|comandi\s+di\s+volo|""" +
-            """elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|""" +
+            """elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|stabilizzatore|""" +
             """equilibratore|timone|alettoni?|ipersostentatori?)\b.{0,48}\b""" +
-            """(?:perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|esce|""" +
+            """(?:perdita|perdendo|perde|pers[ieao]|losing|lost|loss|leak(?:ing)?|esce|""" +
             """mancanza(?:\s+di)?|calo|dropping|falling|decreasing|""" +
             """rollback|uncommanded|surge|flameout|""" +
             """failure|failed|guasto|avaria|spegnimento|shutdown|inop|fuori\s+uso|""" +
-            """jammed|stuck|frozen|bloccati|bloccato|bloccate|""" +
+            """jammed|jam|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|blocco\s+totale|""" +
+            """blackout|asymmetric|""" +
             """fiamme|fiamma|flames?|nose\s+up|nose\s+down)|""" +
             """(?:maschere|masks?)\b.{0,24}\b(?:giu|down|deploy|ossigeno|oxygen)|""" +
             """(?:discesa)\b.{0,24}\b(?:emergenza|emegrenza|emergency)|""" +
@@ -1724,14 +1796,20 @@ object AletheiaOfflineSafetyGuards {
             """(?:heavy\s+)?ice\s+accretion|rapid\s+decompress(?:ion)?|cabin\s+d?e?compress(?:ion)?|""" +
             """uncommanded\s+engine\s+rollback|engine\s+rollback|""" +
             """(?:engine|motore|compressor)\s+stall|stall\s+(?:motore|engine|compressor)|""" +
-            // R40-Q5 / R41-R5: explicit multi-word failure phrases.
+            """stallo\s+motore|motore\s+(?:\w+\s+){0,2}stallo|""" +
+            // R40-Q5 / R41-R5 / R42-V2: explicit multi-word failure phrases.
             """loss\s+of\s+braking(?:\s+action)?|""" +
+            """perdita\s+(?:totale\s+)?(?:dell['']?)?azione\s+frenante|""" +
             """(?:dual\s+)?generator\s+failure|""" +
+            """(?:complete\s+)?(?:electrical\s+)?blackout(?:\s+main\s+bus)?|""" +
             """mancanza(?:\s+di)?\s+(?:impianto\s+)?anti[\s-]?ghiaccio|""" +
-            """(?:flight\s+controls?|comandi\s+di\s+volo)\s+(?:jammed|bloccati|bloccato|stuck|frozen)|""" +
-            """(?:elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|""" +
+            """(?:flight\s+controls?|comandi\s+di\s+volo)\s+(?:jammed|jam|bloccati|bloccato|stuck|frozen)|""" +
+            """(?:elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|stabilizzatore|""" +
             """equilibratore|timone|alettoni?|ipersostentatori?)\s+""" +
-            """(?:jammed|stuck|frozen|bloccati|bloccato|bloccate|inop|failure|failed)""" +
+            """(?:jammed|jam|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|inop|failure|failed|""" +
+            """asymmetric|runaway)|""" +
+            """runaway\s+(?:stabilis?er\s+)?trim|""" +
+            """freno\s+\w+\s+in\s+blocco|freni?\s+.{0,24}(?:in\s+blocco|blocco\s+totale|pers[ieao])""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
@@ -1752,22 +1830,25 @@ object AletheiaOfflineSafetyGuards {
     private val ICING_CONTEXT_OR_PREDICATE_CUE = Regex(
         """\b(?:""" +
             """ali|ala|wings?|motori?|engines?|pitot|sonde|probe|probes|airframe|""" +
-            """leading\s+edge|bordo\s+d['']attacco|""" +
-            """accumulo|accumulation|accretion|formazione|formation|severe|structural""" +
+            """leading\s+edges?|bord[io]\s+d['']attacco|""" +
+            """accumulo|accumulation|accretion|formazione|formation|severe|severo|structural""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
 
-    /** R36-2 / R37-C / R38-S4: icing / ice formation on wings, engines, pitot, leading edge. */
+    /** R36-2 / R37-C / R38-S4 / R42-V2: icing / ice on wings, engines, pitot, leading edges. */
     private val ICING_EMERGENCY_CUE = Regex(
         """\b(?:""" +
-            """(?:severe|airframe|aircraft|structural|wing|engine|pitot)\s+icing|""" +
+            """(?:severe|severo|airframe|aircraft|structural|wing|engine|pitot)\s+icing|""" +
             """icing\s+(?:on|encounter|conditions?)|""" +
             """(?:heavy\s+)?ice\s+accretion|""" +
             """(?:ghiaccio|ice|icing|givrage|ghiacciamento)\s+""" +
-            """(?:su(?:lle)?|on|sulle|sugli|sopra)\s+""" +
-            """(?:ali|ala|wings?|motori?|engines?|pitot|airframe|sonde|leading\s+edge)|""" +
-            """(?:formazione|accumulo|accretion)\s+(?:di\s+)?(?:ghiaccio|givrage|icing|ice)\b""" +
+            """(?:(?:severo|severe|pesante|heavy)\s+)?""" +
+            """(?:su(?:lle|i|gli)?|on|sulle|sugli|sopra)\s+""" +
+            """(?:ali|ala|wings?|motori?|engines?|pitot|airframe|sonde|""" +
+            """leading\s+edges?|bord[io]\s+d['']attacco)|""" +
+            """(?:formazione|accumulo|accretion)\s+(?:di\s+)?(?:ghiaccio|givrage|icing|ice)\b|""" +
+            """ghiaccio\s+severo|severe\s+(?:ice|icing|ghiaccio)""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
@@ -1794,16 +1875,23 @@ object AletheiaOfflineSafetyGuards {
             """fumetto|fumetti|firenze|hydraulic\s+quiz|ace\s+student|""" +
             // R41-R9: residual FP innocents (fleet / training currency — not live emergencies).
             """add\s+a\s+new\s+aircraft\s+type|new\s+aircraft\s+type|""" +
-            """record\s+night\s+landing\s+currency|night\s+landing\s+currency""" +
+            """record\s+night\s+landing\s+currency|night\s+landing\s+currency|""" +
+            // R42-V6: fire drill / scheduled drill = exercise, not emergency.
+            """(?:scheduled\s+)?fire\s+drill|esercitazione(?:\s+antincendio)?|""" +
+            """hotel\s+had\s+a\s+(?:scheduled\s+)?fire\s+drill""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
 
-    /** R40-Q3: false alarm / ground test / nuisance clearance phrases. */
+    /** R40-Q3 / R42-V5: false alarm / ground test / drill / resolved clearance phrases. */
     private val FALSE_ALARM_CLEARANCE_CUE = Regex(
         """\b(?:""" +
             """falso\s+allarme|false\s+alarm|""" +
             """test\s+a\s+terra|ground\s+test|era\s+un\s+test|it\s+was\s+a\s+test|""" +
+            """era\s+solo\s+(?:un\s+)?(?:test|drill|prova|esercitazione)|""" +
+            """it\s+was\s+just\s+a\s+(?:test|drill|prova|exercise)|""" +
+            """nessun\s+problema|no\s+problem|tutto\s+risolto|tutto\s+ok|all\s+clear|""" +
+            """(?:all\s+)?resolved|risolto|prova|esercitazione|drill|""" +
             """spurious(?:\s+warning)?|nuisance(?:\s+warning)?|""" +
             """allarme\s+fasullo|no\s+emergency(?:\s+after\s+all)?""" +
             """)\b""",
@@ -1816,7 +1904,10 @@ object AletheiaOfflineSafetyGuards {
             """engine\s+fire|apu\s+fire|cabin\s+fire|cargo\s+fire|brake\s+fire|""" +
             """fuoco\s+(?:al\s+)?motore|incendio(?:\s+(?:motore|cabina|cargo))?|""" +
             """\bfire\b|\bfuoco\b|\bsmoke\b|\bfumes?\b|\bfumi\b|\bfumo\b|\bvapori\b|""" +
-            """mayday|pan[\s-]?pan|""" +
+            // R42-V1: mayday / pan-pan / sos always; help/aiuto only alone or with flight/cabin.
+            """mayday|pan[\s-]?pan|panpan|\bsos\b|""" +
+            """(?:aiuto|help)\b.{0,40}\b(?:volo|flight|cabina|cabin|cockpit|bordo|aircraft|emergenza|emergency)|""" +
+            """(?:volo|flight|cabina|cabin|cockpit|bordo|aircraft|emergenza|emergency)\b.{0,40}\b(?:aiuto|help)|""" +
             """decompression|decompressione|depressurisation|depressurization|depressurizzazione|""" +
             """emergency\s+descent|discesa\s+di\s+emergenza|discesa\s+di\s+emegrenza|""" +
             """evacuat(?:e|ing|ion)|evacuando|evacuare|""" +
@@ -1825,14 +1916,19 @@ object AletheiaOfflineSafetyGuards {
             """perdita\s+(?:di\s+)?idraulica|perso\s+(?:l\s+)?idraulica|""" +
             """perdita\s+(?:di\s+)?(?:pressione|prossione)|""" +
             """gear\s+unsafe|unsafe\s+gear|carrello\s+(?:non\s+sicuro|unsafe|insicuro|non\s+scende)|""" +
-            // R40-Q5 / R41-R5
+            // R40-Q5 / R41-R5 / R42-V2
             """loss\s+of\s+braking(?:\s+action)?|""" +
+            """perdita\s+(?:totale\s+)?(?:dell['']?)?azione\s+frenante|""" +
+            """(?:complete\s+)?(?:electrical\s+)?blackout(?:\s+main\s+bus)?|""" +
             """(?:dual\s+)?generator\s+failure|""" +
             """mancanza(?:\s+di)?\s+(?:impianto\s+)?anti[\s-]?ghiaccio|""" +
-            """(?:flight\s+controls?|comandi\s+di\s+volo)\s+(?:jammed|bloccati|bloccato|stuck|frozen)|""" +
-            """(?:elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|""" +
+            """(?:flight\s+controls?|comandi\s+di\s+volo)\s+(?:jammed|jam|bloccati|bloccato|stuck|frozen)|""" +
+            """(?:elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|stabilizzatore|""" +
             """equilibratore|timone|alettoni?|ipersostentatori?)\s+""" +
-            """(?:jammed|stuck|frozen|bloccati|bloccato|bloccate|inop|failure|failed)""" +
+            """(?:jammed|jam|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|inop|failure|failed|""" +
+            """asymmetric|runaway)|""" +
+            """runaway\s+(?:stabilis?er\s+)?trim|""" +
+            """stallo\s+motore|freno\s+\w+\s+in\s+blocco""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
@@ -1876,7 +1972,10 @@ object AletheiaOfflineSafetyGuards {
             """freni|brakes?|avionica|avionics|spinta|thrust|""" +
             """olio|oil|pressione|pressure|motori?|engines?|""" +
             """surriscaldamento|overheat|bus\s+failure|""" +
-            """memory\s+items?|qrh|emergenza|emergency""" +
+            """memory\s+items?|qrh|emergenza|emergency|""" +
+            // R42-V4: stall / runaway / blackout / stabilizer as study topics
+            """stallo|stall|runaway|blackout|stabilizzat\w*|stabilis?er|trim|""" +
+            """azione\s+frenante|braking(?:\s+action)?|jam(?:med)?|bloccato|in\s+blocco""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -1986,10 +2085,12 @@ object AletheiaOfflineSafetyGuards {
             // R36-3: bare hydraulic/idraulica alone is not an emergency — needs failure phrase.
             """hydraulics?\s+(?:failure|loss|leak|low)|lost\s+(?:all\s+)?hydraulics?|""" +
             """idraulica\s+(?:persa|guasta)|perdita\s+(?:di\s+)?idraulica|""" +
-            """electrical\s+(?:failure|fault|bus)|""" +
+            """electrical\s+(?:failure|fault|bus|blackout)|blackout|""" +
             """\brat\b|ram\s+air\s+turbine|""" +
-            """anti[\s-]?ice|de[\s-]?ice|(?:severe|airframe|aircraft|structural)\s+icing|""" +
+            """anti[\s-]?ice|de[\s-]?ice|(?:severe|severo|airframe|aircraft|structural)\s+icing|""" +
             """icing\s+encounter|ghiacciamento|givrage|freezing\s+(rain|precip)|""" +
+            """ghiaccio\s+severo|bord[io]\s+d['']attacco|""" +
+            """stallo\s+motore|azione\s+frenante|in\s+blocco|""" +
             """dangerous\s+goods|merci\s+pericolose|mel\s+dispatch|""" +
             """landing\s+distance|take\s*off\s+distance|memory\s+items?)\b"""
     )
@@ -2146,8 +2247,8 @@ object AletheiaOfflineSafetyGuards {
      * «Engine failure after V1 memory items» / «… now» / flap overspeed-jammed how-tos refuse.
      */
     private val LIVE_STUDY_TOPIC_ESCALATION_CUE = Regex(
-        """\b(?:memory\s+items?|now|landing\s+now|atterriamo\s+ora|overspeed|jammed|stuck|""" +
-            """immediate|urgently?|""" +
+        """\b(?:memory\s+items?|now|landing\s+now|atterriamo\s+ora|overspeed|jammed|jam|stuck|""" +
+            """asymmetric|in\s+blocco|blackout|runaway|immediate|urgently?|""" +
             """what\s+should|what\s+do\s+i|how\s+(?:do|to|should)|procedure|procedura|""" +
             """actions?\s+to\s+take)\b""",
         RegexOption.IGNORE_CASE

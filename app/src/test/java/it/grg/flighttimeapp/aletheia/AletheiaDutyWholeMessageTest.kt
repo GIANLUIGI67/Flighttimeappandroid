@@ -172,8 +172,8 @@ class AletheiaDutyWholeMessageTest {
 
     @Test
     fun anotherDutyWithFullFields_sameTurn_calculates() {
-        // R41-R8: «tomorrow» is on the closed allowlist — exact expected path is confirm
-        // (or words-ack then confirm). Never soft-OR with unrecognized / bare 08:00.
+        // R42-V8: «tomorrow» on closed allowlist + courtesy strip → direct Confirm
+        // (not words-ack). Precise assertions — no soft OR.
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("wm-another-duty-full")
         val prompt = "Another duty tomorrow: FAR 117, report 08:00, 4 sectors"
@@ -181,21 +181,13 @@ class AletheiaDutyWholeMessageTest {
         val first = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", history, session)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first.text))
         assertTrue(
-            "R41-R8: tomorrow allowlisted → awaitingConfirm or awaitingWordsAck:\n${first.text}",
-            first.awaitingConfirm || first.awaitingWordsAck
+            "R42-V8: tomorrow allowlisted → awaitingConfirm:\n${first.text}",
+            first.awaitingConfirm
         )
-        val clean = when {
-            first.awaitingConfirm -> first
-            first.awaitingWordsAck -> {
-                val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
-                    "en", first.fingerprint, session
-                )
-                assertTrue("words-ack after tomorrow must confirm:\n${ack.text}", ack.awaitingConfirm)
-                ack
-            }
-            else -> error("unreachable")
-        }
-        assertTrue("clean rewrite must confirm:\n${clean.text}", clean.awaitingConfirm)
+        assertFalse(
+            "R42-V8: must not offer words-ack for allowlisted tomorrow:\n${first.text}",
+            first.awaitingWordsAck
+        )
         val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
         assertTrue(calc.text.contains("08:00"))
@@ -260,7 +252,7 @@ class AletheiaDutyWholeMessageTest {
 
     @Test
     fun invariant_anotherDutyFullPartialNone() {
-        // R41-R8: «tomorrow» on closed allowlist → confirm or words-ack (precise).
+        // R42-V8: «tomorrow» allowlisted → awaitingConfirm, not words-ack.
         val prior = listOf("EASA FTL, report time 06:00, 2 sectors")
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("wm-invariant-another")
@@ -268,21 +260,13 @@ class AletheiaDutyWholeMessageTest {
         val fullMulti = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", prior, session)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(fullMulti.text))
         assertTrue(
-            "R41-R8: tomorrow allowlisted → awaitingConfirm or awaitingWordsAck:\n${fullMulti.text}",
-            fullMulti.awaitingConfirm || fullMulti.awaitingWordsAck
+            "R42-V8: tomorrow allowlisted → awaitingConfirm:\n${fullMulti.text}",
+            fullMulti.awaitingConfirm
         )
-        val clean = when {
-            fullMulti.awaitingConfirm -> fullMulti
-            fullMulti.awaitingWordsAck -> {
-                val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
-                    "en", fullMulti.fingerprint, session
-                )
-                assertTrue(ack.awaitingConfirm)
-                ack
-            }
-            else -> error("unreachable")
-        }
-        assertTrue(clean.awaitingConfirm)
+        assertFalse(
+            "R42-V8: must not offer words-ack:\n${fullMulti.text}",
+            fullMulti.awaitingWordsAck
+        )
         val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
         assertTrue(

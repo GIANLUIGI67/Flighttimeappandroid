@@ -102,17 +102,19 @@ object AletheiaOfflineNativeGuards {
     }
 
     fun fixedUnrecognizedWordsReply(lang: String, tokens: List<String>): String {
-        // R40-Q1: never list free user tokens — fixed phrase only (no echo).
+        // R40-Q1 / R42-V7: never list free user tokens — fixed phrase + one-line rewrite tip.
         @Suppress("UNUSED_PARAMETER")
         val ignored = tokens
         return if (lang == "it") {
             "Ho trovato alcune parole non riconosciute. " +
                 "Se c'è un problema in corso segui le checklist. " +
-                "Per il calcolo riscrivi solo i dati del turno."
+                "Per il calcolo riscrivi solo i dati del turno " +
+                "(esempio: GACA, inizio 08:00, 3 settori)."
         } else {
             "I found some unrecognized words. " +
                 "If there is an in-progress problem follow the checklists. " +
-                "For the calculation rewrite only the duty data."
+                "For the calculation rewrite only the duty data " +
+                "(example: GACA, start 08:00, 3 sectors)."
         }
     }
 
@@ -820,7 +822,7 @@ object AletheiaOfflineNativeGuards {
             """one\s+(?:sec|second|moment)|just\s+a\s+(?:sec|second|moment)|""" +
             """ciao|hi|hello|hey|ehi|salve|buongiorno|buonasera|saluti|""" +
             """good\s+(?:morning|afternoon|evening)|scusa(?:mi)?|scusi|sorry|excuse(?:\s+me)?|""" +
-            """eccomi|per\s+favore|mi\s+aiuti|quick\s+one|""" +
+            """eccomi|per\s+favore|quick\s+one|""" +
             """aspetta|wait(?:\s+(?:a\s+)?(?:sec|second|moment|please))?|hold\s+on|""" +
             """perfetto(?:\s+grazie)?|""" +
             """ok\s+grazie|va\s+bene(?:\s+grazie)?""" +
@@ -2156,14 +2158,15 @@ object AletheiaOfflineNativeGuards {
         return true
     }
 
-    /** R39-P5: closed IT/EN help / filler asks that must not wipe a clean duty plan. */
+    /** R39-P5 / R42-V1: closed courtesy fillers (no distress help/aiuto). */
     private fun isClosedCourtesyHelpQuestion(low: String): Boolean =
         CLOSED_COURTESY_HELP_QUESTION_CUE.containsMatchIn(low)
 
     private val CLOSED_COURTESY_HELP_QUESTION_CUE = Regex(
         """\b(?:""" +
-            """mi\s+aiuti|aiutami|can\s+you\s+help(?:\s+me)?|please\s+help(?:\s+me)?|""" +
-            """help\s+me|quick\s+one|scusami|scusa|excuse\s+me|dunque""" +
+            """quick\s+one|scusami|scusa|excuse\s+me|dunque|""" +
+            """puoi\s+calcolare|potresti\s+fare|mi\s+calcoli|""" +
+            """could\s+you\s+tell\s+me|would\s+you\s+calculate""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -2275,8 +2278,10 @@ object AletheiaOfflineNativeGuards {
     private val COURTESY_RESIDUE_STRIP_CUE = Regex(
         """\b(?:""" +
             // Longer phrases first so «please help» is not shredded to leftover «help».
-            """please\s+help(?:\s+me)?|help\s+me|can\s+you\s+help(?:\s+me)?|mi\s+aiuti|""" +
-            """mi\s+dici|quick\s+one|thank\s+you|excuse\s+me|per\s+favore|""" +
+            // R42-V1: no help/aiuto strip (distress → critical refuse, not courtesy).
+            """mi\s+dici|quick\s+one|thank\s+you|thanks\s+a\s+lot|excuse\s+me|per\s+favore|""" +
+            """puoi\s+calcolare|potresti\s+fare|mi\s+calcoli|""" +
+            """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
             """(?:hi|hey|hello|ehi)(?:\s+there)?|""" +
             """good\s+(?:morning|afternoon|evening)|""" +
             """morning|afternoon|evening|please|pls|kindly|""" +
@@ -2288,8 +2293,8 @@ object AletheiaOfflineNativeGuards {
             """perfetto(?:\s+grazie)?|""" +
             // Do NOT strip schema/scheme here — those are regulation-switch vocabulary.
             """grazie(?:\s+(?:mille|tante))?|thanks|thx|veloce|quick|question|domanda|""" +
-            """dunque|quindi|allora|help|calcolo|calculate|calcola|previsti|""" +
-            """puoi|potresti|dici|today|tomorrow|tonight|""" +
+            """dunque|quindi|allora|calcolo|calculate|calcola|calcolare|calcoli|previsti|""" +
+            """puoi|potresti|dici|tell|lot|today|tomorrow|tonight|""" +
             """oggi|domani|stasera|mattina|cortesia|there|much""" +
             // Do NOT strip can/could/would/serve/volo/fly — those appear in sector asks
             // and duty nouns; they stay allowlisted for leftover acceptance only.

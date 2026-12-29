@@ -212,17 +212,18 @@ class AletheiaDutyR39SecurityTest {
         }
     }
 
-    // ---- P5: courtesy allowlist — mi aiuti / quick / schema do not block complete plan ----
+    // ---- P5: courtesy allowlist — quick / schema / scusami (R42: no help/aiuto) ----
 
     @Test
     fun p5_courtesyFillers_completePlan_confirmable() {
+        // R42-V1: removed «mi aiuti» / «please help» — distress words are never courtesy.
         val cases = listOf(
-            "GACA report 07:10 2 sectors mi aiuti?",
             "FAR 117 report 07:10 2 sectors quick one",
             "EASA FTL start 06:20 3 sectors schema",
             "GACA inizio 08:00 2 settori scusami",
-            "FAR 117 report 07:10 2 sectors please help",
-            "GACA report 07:10 2 sectors dunque"
+            "GACA report 07:10 2 sectors dunque",
+            "GACA report 07:10 2 sectors puoi calcolare",
+            "FAR 117 report 07:10 2 sectors would you calculate"
         )
         for ((i, msg) in cases.withIndex()) {
             AletheiaDutySessions.clearAll()

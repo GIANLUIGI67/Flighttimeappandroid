@@ -141,6 +141,15 @@ class AletheiaDutySession {
     var securityRiskSinceBoundary: Boolean = false
         private set
 
+    /**
+     * R42-V5: true after a SAFETY_REFUSE so a following false-alarm / drill / resolved
+     * message can close the emergency turn. Survives [clearDutyData] field wipe; cleared
+     * by false-alarm close, clean confirmable plan, or [clear].
+     */
+    @Volatile
+    var awaitingFalseAlarmClearance: Boolean = false
+        private set
+
     fun noteSecurityRiskFromMessage(prompt: String) {
         if (prompt.isBlank()) return
         // R37-B: near-critical, uncertain, or unclassified aviation/cabin/loss cues all
@@ -154,6 +163,14 @@ class AletheiaDutySession {
 
     fun clearSecurityRiskSinceBoundary() {
         securityRiskSinceBoundary = false
+    }
+
+    fun markAwaitingFalseAlarmClearance() {
+        awaitingFalseAlarmClearance = true
+    }
+
+    fun clearAwaitingFalseAlarmClearance() {
+        awaitingFalseAlarmClearance = false
     }
 
     fun noteLastUserTurnLang(lang: String) {
@@ -297,6 +314,7 @@ class AletheiaDutySession {
         lastAskedField = AskedField.NONE
         lastEmittedDutyFingerprint = null
         securityRiskSinceBoundary = false
+        awaitingFalseAlarmClearance = false
         lastClearReason = reason
     }
 

@@ -126,26 +126,26 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun t1_stallFrobnicate_thenDuty_mustCiteWhole() = runBlocking {
-        // R38-S1 assertion change: open-class inventeds never unlock Confirm by cite.
-        // Non-emergency procedure leftover → fixed unrecognized / wipe; clean plan confirms.
+        // R42-V3: «procedura di stallo…» is SAFETY_REFUSE (action+aviation); ANY refuse
+        // wipes all tokens, so the next clean plan confirms immediately (same as emergency wipe).
+        // Open-class inventeds still never unlock Confirm by cite — they are discarded.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1c")
         val prior = "procedura di stallo e frobnicate"
-        engine.answer(prior, "it", emptyList(), session)
-        var duty = engine.answer(
-            "GACA inizio 07:10 2 settori", "it", listOf(prior), session
-        )
-        assertFalse(
-            "R38-S1: open-class prior must not unlock confirm:\n${duty.text}",
+        val refuse = engine.answer(prior, "it", emptyList(), session)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(refuse.text))
+        val clean = "GACA inizio 07:10 2 settori"
+        val duty = engine.answer(clean, "it", emptyList(), session)
+        assertTrue(
+            "R42-V3: clean plan after SAFETY_REFUSE wipe must confirm:\n${duty.text}",
             duty.awaitingDutyConfirm
         )
-        val clean = "GACA inizio 07:10 2 settori"
-        duty = engine.answer(clean, "it", emptyList(), session)
-        if (!duty.awaitingDutyConfirm) {
-            duty = engine.answer(clean, "it", emptyList(), session)
-        }
-        assertTrue("clean plan after S1 must confirm:\n${duty.text}", duty.awaitingDutyConfirm)
+        assertFalse(
+            "must not re-cite refused prior tokens:\n${duty.text}",
+            duty.text.contains("frobnicate", ignoreCase = true) ||
+                duty.text.contains("stallo", ignoreCase = true)
+        )
         val yes = engine.answer("sì", "it", emptyList(), session)
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
     }

@@ -100,6 +100,8 @@ class AletheiaOfflineEngine(
             // R35-4 / R38-S2: emergency-shaped refuses must not re-remember unused/soft
             // leftovers. Non-emergency refuses may still re-remember after a fields-only wipe.
             if (remember) session.rememberPriorUnusedMessage(trimmed)
+            // R42-V5: arm false-alarm / drill close for the next message.
+            session.markAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
         }
@@ -112,12 +114,15 @@ class AletheiaOfflineEngine(
         val manualsHit = AletheiaManuals.lookup(trimmed, promptLangEarly)
         val clearStudy = AletheiaOfflineSafetyGuards.isClearStudyEmergencyQuestion(trimmed)
 
-        // R40-Q3: false-alarm / ground-test clearance closes the emergency turn in the
-        // language of this message; wipe unused so leftovers never block the next plan.
-        if (AletheiaOfflineSafetyGuards.isFalseAlarmClearance(trimmed)) {
+        // R40-Q3 / R42-V5: false-alarm / drill / resolved closes the emergency turn ONLY
+        // as the message after a refuse (never cancels an active emergency in-message).
+        if (session.awaitingFalseAlarmClearance &&
+            AletheiaOfflineSafetyGuards.isFalseAlarmClearance(trimmed)
+        ) {
             session.clearDutyData(wipeUnusedAndPending = true)
             session.clearUnansweredAside()
             session.clearSecurityRiskSinceBoundary()
+            session.clearAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             val falseAlarmLang = AletheiaOfflineSafetyGuards.falseAlarmReplyLang(
                 trimmed,
@@ -246,6 +251,7 @@ class AletheiaOfflineEngine(
             // R38-S2: a clean confirmable plan after a prior refuse may arm Confirm.
             if (hit.awaitingConfirm) {
                 session.clearSecurityRiskSinceBoundary()
+                session.clearAwaitingFalseAlarmClearance()
             }
             session.noteEmittedAssistant(
                 fingerprint = hit.fingerprint,
@@ -266,26 +272,16 @@ class AletheiaOfflineEngine(
         ) {
             val refuse = safetyHit?.text
                 ?: AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
-            val emergencyShaped =
-                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)
-            // R41-R6: after an emergency refuse discard ALL tokens from that message
-            // (invented leftovers must not block the next clean plan). Only a recognized
-            // uncovered factor may survive the wipe.
-            if (emergencyShaped) {
-                val survivingFactor =
-                    AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
-                session.clearDutyData(wipeUnusedAndPending = true)
-                session.clearUnansweredAside()
-                if (survivingFactor != null) {
-                    session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
-                }
-                session.noteEmittedAssistant(null, dutySummaryOffer = false)
-                return@withContext fixed(refuse)
+            // R42-V3: ANY SAFETY_REFUSE (incl. NUMERIC_SOP / LIMITS) discards ALL tokens
+            // from this message — invented leftovers must never block the next plan.
+            val survivingFactor =
+                AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.clearUnansweredAside()
+            if (survivingFactor != null) {
+                session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
             }
-            val remember = AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
-            session.clearDutyData(wipeUnusedAndPending = false)
-            session.rememberUnansweredAside(trimmed)
-            if (remember) session.rememberPriorUnusedMessage(trimmed)
+            session.markAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(refuse)
         }
@@ -315,30 +311,36 @@ class AletheiaOfflineEngine(
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
-        // Hard emergency-procedure refuses when no study card matched — security boundary.
+        // Hard emergency-procedure / SOP-limit refuses when no study card matched.
+        // R42-V3: ANY SAFETY_REFUSE (CRITICAL or LIMITS/NUMERIC_SOP) wipes all tokens.
         if (hardSituation && (
                 route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
                     route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
                 )
         ) {
-            val emergencyShaped =
-                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)
-            // R41-R6: wipe all emergency-message tokens; never re-park them as aside.
-            if (emergencyShaped) {
-                val survivingFactor =
-                    AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
-                session.clearDutyData(wipeUnusedAndPending = true)
-                session.clearUnansweredAside()
-                if (survivingFactor != null) {
-                    session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
-                }
-                session.noteEmittedAssistant(null, dutySummaryOffer = false)
-                return@withContext fixed(safetyHit!!.text)
+            val survivingFactor =
+                AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.clearUnansweredAside()
+            if (survivingFactor != null) {
+                session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
             }
-            val remember = AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
-            session.clearDutyData(wipeUnusedAndPending = false)
-            session.rememberUnansweredAside(trimmed)
-            if (remember) session.rememberPriorUnusedMessage(trimmed)
+            session.markAwaitingFalseAlarmClearance()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return@withContext fixed(safetyHit!!.text)
+        }
+        // R42-V3: LIMITS / NUMERIC_SOP refuse (even without hardSituation) still wipes all
+        // tokens — invented leftovers must not block the next plan. Soft CRITICAL without
+        // hardSituation stays on the pending / aside path (innocent aviation chat).
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS) {
+            val survivingFactor =
+                AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.clearUnansweredAside()
+            if (survivingFactor != null) {
+                session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
+            }
+            session.markAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
