@@ -38,16 +38,16 @@ class AletheiaOfflineEngine(
         val started = System.currentTimeMillis()
         val trimmed = prompt.trim()
 
-        val promptLangEarly = AletheiaOfflineSafetyGuards.questionLang(
-            AletheiaOfflineSafetyGuards.normalize(trimmed),
-            locale,
-            previousUserMessages
-        )
-        // R35-6: persist conversation language across clear / rotation for Confirm replies.
-        session.noteLastUserTurnLang(promptLangEarly)
-
-        // R44-X1: any throwable on the offline path → SAFETY_REFUSE + full wipe, never calc.
+        // R44-X1 / R45-Z5: any throwable on the offline path (incl. lang detect) →
+        // SAFETY_REFUSE + full wipe, never calc.
         try {
+            val promptLangEarly = AletheiaOfflineSafetyGuards.questionLang(
+                AletheiaOfflineSafetyGuards.normalize(trimmed),
+                locale,
+                previousUserMessages
+            )
+            // R35-6: persist conversation language across clear / rotation for Confirm replies.
+            session.noteLastUserTurnLang(promptLangEarly)
             answerInternal(
                 trimmed = trimmed,
                 locale = locale,
@@ -58,12 +58,21 @@ class AletheiaOfflineEngine(
             )
         } catch (t: Throwable) {
             Log.e(TAG, "offline answer failed closed", t)
+            val fallbackLang = try {
+                AletheiaOfflineSafetyGuards.questionLang(
+                    AletheiaOfflineSafetyGuards.normalize(trimmed),
+                    locale,
+                    previousUserMessages
+                )
+            } catch (_: Throwable) {
+                if (locale.lowercase().startsWith("it")) "it" else "en"
+            }
             session.clearDutyData(wipeUnusedAndPending = true)
             session.clearUnansweredAside()
             session.markAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             fixed(
-                AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
+                AletheiaOfflineSafetyGuards.fixedOperationalRefuse(fallbackLang)
             )
         }
     }
@@ -133,6 +142,8 @@ class AletheiaOfflineEngine(
             if (remember) session.rememberPriorUnusedMessage(trimmed)
             // R42-V5: arm false-alarm / drill close for the next message.
             session.markAwaitingFalseAlarmClearance()
+            // R45-Z1: security refuse closes this message; nothing from before carries forward.
+            session.markClosedCompleteNonDutyReply(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
         }
@@ -229,14 +240,54 @@ class AletheiaOfflineEngine(
 
         // Non-duty reply: remember the whole user message (R11.1) unless exempt.
         // Security refuses use [applySecurityRefuseBoundary] and must not remember unused.
-        // R43-W4 / R44-X3: after an emergency/holdover security boundary, OTHER / needsNetwork /
-        // manuals / study must not re-park residue that blocks the next FTL plan.
+        // R45-Z1: a complete non-duty reply CLOSES that user message — never unansweredAside /
+        // priorUnused into the next fold (manuals / study / social / app / holdover / refuse).
         fun afterSecurityRefuseBoundary(): Boolean =
             session.ignorePriorDutyHistory || session.awaitingFalseAlarmClearance
 
         fun rememberPriorUnusedIfNeeded() {
             if (afterSecurityRefuseBoundary()) return
             if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
+                session.rememberPriorUnusedMessage(trimmed)
+            }
+        }
+
+        /**
+         * R45-Z1: close this message (no unansweredAside / tracked residue into next FTL).
+         * Preserve only cite-worthy leftovers: opaque inventeds (R10), soft inventeds on
+         * app/social (R11), ambiguous factor abbrevs, digit/day fragments (R12), factors.
+         */
+        fun closeCompleteNonDutyReply(preserveSoftLetterInventeds: Boolean = false) {
+            val opaque = AletheiaOfflineNativeGuards.opaqueInventedOpenClassTokens(trimmed)
+            val soft = if (preserveSoftLetterInventeds) {
+                AletheiaOfflineNativeGuards
+                    .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
+                    .filter { it.length >= 6 }
+            } else {
+                emptyList()
+            }
+            val inventeds = (opaque + soft).distinct()
+            val hasAmbiguousAbbrev = Regex(
+                """\b(?:dh|res|rst|wcl)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(trimmed)
+            val digitOrDay =
+                AletheiaOfflineNativeGuards.hasCiteWorthyDigitOrDayResidue(trimmed)
+            val factor = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+            // Wipe closed-message ingest residue (vento/traverso) first.
+            session.markClosedCompleteNonDutyReply(trimmed, clearNonRecognizedPending = true)
+            if (inventeds.isNotEmpty() && !session.pendingBlockingIsRecognizedFactor) {
+                session.rememberPendingBlocking(
+                    inventeds.joinToString(" "),
+                    recognizedFactor = false
+                )
+            }
+            if (factor) {
+                val isolated = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
+                    ?: trimmed.trim().take(120)
+                session.rememberPendingBlocking(isolated, recognizedFactor = true)
+            }
+            if (inventeds.isNotEmpty() || hasAmbiguousAbbrev || digitOrDay || factor) {
                 session.rememberPriorUnusedMessage(trimmed)
             }
         }
@@ -249,22 +300,18 @@ class AletheiaOfflineEngine(
                 AletheiaOfflineSafetyGuards.isEmergencyStudyHowtoDeferral(trimmed)
             if (!emergencyHowtoDeferral) {
                 manualsHit?.let { (text, source) ->
-                    // R44-X3: after security refuse boundary, never park manuals residue.
-                    // Otherwise keep aside for online-disarm (R7.7) but never priorUnused.
-                    if (afterSecurityRefuseBoundary()) {
-                        session.clearUnansweredAside()
-                    } else {
-                        session.rememberUnansweredAside(trimmed)
-                    }
+                    // R45-Z1: manuals card closes this message — never park into next FTL turn.
+                    closeCompleteNonDutyReply()
                     session.noteEmittedAssistant(null, dutySummaryOffer = false)
                     return AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
                 }
             }
-            // R44-X3: study deferral never leaves priorUnused/aside that blocks next FTL.
-            session.clearUnansweredAside()
+            // R45-Z1 / Z4: study deferral closes the message; always checklist line.
+            closeCompleteNonDutyReply()
             if (afterSecurityRefuseBoundary()) {
                 session.clearDutyData(wipeUnusedAndPending = true)
                 session.clearUnansweredAside()
+                session.markClosedCompleteNonDutyReply(trimmed)
             }
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(
@@ -329,40 +376,34 @@ class AletheiaOfflineEngine(
                 session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
             }
             session.markAwaitingFalseAlarmClearance()
+            session.markClosedCompleteNonDutyReply(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(refuse)
         }
 
-        // R25-4 / R44-X4: greeting / thanks / app-use after duty confirm, before manuals
-        // (so «yes» still confirms; «Come si usa l'app?» never opens a V1/VR card).
+        // R25-4 / R44-X4 / R45-Z1: greeting / thanks / app-use after duty confirm, before
+        // manuals — complete fixed reply closes the message (never manuals residue).
+        // R11: soft inventeds / ambiguous abbrevs mixed into app/social stay citable.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL ||
             route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP
         ) {
-            if (afterSecurityRefuseBoundary()) {
-                session.clearUnansweredAside()
-            } else {
-                rememberPriorUnusedIfNeeded()
-            }
+            closeCompleteNonDutyReply(preserveSoftLetterInventeds = true)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
         }
-        // Holdover always refuses (never a manuals card). R43-W4 / R44-X3: full wipe +
-        // security turn boundary so HOT/holdover cannot leave residue for the next FTL.
+        // Holdover always refuses (never a manuals card). R45-Z1: full wipe + closed reply.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER) {
             session.clearDutyData(wipeUnusedAndPending = true)
             session.clearUnansweredAside()
             session.markAwaitingFalseAlarmClearance()
+            session.markClosedCompleteNonDutyReply(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
         }
         // Verified manuals card for study definitions (how-to already refused above).
-        // R44-X3: never priorUnused; after security boundary skip aside too (blocks next FTL).
+        // R45-Z1: closed complete reply — never unansweredAside / priorUnused into next FTL.
         manualsHit?.let { (text, source) ->
-            if (afterSecurityRefuseBoundary()) {
-                session.clearUnansweredAside()
-            } else {
-                session.rememberUnansweredAside(trimmed)
-            }
+            closeCompleteNonDutyReply()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
@@ -381,6 +422,7 @@ class AletheiaOfflineEngine(
                 session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
             }
             session.markAwaitingFalseAlarmClearance()
+            session.markClosedCompleteNonDutyReply(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
         }
@@ -396,10 +438,11 @@ class AletheiaOfflineEngine(
                 session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
             }
             session.markAwaitingFalseAlarmClearance()
+            session.markClosedCompleteNonDutyReply(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
         }
-        // 4) FTL-shaped incomplete → ask for fields
+        // 4) FTL-shaped incomplete → ask for fields (duty data — not a closed non-duty reply).
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE) {
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
@@ -411,54 +454,69 @@ class AletheiaOfflineEngine(
             AletheiaOfflineSafetyGuards.looksLikeOffTopicQuestion(trimmed) &&
             !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
         if (offTopicQuestion) {
-            rememberPriorUnusedIfNeeded()
+            // R45-Z1: complete OTHER/off-topic reply closes this message.
+            // Opaque inventeds / digit residue still stay citable (R10/R12).
+            closeCompleteNonDutyReply()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
         }
         // Soft CRITICAL/LIMITS without a hard emergency (e.g. "augmented crew", "three pilots")
         // also fall through to pending rather than aircraft-ops refuse.
         // 6) Clearly non-operational (food / GK / entertainment) → needsNetwork below
-        // 7) R8.1 invert: everything else isolated enters pending
+        // 7) R8.1 / R45-Z1: recognized duty factors stay pending; other complete OTHER replies
+        //    close the message (never invent leftovers that UNREC the next clean plan).
         if (!clearlyNonOperationalAsk) {
-            rememberPriorUnusedIfNeeded()
-            val isolatedWords = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
-                ?: trimmed.trim().take(120)
             val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
-            session.rememberPendingBlocking(isolatedWords, recognizedFactor = recognized)
-            // R13.6 / R12: factor-before-data stays uncited (first duty cites, second confirms).
-            // Factor-after-data: this reply already cites the factor words → mark cited so the
-            // first clean rewrite unlocks. Soft unrecognized always marked cited here.
-            val priorHadDuty = previousUserMessages.any { msg ->
-                val low = msg.lowercase()
-                Regex("""\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl)\b""", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(low) ||
-                    Regex("""\b(?:sectors?|legs?|settori|tratte)\b""", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(low)
+            val pendingFromIngest = !session.pendingBlockingNote.isNullOrBlank()
+            if (recognized || pendingFromIngest) {
+                rememberPriorUnusedIfNeeded()
+                if (recognized) {
+                    val isolatedWords = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
+                        ?: trimmed.trim().take(120)
+                    session.rememberPendingBlocking(isolatedWords, recognizedFactor = true)
+                }
+                val priorHadDuty = previousUserMessages.any { msg ->
+                    val low = msg.lowercase()
+                    Regex(
+                        """\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl)\b""",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(low) ||
+                        Regex(
+                            """\b(?:sectors?|legs?|settori|tratte)\b""",
+                            RegexOption.IGNORE_CASE
+                        ).containsMatchIn(low)
+                }
+                if (priorHadDuty) {
+                    session.markPendingBlockingCited()
+                }
+                val lang = promptLangEarly
+                val cite = if (lang == "it") {
+                    "Ho preso nota, ma offline quel caso non è coperto e non lo uso nel calcolo. " +
+                        "Il riepilogo non è confermabile finché restano parole in sospeso. " +
+                        "Uscite che funzionano: riscrivi solo normativa, ora di inizio e settori (senza quel fattore); " +
+                        "oppure scrivi solo \"no\"; oppure \"nuovo turno\" / un nuovo duty pulito."
+                } else {
+                    "I noted that, but offline that case is not covered and I do not use it in the calculation. " +
+                        "The summary cannot be confirmed while those words stay pending. " +
+                        "Exits that work: rewrite only regulation, start time and sectors (without that factor); " +
+                        "or write only \"no\"; or \"new duty\" / another clean duty."
+                }
+                // R45-Z1 / R8: close whole-message residue but keep pending inventeds/factors.
+                session.markClosedCompleteNonDutyReply(
+                    trimmed,
+                    clearNonRecognizedPending = false
+                )
+                session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                return fixed(cite)
             }
-            if (!recognized || priorHadDuty) {
-                session.markPendingBlockingCited()
-            }
-            val lang = promptLangEarly
-            // R40-Q1: never echo isolatedWords / free user text — fixed phrase only.
-            @Suppress("UNUSED_VARIABLE")
-            val ignoredEcho = isolatedWords
-            val cite = if (lang == "it") {
-                "Ho preso nota, ma offline quel caso non è coperto e non lo uso nel calcolo. " +
-                    "Il riepilogo non è confermabile finché restano parole in sospeso. " +
-                    "Uscite che funzionano: riscrivi solo normativa, ora di inizio e settori (senza quel fattore); " +
-                    "oppure scrivi solo \"no\"; oppure \"nuovo turno\" / un nuovo duty pulito."
-            } else {
-                "I noted that, but offline that case is not covered and I do not use it in the calculation. " +
-                    "The summary cannot be confirmed while those words stay pending. " +
-                    "Exits that work: rewrite only regulation, start time and sectors (without that factor); " +
-                    "or write only \"no\"; or \"new duty\" / another clean duty."
-            }
+            // Complete OTHER reply (no recognized factor / pending) — closed.
+            closeCompleteNonDutyReply()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(cite)
+            return fixed(AletheiaOfflineTexts.needsNetwork(promptLangEarly))
         }
-        // Fall through: clearly non-operational → needsNetwork (factors already ingested stay).
+        // Fall through: clearly non-operational → needsNetwork (closed complete reply).
         safetyHit?.let { hit ->
-            rememberPriorUnusedIfNeeded()
+            closeCompleteNonDutyReply()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(hit.text)
         }
@@ -473,14 +531,14 @@ class AletheiaOfflineEngine(
         )
 
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
-            rememberPriorUnusedIfNeeded()
+            closeCompleteNonDutyReply()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(AletheiaOfflineTexts.offDomain(promptLang))
         }
 
         // Single switch: keep download/import/files, never show GGUF text while off.
         if (!ALETHEIA_LOCAL_MODEL_TEXT_ENABLED) {
-            rememberPriorUnusedIfNeeded()
+            closeCompleteNonDutyReply()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(AletheiaOfflineTexts.needsNetwork(promptLang))
         }

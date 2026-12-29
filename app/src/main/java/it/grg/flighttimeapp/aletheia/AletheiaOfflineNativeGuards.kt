@@ -56,6 +56,46 @@ object AletheiaOfflineNativeGuards {
             .distinct()
     }
 
+    /**
+     * R45-Z1 / R10: opaque invented tokens (letter+digit, e.g. zxq9339wy) that must survive
+     * a complete non-duty close as pending — never everyday aviation leftovers («traverso»).
+     */
+    fun opaqueInventedOpenClassTokens(text: String?): List<String> =
+        unrecognizedTokensOutsideDutyAndCourtesy(text).filter { tok ->
+            tok.length >= 6 && tok.any { it.isDigit() } && tok.any { it.isLetter() }
+        }
+
+    /**
+     * R45-Z1 / R12: digit- or day-bearing fragments that are not a complete duty plan —
+     * must stay citable after study/OTHER close (never silent-calc).
+     */
+    fun hasCiteWorthyDigitOrDayResidue(message: String): Boolean {
+        val low = normalizedParameterText(message)
+        if (DAY_OR_DATE_WORD.containsMatchIn(low) &&
+            (
+                ANOTHER_SECTOR.containsMatchIn(low) ||
+                    Regex(
+                        """\b(?:sectors?|legs?|settor[ei]|tratt[ae])\b""",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(low)
+                )
+        ) {
+            return true
+        }
+        if (!Regex("""\d""").containsMatchIn(low)) return false
+        val hasSector = Regex(
+            """\b(?:sectors?|legs?|settor[ei]|tratt[ae])\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+        if (!hasSector) return false
+        val consume = consumeDutyMessage(message)
+        val complete =
+            consume.parsed.regulation != null &&
+                consume.parsed.startMinutes != null &&
+                consume.parsed.sectors != null
+        return !complete
+    }
+
     private val AMBIGUOUS_FACTOR_ABBREV_TOKENS = setOf("dh", "res", "rst", "wcl")
 
     /**

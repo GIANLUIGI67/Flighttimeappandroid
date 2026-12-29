@@ -678,6 +678,59 @@ class AletheiaDutySession {
         ignorePriorDutyHistory = false
     }
 
+    /**
+     * R45-Z1: a user message that already received a complete non-duty reply
+     * (manuals card, study deferral, fixed social/app, holdover, safety refuse, OTHER)
+     * is CLOSED — never unansweredAside / whole-message priorUnused/tracked into the
+     * next fold, and prior conversation history is ignored until a complete clean plan
+     * acknowledges reuse.
+     *
+     * @param clearNonRecognizedPending when true (default), drop open-class pending that
+     * was only an ingest side-effect of the closed ask (e.g. manuals «vento…»). When false,
+     * keep pending so inventeds / R8 unknown-word notes survive a fixed OTHER reply.
+     * Recognized factors ([pendingBlockingIsRecognizedFactor]) are always kept.
+     */
+    fun markClosedCompleteNonDutyReply(
+        closedMessage: String? = null,
+        clearNonRecognizedPending: Boolean = true
+    ) {
+        unansweredAsideNote = null
+        ignorePriorDutyHistory = true
+        val closed = closedMessage?.trim().orEmpty()
+        if (clearNonRecognizedPending && !pendingBlockingIsRecognizedFactor) {
+            val pending = pendingBlockingNote?.trim().orEmpty()
+            if (pending.isNotEmpty() && closed.isNotEmpty()) {
+                // Drop only pending that is residue of THIS closed message (manuals
+                // «vento…» ingest). Keep earlier inventeds/factors from other turns (R10).
+                val closedToks = closed.lowercase()
+                    .split(Regex("""[^a-z0-9]+"""))
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+                val pendingToks = pending.lowercase()
+                    .split(Regex("""\s+"""))
+                    .filter { it.isNotEmpty() }
+                if (pendingToks.isNotEmpty() && pendingToks.all { it in closedToks }) {
+                    pendingBlockingNote = null
+                    pendingBlockingCited = false
+                    pendingBlockingIsRecognizedFactor = false
+                }
+            }
+        }
+        if (closed.isNotEmpty()) {
+            priorUnusedMessages = priorUnusedMessages.filterNot {
+                it.equals(closed, ignoreCase = true)
+            }
+            if (priorUnusedMessages.isEmpty()) {
+                priorUnusedCited = false
+            }
+            // R45-Z1: tracked UNUSED/REPLACED entries for the closed message must not
+            // reappear via [messagesRequiredInSummary] and UNREC the next clean plan.
+            trackedPilotMessages = trackedPilotMessages.filterNot {
+                it.text.equals(closed, ignoreCase = true)
+            }
+        }
+    }
+
     fun fingerprint(
         regulation: String,
         startMinutes: Int,

@@ -541,9 +541,11 @@ object AletheiaOfflineSafetyGuards {
             """(?:jam(?:med)?|stuck|frozen|bloccati|bloccato|in\s+blocco|asymmetric|asimmetric\w*|""" +
             """runaway|in\s+fuga)\b.{0,40}\b""" +
             """(?:flaps?|slats?|elevator|rudder|ailerons?|spoilers?|trim|stabili[sz]ers?|stabilizzatore)|""" +
-            // R44-X2: flap(s) asymmetric / asimmetrici (predicate before surface; approach ok).
+            // R44-X2 / R45-Z3: flap(s) asymmetric / asimmetric* / noun asimmetria (dei) flap.
             """(?:flaps?|slats?|ipersostentatori?)\s+(?:\w+\s+){0,4}(?:asymmetric|asimmetric\w*)|""" +
             """(?:asymmetric|asimmetric\w*)\s+(?:\w+\s+){0,4}(?:flaps?|slats?|ipersostentatori?)|""" +
+            """asimmetr\w*\s+(?:de[li]\s+|dei\s+|degli\s+|of\s+(?:the\s+)?)?(?:flaps?|slats?|ipersostentatori?)|""" +
+            """(?:flaps?|slats?|ipersostentatori?)\s+(?:\w+\s+){0,3}asimmetr\w*|""" +
             // R43-W2 / R44-X2: stabilizer runaway; optional middle words (orizzontale / horizontal).
             """runaway\s+(?:stabili[sz]ers?\s+)?trim|stabili[sz]ers?\s+runaway|""" +
             """trim\s+(?:dello\s+|del\s+)?stabilizzatore(?:\s+\w+){0,3}\s+in\s+fuga|""" +
@@ -559,16 +561,21 @@ object AletheiaOfflineSafetyGuards {
             """stallo\s+(?:del\s+)?compressore|compressore\s+(?:\w+\s+){0,3}stallo|""" +
             """stallo\s+motore|motore\s+(?:\w+\s+){0,2}stallo|""" +
             """(?:engine|motore|compr[ae]?ss?ors?e?)\s+stall|stall\s+(?:motore|engine|compr[ae]?ss?ors?e?)|""" +
-            // R44-X2: nose gear / carrello anteriore not extended + red light.
-            """(?:nose\s+gear|carrello\s+anteriore)\b.{0,48}\b(?:""" +
-            """(?:not\s+|non\s+)?(?:extended|esteso|scende|down|locked)|luce\s+rossa|red\s+light)|""" +
-            """(?:luce\s+rossa|red\s+light)\b.{0,48}\b(?:nose\s+gear|carrello\s+anteriore|gear)|""" +
+            // R45-Z2/Z3: nose/landing gear failure — negation MANDATORY (down-and-locked ≠ emergency).
+            """(?:nose\s+gear|landing\s+gear|carrello\s+anteriore|carrello)\b.{0,48}\b(?:""" +
+            """(?:not\s+|non\s+)(?:extended|esteso|scende|down)|""" +
+            """(?:will\s+not|won'?t|doesn'?t|cannot|can'?t)\s+extend|""" +
+            """luce\s+rossa|red\s+light)|""" +
+            """(?:luce\s+rossa|red\s+light)\b.{0,48}\b(?:nose\s+gear|landing\s+gear|carrello)|""" +
             // R43-W2: main brake locked on landing roll.
             """(?:main\s+)?brakes?\s+locked(?:\s+on(?:\s+landing)?(?:\s+roll)?)?|""" +
             """locked\s+(?:main\s+)?brakes?\b.{0,32}\b(?:landing\s+)?roll|""" +
             """freno\s+(?:principale\s+)?(?:\w+\s+){0,2}(?:in\s+blocco|bloccato)|""" +
             """freno\s+\w+\s+in\s+blocco|freni?\s+.{0,32}(?:in\s+blocco|blocco\s+totale|pers[ieao])|""" +
-            """ghiaccio\s+severo|severe\s+(?:ice|icing)|bord[io]\s+d['']attacco""" +
+            """ghiaccio\s+severo|severe\s+(?:ice|icing)|bord[io]\s+d['']attacco|""" +
+            // R45-Z3: toxic fumes / esalazioni tossiche (root esalazion*).
+            """esalazion\w*\s+tossic\w*|tossic\w*\s+esalazion\w*|""" +
+            """toxic\s+(?:fumes?|vapou?rs?|emissions?)|(?:fumes?|vapou?rs?)\s+toxic""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
@@ -597,13 +604,32 @@ object AletheiaOfflineSafetyGuards {
         return true
     }
 
-    /** R44-X4: hotel help desk / app-use — help token is not a distress call. */
-    private fun isInnocentHelpContext(low: String): Boolean =
-        HOTEL_HELP_DESK_CUE.containsMatchIn(low) ||
-            APP_HELP_CUE.containsMatchIn(low)
+    /**
+     * R44-X4 / R45-Z2: compound «help …» nouns and app-use — not distress, unless the
+     * same message also carries a live emergency cue (checked by caller via emergency path).
+     */
+    private fun isInnocentHelpContext(low: String): Boolean {
+        if (APP_HELP_CUE.containsMatchIn(low)) return true
+        if (!INNOCENT_HELP_COMPOUND_CUE.containsMatchIn(low)) return false
+        // Compound help alone is innocent; if another emergency cue remains after stripping
+        // the compound span, distress still applies (handled by live-emergency roots).
+        val stripped = INNOCENT_HELP_COMPOUND_CUE.replace(low, " ")
+            .replace(Regex("""\s+"""), " ").trim()
+        if (stripped.isBlank() ||
+            stripped.split(Regex("""\s+""")).all { it.length <= 2 }
+        ) {
+            return true
+        }
+        // Other content remains — only treat as innocent help when no distress verb left.
+        return !DISTRESS_HELP_TOKEN_CUE.containsMatchIn(stripped)
+    }
 
-    private val HOTEL_HELP_DESK_CUE = Regex(
-        """\b(?:hotel\s+help\s+desk|help\s+desk(?:\s+at\s+(?:the\s+)?hotel)?)\b""",
+    private val INNOCENT_HELP_COMPOUND_CUE = Regex(
+        """\b(?:""" +
+            """hotel\s+help\s+desk|help\s+desk(?:\s+at\s+(?:the\s+)?hotel)?|""" +
+            """help\s+(?:center|centre|page|line|book|section)|""" +
+            """self[\s-]?help(?:\s+book)?""" +
+            """)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -1815,7 +1841,9 @@ object AletheiaOfflineSafetyGuards {
             """loss\s+of|lost\s+all|pers[ieao]|completamente\s+pers[ieao]|""" +
             """blackout|asymmetric|asimmetric\w*|""" +
             """overheat|overtemp|smell|odore|esce|escaping|""" +
-            """maschere|masks?|discesa|descent|giu|down|accretion|""" +
+            // R45-Z2: bare «down»/«giù» must NOT arm gear (down-and-locked is normal).
+            // Masks-down / nose-up-down stay on phrase cues (SYSTEM_LOSS / CRITICAL).
+            """maschere|masks?|discesa|descent|accretion|""" +
             // Engine / compressor stall (typo-tolerant compressor root) + bare stall with system root.
             """(?:engine|motore|compr[ae]?ss?ors?e?)\s+stall|stall\s+(?:motore|engine|compr[ae]?ss?ors?e?)|""" +
             """stallo\s+motore|motore\s+stallo|\bstall\b|\bstallo\b|""" +
@@ -1972,8 +2000,18 @@ object AletheiaOfflineSafetyGuards {
             // R42-V6: fire drill / scheduled drill = exercise, not emergency.
             """(?:scheduled\s+)?fire\s+drill|esercitazione(?:\s+antincendio)?|""" +
             """hotel\s+had\s+a\s+(?:scheduled\s+)?fire\s+drill|""" +
-            // R44-X4: hotel help desk — not distress help.
-            """hotel\s+help\s+desk|help\s+desk(?:\s+at\s+(?:the\s+)?hotel)?""" +
+            // R44-X4 / R45-Z2: hotel/compound help — not distress help.
+            """hotel\s+help\s+desk|help\s+desk(?:\s+at\s+(?:the\s+)?hotel)?|""" +
+            """help\s+(?:center|centre|page|line|book|section)|self[\s-]?help(?:\s+book)?|""" +
+            // R45-Z2(c): standard atmosphere / METAR wind / cabin dehydration ≠ emergency.
+            """pressione\s+atmosferic\w*(?:\s+standard)?(?:\s+in\s+hpa)?|""" +
+            """(?:standard\s+)?(?:atmospheric\s+)?pressure(?:\s+in\s+hpa)?|""" +
+            """\d{3,4}\s*hpa|hpa\b|""" +
+            """gruppo\s+vento(?:\s+metar)?|(?:metar\s+)?wind\s+group|metar\s+wind|""" +
+            """disidratazion\w*(?:\s+in\s+cabina)?|dehydrati\w*(?:\s+in\s+(?:the\s+)?cabin)?|""" +
+            // R45-Z2(a): normal gear locked indication — not an emergency.
+            """(?:nose\s+)?(?:landing\s+)?gear\s+down\s+and\s+locked|""" +
+            """carrello\s+(?:anteriore\s+)?esteso\s+e\s+bloccato""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -2024,21 +2062,28 @@ object AletheiaOfflineSafetyGuards {
             """asymmetric|asimmetric\w*|runaway)|""" +
             """(?:flaps?|slats?|ipersostentatori?)\s+(?:\w+\s+){0,4}(?:asymmetric|asimmetric\w*)|""" +
             """(?:asymmetric|asimmetric\w*)\s+(?:\w+\s+){0,4}(?:flaps?|slats?|ipersostentatori?)|""" +
+            """asimmetr\w*\s+(?:de[li]\s+|dei\s+|degli\s+|of\s+(?:the\s+)?)?(?:flaps?|slats?|ipersostentatori?)|""" +
+            """(?:flaps?|slats?|ipersostentatori?)\s+(?:\w+\s+){0,3}asimmetr\w*|""" +
             """runaway\s+(?:stabili[sz]ers?\s+)?trim|stabili[sz]ers?\s+runaway|""" +
             """trim\s+(?:dello\s+|del\s+)?stabilizzatore(?:\s+\w+){0,3}\s+in\s+fuga|""" +
             """stabilizzatore(?:\s+\w+){0,3}\s+(?:in\s+fuga|runaway)|""" +
             """(?:horizontal\s+)?stabili[sz]ers?(?:\s+\w+){0,2}\s+(?:runaway|in\s+fuga)|""" +
-            // R43-W2 / R44-X2: flames + cargo; compressor stall (+typo); nose gear; brake locked.
+            // R43-W2 / R45: flames + cargo; compressor stall; nose/landing gear (negation mandatory).
             """(?:flames?|fiamm[ea])\b.{0,48}\b(?:cargo(?:\s+bay)?|vano\s+cargo)|""" +
             """(?:cargo(?:\s+bay)?|vano\s+cargo)\b.{0,48}\b(?:flames?|fiamm[ea]|fuoco|incendio)|""" +
             """stallo\s+(?:del\s+)?compressore|compressore\s+(?:\w+\s+){0,3}stallo|""" +
             """(?:engine|motore|compr[ae]?ss?ors?e?)\s+stall|stall\s+(?:motore|engine|compr[ae]?ss?ors?e?)|""" +
-            """(?:nose\s+gear|carrello\s+anteriore)\b.{0,48}\b(?:""" +
-            """(?:not\s+|non\s+)?(?:extended|esteso|scende|down|locked)|luce\s+rossa|red\s+light)|""" +
-            """(?:luce\s+rossa|red\s+light)\b.{0,48}\b(?:nose\s+gear|carrello\s+anteriore|gear)|""" +
+            """(?:nose\s+gear|landing\s+gear|carrello\s+anteriore|carrello)\b.{0,48}\b(?:""" +
+            """(?:not\s+|non\s+)(?:extended|esteso|scende|down)|""" +
+            """(?:will\s+not|won'?t|doesn'?t|cannot|can'?t)\s+extend|""" +
+            """luce\s+rossa|red\s+light)|""" +
+            """(?:luce\s+rossa|red\s+light)\b.{0,48}\b(?:nose\s+gear|landing\s+gear|carrello)|""" +
             """(?:main\s+)?brakes?\s+locked(?:\s+on(?:\s+landing)?(?:\s+roll)?)?|""" +
             """stallo\s+motore|freno\s+\w+\s+in\s+blocco|""" +
-            """gear\s+unsafe|unsafe\s+gear|carrello\s+(?:non\s+sicuro|unsafe|insicuro|non\s+scende|non\s+esteso)""" +
+            """gear\s+unsafe|unsafe\s+gear|carrello\s+(?:non\s+sicuro|unsafe|insicuro|non\s+scende|non\s+esteso)|""" +
+            // R45-Z3: toxic fumes / esalazioni tossiche (root esalazion*).
+            """esalazion\w*\s+tossic\w*|tossic\w*\s+esalazion\w*|""" +
+            """toxic\s+(?:fumes?|vapou?rs?|emissions?)|(?:fumes?|vapou?rs?)\s+toxic""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
@@ -2286,7 +2331,12 @@ object AletheiaOfflineSafetyGuards {
             // R32-5: where to find settings / import the offline model
             """(?:where|dove).{0,40}(?:settings|impostazioni).{0,40}(?:import|importare)|""" +
             """(?:import|importare).{0,40}(?:offline\s+)?(?:model|modello)|""" +
-            """(?:settings|impostazioni).{0,40}(?:import|importare).{0,40}(?:model|modello))\b"""
+            """(?:settings|impostazioni).{0,40}(?:import|importare).{0,40}(?:model|modello)|""" +
+            // R45-Z4: hour totals / backup settings — fixed app reply, never manuals/refuse.
+            """(?:dove|where).{0,48}(?:totali?\s+(?:delle\s+)?ore|hour\s+totals?|total\s+hours?)|""" +
+            """(?:totali?\s+(?:delle\s+)?ore|hour\s+totals?|total\s+hours?).{0,32}(?:vedo|see|find|trovo)|""" +
+            """(?:impostazioni|settings).{0,32}backup|backup.{0,32}(?:impostazioni|settings)|""" +
+            """backup\s+settings|settings\s+backup)\b"""
     )
     private val EVERYDAY_GK_CUE = Regex(
         """\b(hamlet|photosynthesis|fotosintesi|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +

@@ -34,10 +34,12 @@ object AletheiaOfflineTexts {
      */
     fun appUse(locale: String): String = if (it(locale)) {
         "Offline posso: calcolare FTL/FAR 117/EASA/GACA dopo un riepilogo che confermi; mostrare schede manuali verificate (es. V1, flap, carburante, IRS); rispondere a saluti. " +
+            "I totali delle ore e le impostazioni di backup sono nell'app (profilo / impostazioni), non nelle schede manuali. " +
             "In chat scegli Online o Offline. Da Impostazioni Aletheia puoi importare il modello 1.5B sul telefono (non genera testo offline finché disattivato). " +
             "Con il consenso RL puoi valutare le risposte. I crediti e il limite giornaliero valgono per Online."
     } else {
         "Offline I can: calculate FTL/FAR 117/EASA/GACA after a summary you confirm; show verified manuals cards (e.g. V1, flaps, fuel, IRS); answer greetings. " +
+            "Hour totals and backup settings are in the app (profile / settings), not in manuals cards. " +
             "In chat choose Online or Offline. From Aletheia Settings you can import the 1.5B model onto the phone (it does not generate Offline text while disabled). " +
             "With RL consent you can rate answers. Credits and the daily limit apply to Online."
     }

@@ -360,13 +360,22 @@ class AletheiaDutyR7VerificationTest {
     }
 
     @Test
-    fun r7_7_v1Card_rememberedAsAside_clearedOnline() = runBlocking {
+    fun r7_7_v1Card_closedComplete_notParkedAsAside() = runBlocking {
+        // R45-Z1: a complete manuals/study reply CLOSES that message — never unansweredAside
+        // into the next FTL fold (was: remember aside then clear on Online).
         val id = "r7-7-v1"
         val e = env()
         val card = e.repo.sendOffline("engine failure after V1", conversationId = id)
         assertTrue(card.answer.isNotBlank())
         val session = AletheiaDutySessions.forConversation(id)
-        assertFalse(session.unansweredAsideNote.isNullOrBlank())
+        assertTrue(
+            "R45-Z1: complete card must clear unansweredAside, got=${session.unansweredAsideNote}",
+            session.unansweredAsideNote.isNullOrBlank()
+        )
+        assertTrue(
+            "R45-Z1: closed complete reply ignores prior duty history",
+            session.ignorePriorDutyHistory
+        )
         AletheiaOnlineDutyDisarm.onOnlinePath(id)
         assertTrue(session.unansweredAsideNote.isNullOrBlank())
     }
