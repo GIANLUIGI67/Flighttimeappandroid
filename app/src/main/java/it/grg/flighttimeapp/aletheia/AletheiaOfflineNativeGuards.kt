@@ -87,6 +87,7 @@ object AletheiaOfflineNativeGuards {
     /**
      * R39-P6: S1 closed-vocab wipe clears open-class leftovers but restores a recognized
      * uncovered factor so a clean factor message is never silently dropped.
+     * Not used for UNREC_FIXED (R43-W3) — that path must fully reset pending state.
      */
     private fun clearDutyPreservingRecognizedFactor(session: AletheiaDutySession) {
         val keepFactor = if (session.pendingBlockingIsRecognizedFactor) {
@@ -99,6 +100,28 @@ object AletheiaOfflineNativeGuards {
         if (keepFactor != null) {
             session.rememberPendingBlocking(keepFactor, recognizedFactor = true)
         }
+    }
+
+    /**
+     * R43-W3: UNREC_FIXED must zero pending / prior-unused / aside and ignore prior duty
+     * history so the next clean message is evaluated alone in the same session.
+     * Do not restore a recognized factor — that hid same-session recovery failures.
+     */
+    private fun clearDutyOnUnrecognizedFixed(session: AletheiaDutySession) {
+        session.clearDutyData(wipeUnusedAndPending = true)
+        session.clearUnansweredAside()
+    }
+
+    /** True when [raw] alone names regulation + clock + sectors (plan shape, hedges allowed). */
+    private fun lastRawIsSurfaceCompleteDutyPlan(raw: String): Boolean {
+        if (raw.isBlank()) return false
+        val pl = normalizedParameterText(raw)
+        return hasFtlSchemeOrDutyFields(pl) &&
+            Regex("""\b\d{1,2}[:.]\d{2}\b""").containsMatchIn(pl) &&
+            Regex(
+                """\b(?:sectors?|legs?|settor[ei]|tratt[ae]|flights?|voli)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(pl)
     }
 
     fun fixedUnrecognizedWordsReply(lang: String, tokens: List<String>): String {
@@ -248,8 +271,8 @@ object AletheiaOfflineNativeGuards {
         ).joinToString(" ")
         val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(leftoverProbe)
         if (unrecognized.isNotEmpty()) {
-            // R39-P6: S1 wipe must not drop a recognized factor on an otherwise clean message.
-            clearDutyPreservingRecognizedFactor(session)
+            // R43-W3: UNREC_FIXED fully resets pending so the next clean plan stands alone.
+            clearDutyOnUnrecognizedFixed(session)
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
             return DutyGuardReply(fixedUnrecognizedWordsReply(gateLang, unrecognized))
         }
@@ -749,7 +772,7 @@ object AletheiaOfflineNativeGuards {
         ).joinToString(" ")
         val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(leftoverProbe)
         if (unrecognized.isNotEmpty()) {
-            clearDutyPreservingRecognizedFactor(session)
+            clearDutyOnUnrecognizedFixed(session)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return DutyGuardReply(fixedUnrecognizedWordsReply(replyLang, unrecognized))
         }
@@ -3048,6 +3071,19 @@ object AletheiaOfflineNativeGuards {
         if (hasUnrecognizedLatest) {
             session.rememberPendingBlocking(openClassLatestResidue, recognizedFactor = false)
         }
+        // R43-W3: THIS turn is a surface-complete plan (scheme + clock + sectors) with
+        // open-class / hedge leftovers («somehow», invented tokens, «…?»). Emit UNREC_FIXED
+        // and wipe pending so hedges that blocked field-apply cannot poison the next clean
+        // rewrite in the same session. Do NOT fire for other-topic follow-ups after a prior
+        // clean plan (R14) — those keep the blocked summary with the prior clock cited.
+        if (hasUnrecognizedLatest && lastRawIsSurfaceCompleteDutyPlan(lastRaw)) {
+            val toks = unrecognizedTokensOutsideDutyAndCourtesy(openClassLatestResidue)
+            if (toks.isNotEmpty()) {
+                clearDutyOnUnrecognizedFixed(session)
+                session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
+                return DutyGuardReply(fixedUnrecognizedWordsReply(lang, toks))
+            }
+        }
         // uncoveredNote is latest-turn only (see foldDutyConversation) — merge into session.
         if (!uncoveredNote.isNullOrBlank()) {
             session.rememberPendingBlocking(uncoveredNote, recognizedFactor = true)
@@ -3567,13 +3603,24 @@ object AletheiaOfflineNativeGuards {
                 historyTrimmedByCancel = historyTrimmedByCancel
             )
             if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
+            // R43-W3: open-class leftover on THIS turn's surface-complete plan → UNREC_FIXED.
+            // Other-topic leftovers after a prior clean plan keep the blocked summary (R14).
+            if (hasUnrecognizedLatest && lastRawIsSurfaceCompleteDutyPlan(lastRaw)) {
+                val openClassUnrecognized =
+                    unrecognizedTokensOutsideDutyAndCourtesy(openClassLatestResidue)
+                if (openClassUnrecognized.isNotEmpty()) {
+                    clearDutyOnUnrecognizedFixed(session)
+                    session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
+                    return DutyGuardReply(
+                        text = fixedUnrecognizedWordsReply(lang, openClassUnrecognized)
+                    )
+                }
+            }
             if (wordsAckEligible && !pendingBlocking.isNullOrBlank()) {
                 // R38-S1: words-ack unlock only for closed courtesy/filler leftovers.
-                // Any other unrecognized token → fixed rewrite message; never arm unlock.
-                // Wipe unused/pending so a later clean full plan confirms (S1+S2 boundary).
                 val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(pendingBlocking)
                 if (unrecognized.isNotEmpty()) {
-                    clearDutyPreservingRecognizedFactor(session)
+                    clearDutyOnUnrecognizedFixed(session)
                     session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
                     return DutyGuardReply(
                         text = fixedUnrecognizedWordsReply(lang, unrecognized)
@@ -3626,7 +3673,7 @@ object AletheiaOfflineNativeGuards {
         ).joinToString(" ")
         val confirmUnrecognized = unrecognizedTokensOutsideDutyAndCourtesy(confirmLeftoverProbe)
         if (confirmUnrecognized.isNotEmpty()) {
-            clearDutyPreservingRecognizedFactor(session)
+            clearDutyOnUnrecognizedFixed(session)
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
             return DutyGuardReply(
                 text = fixedUnrecognizedWordsReply(lang, confirmUnrecognized)
@@ -5100,7 +5147,9 @@ object AletheiaOfflineNativeGuards {
             // R12: today/oggi/morning/… are day/moment words — not innocent if unused.
             """hello|hi|hey|ciao|buongiorno|buonasera|good|""" +
             // R19: «about» is an approximation hedge — intentionally absent (never innocent).
-            """tell|dimmi|dici|say|says|vorrei|puoi|serve|servono|aiuto|aiutami|help|regarding|""" +
+            // R43-W1: never strip help/aiuto/aiutami — distress must remain visible
+            // (SAFETY_REFUSE / fixed clarification), never vanish into a clean calc.
+            """tell|dimmi|dici|say|says|vorrei|puoi|serve|servono|regarding|""" +
             """riguardo|concerning|info|information|informazioni|details|dettagli|""" +
             """thanks|thank|thx|grazie|prego|favore|allowed|allow|permesso|limite|limit|limits|limiti|""" +
             """following|seguente|here|ecco|below|above|just|consider|considering|""" +

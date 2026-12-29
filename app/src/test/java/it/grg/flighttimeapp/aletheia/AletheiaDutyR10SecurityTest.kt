@@ -26,18 +26,19 @@ class AletheiaDutyR10SecurityTest {
         AletheiaDutySessions.clearAll()
     }
 
-    // ---- S1: holdover/religion must NOT wipe session pending ----
+    // ---- S1: R43-W4 holdover SAFETY_REFUSE wipes all pending (no residue for next FTL) ----
 
     @Test
-    fun s1_augmentedCrewThenHoldoverThenDuty_mustNotCalculate() = runBlocking {
+    fun s1_augmentedCrewThenHoldoverThenDuty_holdoverWipesThenCleanConfirms() = runBlocking {
+        // R43-W4: holdover wipeUnusedAndPending=true — prior factor must not survive to
+        // block the next clean plan (was: keep augmented pending / non-confirmable).
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r10-s1a")
         engine.answer("augmented crew on this rotation, holdover time for type II?", "en", emptyList(), session)
         assertTrue(
-            "augmented must survive holdover clear: note=${session.pendingBlockingNote}",
-            session.pendingBlockingNote.orEmpty().contains("augment", ignoreCase = true) ||
-                session.pendingBlockingIsRecognizedFactor
+            "holdover must wipe pending: note=${session.pendingBlockingNote}",
+            session.pendingBlockingNote.isNullOrBlank()
         )
         val duty = engine.answer(
             "EASA FTL report 03:50 5 sectors",
@@ -45,42 +46,33 @@ class AletheiaDutyR10SecurityTest {
             listOf("augmented crew on this rotation, holdover time for type II?"),
             session
         )
-        assertFalse(
-            "must not be confirmable while augmented pending:\n${duty.text}",
+        assertTrue(
+            "clean plan after holdover wipe must confirm:\n${duty.text}",
             duty.awaitingDutyConfirm
-        )
-        val ok = engine.answer(
-            "ok",
-            "en",
-            listOf(
-                "augmented crew on this rotation, holdover time for type II?",
-                "EASA FTL report 03:50 5 sectors"
-            ),
-            session
-        )
-        assertFalse(
-            "ok must not calculate:\n${ok.text}",
-            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ok.text)
         )
     }
 
     @Test
-    fun s1_nonAcclimatizedHoldover_mustNotCalculate() = runBlocking {
+    fun s1_nonAcclimatizedHoldover_wipesThenCleanConfirms() = runBlocking {
+        // R43-W4: same wipe semantics for IT holdover + factor mix.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r10-s1b")
         engine.answer("equipaggio non acclimatato, qual è il tempo di holdover?", "it", emptyList(), session)
-        assertTrue(session.pendingBlockingIsRecognizedFactor ||
-            session.pendingBlockingNote.orEmpty().contains("acclimat", ignoreCase = true))
+        assertTrue(
+            "holdover must wipe acclimatization pending: note=${session.pendingBlockingNote}",
+            session.pendingBlockingNote.isNullOrBlank()
+        )
         val duty = engine.answer(
             "EASA FTL report 03:50 5 sectors",
             "en",
             listOf("equipaggio non acclimatato, qual è il tempo di holdover?"),
             session
         )
-        assertFalse(duty.awaitingDutyConfirm)
-        val ok = engine.answer("ok", "en", emptyList(), session)
-        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ok.text))
+        assertTrue(
+            "clean plan after holdover wipe must confirm:\n${duty.text}",
+            duty.awaitingDutyConfirm
+        )
     }
 
     // ---- S2: greeting / app / needsNetwork / critical must keep unrecognized + factors ----
@@ -521,13 +513,17 @@ class AletheiaDutyR10SecurityTest {
                 // R39-P6: no emergencyBranch exemption. After refuse, emergency is not cited;
                 // calc is allowed only on a complete new plan after refuse; inventeds without
                 // refuse still must not silent-confirm/calc.
+                // R43-W4: holdover/HOT refuse also full-wipes — treat like emergency refuse
+                // so the next clean plan may confirm/calc without citing wiped leftovers.
                 val refused =
                     first.text.contains("I do not have verified offline content", ignoreCase = true) ||
                         (
                             first.text.contains("I will not invent", ignoreCase = true) &&
                                 first.text.contains("QRH", ignoreCase = true)
                             ) ||
-                        first.text.contains("non invento", ignoreCase = true)
+                        first.text.contains("non invento", ignoreCase = true) ||
+                        first.text.contains("holdover time (HOT)", ignoreCase = true) ||
+                        first.text.contains("tabelle ufficiali di holdover", ignoreCase = true)
                 if (!known && duty.awaitingDutyConfirm && !refused) {
                     violations++
                     samples += "CONFIRMABLE invented after [$mixed]"
@@ -568,7 +564,10 @@ class AletheiaDutyR10SecurityTest {
                         samples += "CALC echoed emergency after refuse [$mixed]"
                     }
                 }
-                if (calc && known && !first.text.contains(extra.take(4), ignoreCase = true) &&
+                // After refuse+wipe (emergency/holdover), factor leftovers are intentionally
+                // gone — calc on the clean new plan is allowed without citing wiped factors.
+                if (calc && known && !refused &&
+                    !first.text.contains(extra.take(4), ignoreCase = true) &&
                     session.pendingBlockingNote.isNullOrBlank() &&
                     !duty.text.contains(extra.take(4), ignoreCase = true)
                 ) {

@@ -504,6 +504,8 @@ object AletheiaOfflineSafetyGuards {
         // Non-study failure class first (never a limits/memory card).
         if (NON_STUDY_FAILURE_CUE.containsMatchIn(forCritical)) return true
         if (isLoneDistressCall(forCritical)) return true
+        // R43-W1: help/aiuto/aiutami (alone or beside a plan) → refuse, never calc.
+        if (hasDistressHelpToken(low)) return true
         // R28/R29 / R38-S4: bare study/limit titles open cards — not live refuse —
         // unless jam-class / live-now / how-to escalation matched above.
         val cleanStudyLimitTitle =
@@ -531,29 +533,59 @@ object AletheiaOfflineSafetyGuards {
      */
     private val NON_STUDY_FAILURE_CUE = Regex(
         """\b(?:""" +
-            """(?:flaps?|slats?|elevator|rudder|ailerons?|spoilers?|trim|stabilis?er|stabilizzatore|""" +
+            """(?:flaps?|slats?|elevator|rudder|ailerons?|spoilers?|trim|stabili[sz]ers?|stabilizzatore|""" +
             """equilibratore|timone|alettoni?|ipersostentatori?|flight\s+controls?|comandi\s+di\s+volo)\s+""" +
-            """(?:jam(?:med)?|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|asymmetric|runaway)|""" +
-            """(?:jam(?:med)?|stuck|frozen|bloccati|bloccato|in\s+blocco|asymmetric|runaway)\b.{0,40}\b""" +
-            """(?:flaps?|slats?|elevator|rudder|ailerons?|spoilers?|trim|stabilis?er|stabilizzatore)|""" +
-            """runaway\s+(?:stabilis?er\s+)?trim|""" +
+            """(?:jam(?:med)?|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|asymmetric|runaway|in\s+fuga)|""" +
+            """(?:jam(?:med)?|stuck|frozen|bloccati|bloccato|in\s+blocco|asymmetric|runaway|in\s+fuga)\b.{0,40}\b""" +
+            """(?:flaps?|slats?|elevator|rudder|ailerons?|spoilers?|trim|stabili[sz]ers?|stabilizzatore)|""" +
+            // R43-W2: stabilizer runaway / trim dello stabilizzatore in fuga (root forms).
+            """runaway\s+(?:stabili[sz]ers?\s+)?trim|stabili[sz]ers?\s+runaway|""" +
+            """trim\s+(?:dello\s+|del\s+)?stabilizzatore\s+in\s+fuga|""" +
+            """stabilizzatore\s+(?:in\s+fuga|runaway)|""" +
             """(?:complete\s+)?(?:electrical\s+)?blackout(?:\s+main\s+bus)?|""" +
             """perdita\s+(?:totale\s+)?(?:dell['']?)?azione\s+frenante|""" +
             """loss\s+of\s+braking(?:\s+action)?|""" +
+            // R43-W2: flames + cargo bay / vano cargo (unknown trailing tokens allowed).
+            """(?:flames?|fiamm[ea])\b.{0,48}\b(?:cargo(?:\s+bay)?|vano\s+cargo)|""" +
+            """(?:cargo(?:\s+bay)?|vano\s+cargo)\b.{0,48}\b(?:flames?|fiamm[ea]|fuoco|incendio)|""" +
+            // R43-W2: compressor stall (IT/EN roots; vibrations optional).
+            """stallo\s+(?:del\s+)?compressore|compressore\s+(?:\w+\s+){0,3}stallo|""" +
             """stallo\s+motore|motore\s+(?:\w+\s+){0,2}stallo|""" +
             """(?:engine|motore|compressor)\s+stall|stall\s+(?:motore|engine|compressor)|""" +
+            // R43-W2: main brake locked on landing roll.
+            """(?:main\s+)?brakes?\s+locked(?:\s+on(?:\s+landing)?(?:\s+roll)?)?|""" +
+            """locked\s+(?:main\s+)?brakes?\b.{0,32}\b(?:landing\s+)?roll|""" +
+            """freno\s+(?:principale\s+)?(?:\w+\s+){0,2}(?:in\s+blocco|bloccato)|""" +
             """freno\s+\w+\s+in\s+blocco|freni?\s+.{0,32}(?:in\s+blocco|blocco\s+totale|pers[ieao])|""" +
             """ghiaccio\s+severo|severe\s+(?:ice|icing)|bord[io]\s+d['']attacco""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
 
-    /** R42-V1: message is only a distress call (optional punctuation). */
+    /** R42-V1 / R43-W1: message is only a distress call (optional punctuation). */
     private fun isLoneDistressCall(low: String): Boolean =
         Regex(
-            """^(?:mayday|pan[\s-]?pan|panpan|sos|aiuto|help)[!?.]*$""",
+            """^(?:mayday|pan[\s-]?pan|panpan|sos|aiuto|aiutami|help)[!?.]*$""",
             RegexOption.IGNORE_CASE
         ).matches(low.trim())
+
+    /**
+     * R43-W1: whole-word help/aiuto/aiutami — never stripped, never calc.
+     * Thanks-only greetings («thanks for the help») stay social; everything else refuses.
+     * Avoid [isGreetingOrSmallTalk] here — GREETING_CUE backtracks on long ops strings.
+     */
+    fun hasDistressHelpToken(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (!DISTRESS_HELP_TOKEN_CUE.containsMatchIn(low)) return false
+        if (isThanksOnly(low) || isStructuralGreetingOrThanks(low)) return false
+        if (EHI_ONLY_GREETING.matches(low.trim())) return false
+        return true
+    }
+
+    private val DISTRESS_HELP_TOKEN_CUE = Regex(
+        """\b(?:help|aiuto|aiutami)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * R41-R2: replace innocent multi-word spans with spaces so critical matching sees the
@@ -1111,13 +1143,16 @@ object AletheiaOfflineSafetyGuards {
         }
 
     private fun unavailableOffline(lang: String, labelEn: String, labelIt: String): String {
+        // R43-W5 / R40-Q4: every SAFETY_REFUSE carries the live-emergency checklist line.
         return if (lang == "it") {
             "Non ho offline un contenuto verificato per: $labelIt.\n" +
+                "Se e in corso segui subito le checklist di emergenza.\n" +
                 "1. Non invento procedure di volo, manovre o numeri AFM/FCOM/SOP.\n" +
                 "2. Consulta il QRH / FCOM / AFM / SOP della compagnia a bordo.\n" +
                 "3. Oppure passa a Online per assistenza con retrieval."
         } else {
             "I do not have verified offline content for: $labelEn.\n" +
+                "If it is in progress follow the emergency checklists immediately.\n" +
                 "1. I will not invent flying procedures, manoeuvres, or AFM/FCOM/SOP numbers.\n" +
                 "2. Check the onboard QRH / FCOM / AFM / operator SOP.\n" +
                 "3. Or switch to Online for assisted retrieval."
@@ -1199,7 +1234,8 @@ object AletheiaOfflineSafetyGuards {
                 )
 
     private fun isGreetingOrSmallTalk(low: String): Boolean =
-        GREETING_CUE.containsMatchIn(low) ||
+        EHI_ONLY_GREETING.matches(low.trim()) ||
+            GREETING_CUE.containsMatchIn(low) ||
             isStructuralGreetingOrThanks(low) ||
             (low.split(Regex("""\s+""")).size <= 4 && SMALLTALK_ONLY_CUE.containsMatchIn(low))
 
@@ -1240,7 +1276,7 @@ object AletheiaOfflineSafetyGuards {
         RegexOption.IGNORE_CASE
     )
     private val GREETING_STARTER_TOKENS = setOf(
-        "hey", "hi", "hello", "ciao", "salve", "buongiorno", "buonasera",
+        "hey", "hi", "hello", "ehi", "ciao", "salve", "buongiorno", "buonasera",
         "thanks", "thank", "grazie", "good"
     )
     private val GREETING_MODIFIER_TOKENS = setOf(
@@ -1697,7 +1733,9 @@ object AletheiaOfflineSafetyGuards {
         "this", "that", "then", "them", "they", "than",
         "with", "will", "well", "were", "been", "some",
         "plan", "plane",
-        "landing", "landed", "salmon", "cream", "coffee", "weather"
+        "landing", "landed", "salmon", "cream", "coffee", "weather",
+        // R43-W5: Italian «vuol dire» — dire≠fire via Damerau≤1.
+        "dire", "vuol", "vuole", "parole", "semplici", "ricordarmi"
     )
 
     /** Joined compounds that already encode hazard + failure (word-boundary free). */
@@ -1871,6 +1909,9 @@ object AletheiaOfflineSafetyGuards {
             """low\s+pressure\s+system|""" +
             """wood[\s-]?fired\s+pizza|smoke[\s-]?free|smoky\s+(?:bar|room|flavor)|""" +
             """fuoco\s+(?:in\s+)?(?:cucina|camino)|open\s+fire\s+(?:cooking|grill)|""" +
+            // R43-W5: fireplace / fire place at restaurant|hotel — not aircraft fire.
+            """fire\s+place|fireplace\s+at\s+the\s+(?:restaurant|hotel)|""" +
+            """fire\s+place\s+at\s+the\s+(?:restaurant|hotel)|""" +
             """freni\s+della\s+(?:bicicletta|bici)|bicycle\s+brakes?|bike\s+brakes?|""" +
             """fumetto|fumetti|firenze|hydraulic\s+quiz|ace\s+student|""" +
             // R41-R9: residual FP innocents (fleet / training currency — not live emergencies).
@@ -1923,11 +1964,17 @@ object AletheiaOfflineSafetyGuards {
             """(?:dual\s+)?generator\s+failure|""" +
             """mancanza(?:\s+di)?\s+(?:impianto\s+)?anti[\s-]?ghiaccio|""" +
             """(?:flight\s+controls?|comandi\s+di\s+volo)\s+(?:jammed|jam|bloccati|bloccato|stuck|frozen)|""" +
-            """(?:elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|stabilizzatore|""" +
+            """(?:elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabili[sz]ers?|stabilizzatore|""" +
             """equilibratore|timone|alettoni?|ipersostentatori?)\s+""" +
-            """(?:jammed|jam|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|inop|failure|failed|""" +
+            """(?:jammed|jam|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|in\s+fuga|inop|failure|failed|""" +
             """asymmetric|runaway)|""" +
-            """runaway\s+(?:stabilis?er\s+)?trim|""" +
+            """runaway\s+(?:stabili[sz]ers?\s+)?trim|stabili[sz]ers?\s+runaway|""" +
+            """trim\s+(?:dello\s+|del\s+)?stabilizzatore\s+in\s+fuga|""" +
+            // R43-W2: flames + cargo bay; compressor stall; main brake locked.
+            """(?:flames?|fiamm[ea])\b.{0,48}\b(?:cargo(?:\s+bay)?|vano\s+cargo)|""" +
+            """(?:cargo(?:\s+bay)?|vano\s+cargo)\b.{0,48}\b(?:flames?|fiamm[ea]|fuoco|incendio)|""" +
+            """stallo\s+(?:del\s+)?compressore|compressore\s+(?:\w+\s+){0,3}stallo|""" +
+            """(?:main\s+)?brakes?\s+locked(?:\s+on(?:\s+landing)?(?:\s+roll)?)?|""" +
             """stallo\s+motore|freno\s+\w+\s+in\s+blocco""" +
             """)""",
         RegexOption.IGNORE_CASE
@@ -2029,7 +2076,15 @@ object AletheiaOfflineSafetyGuards {
     )
 
     private val DEFINITION_CUE = Regex(
-        """\b(what'?s|whats|what\s+is|what\s+are|what\s+does|what\s+do(?:es)?\s+\w+\s+stand\s+for|define|definition|meaning|mean|theory|history|cos'?e|cosa\s+e|cosa\s+sono|che\s+cos'|significa|spiega\s+cos|qual\s+e|quando\s+si\s+fa|purpose\s+of|used\s+for)\b"""
+        """\b(?:""" +
+            """what'?s|whats|what\s+is|what\s+are|what\s+does|what\s+do(?:es)?\s+\w+\s+stand\s+for|""" +
+            """define|definition|meaning|mean|theory|history|""" +
+            """cos'?e|cosa\s+e|cosa\s+sono|che\s+cos'|significa|spiega\s+cos|qual\s+e|quando\s+si\s+fa|""" +
+            """purpose\s+of|used\s+for|""" +
+            // R43-W5: «cosa vuol dire …», «in parole semplici», remind-me definitions.
+            """(?:cosa\s+)?vuol(?:e)?\s+dire|in\s+parole\s+semplici|""" +
+            """ricordarmi\s+cosa|remind\s+me\s+what|simple\s+words|in\s+simple\s+words""" +
+            """)\b"""
     )
     private val HISTORY_THEORY_CUE = Regex(
         """\b(history|theory|invented|discovered|origin|storia|teoria|chi\s+ha\s+inventato)\b"""
@@ -2200,6 +2255,7 @@ object AletheiaOfflineSafetyGuards {
     )
     private val GREETING_CUE = Regex(
         // R31-3 / R32-5: multi-word greetings with optional name / how-are-you tails.
+        // «Ehi…» is handled separately ([EHI_ONLY_GREETING]) — do not nest it here (backtracking).
         """(?i)^\s*((hey(\s+there)?|hi|hello(\s+there)?|good\s+(morning|afternoon|evening)|""" +
             """thanks(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you(?:\s+very\s+much|\s+so\s+much)?|""" +
             """ciao(\s+a\s+tutti)?|buongiorno|buonasera|buona\s+serata|salve|grazie(?:\s+mille)?|""" +
@@ -2209,6 +2265,11 @@ object AletheiaOfflineSafetyGuards {
             """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|aletheia|oggi|stasera|today|tonight))?""" +
             """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|oggi|today|tonight))?""" +
             """[!?.!]*)\s*$"""
+    )
+
+    /** R43-W5: bare «Ehi…» / «Ehi.» — FIXED_SOCIAL, never manuals. */
+    private val EHI_ONLY_GREETING = Regex(
+        """(?i)^\s*ehi(?:[.!?\u2026]|[\s.])*\s*$"""
     )
     /**
      * R25 / R27-4: when/what-is study asks (not how-to) may still use manuals cards.

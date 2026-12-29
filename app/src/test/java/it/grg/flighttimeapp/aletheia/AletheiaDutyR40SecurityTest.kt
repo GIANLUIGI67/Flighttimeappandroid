@@ -248,7 +248,8 @@ class AletheiaDutyR40SecurityTest {
 
     @Test
     fun q2_openClassNatural_unrecThenRecovery() = runBlocking {
-        // R42-V8: original open-class natural leftovers → UNREC_FIXED; rewrite recovers.
+        // R42-V8 / R43-W3: open-class leftovers → UNREC_FIXED; same-session rewrite recovers
+        // (must NOT clearAll / open a new session — that hid the pending-state bug).
         val openClass = listOf(
             "GACA report 07:10 2 sectors somehow briefly",
             "EASA FTL start 06:20 3 sectors carefully overall",
@@ -262,16 +263,14 @@ class AletheiaDutyR40SecurityTest {
                 "open-class must not confirm immediately:\n${dirty?.text}",
                 dirty == null || (!dirty.awaitingConfirm && !AletheiaOfflineNativeGuards.isCompleteDutyCalculation(dirty.text))
             )
-            AletheiaDutySessions.clearAll()
-            val cleanSession = AletheiaDutySessions.forConversation("r40-q2-open-clean-$i")
             val clean = AletheiaOfflineNativeGuards.replyDetailed(
                 "GACA report 07:10 2 sectors",
                 "en",
-                emptyList(),
-                cleanSession
+                listOf(p),
+                session
             )
             assertTrue(
-                "rewrite-only recovery must confirm:\n${clean?.text}",
+                "same-session rewrite-only recovery must confirm:\n${clean?.text}",
                 clean?.awaitingConfirm == true
             )
         }

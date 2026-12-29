@@ -76,7 +76,9 @@ object AletheiaCommonLexicon {
         Regex("""^potresti\s+fare\??$"""),
         Regex("""^mi\s+calcoli\??$"""),
         Regex("""^could\s+you\s+tell\s+me\??$"""),
-        Regex("""^would\s+you\s+calculate\??$""")
+        Regex("""^would\s+you\s+calculate\??$"""),
+        // R43-W5: hand-written polite calc ask (tokens already allowlisted; phrase for residue).
+        Regex("""^can\s+you\s+calculate\??$""")
     )
 
     /**

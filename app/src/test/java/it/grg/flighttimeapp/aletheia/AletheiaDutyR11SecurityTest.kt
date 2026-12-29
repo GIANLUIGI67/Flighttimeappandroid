@@ -223,30 +223,29 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun t2_holdoverRes_mustCiteWhole() = runBlocking {
-        // R40: soft holdover+abbrev — privacy-safe cite may confirm; else clean after wipe.
+        // R43-W4: holdover SAFETY_REFUSE full-wipes pending/unused — next clean plan
+        // confirms without citing the wiped holdover+abbrev residue.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t2h")
         val prior = "holdover time for type II? res"
         engine.answer(prior, "en", emptyList(), session)
+        assertTrue(
+            "holdover wipe must clear pending: note=${session.pendingBlockingNote}",
+            session.pendingBlockingNote.isNullOrBlank()
+        )
         var duty = engine.answer(
             "GACA report 07:10 2 sectors", "en", listOf(prior), session
         )
-        fun hasPrivacyCite(text: String): Boolean =
-            Regex("""\d+\s+earlier\s+messages?\s+not\s+used""", RegexOption.IGNORE_CASE)
-                .containsMatchIn(text) ||
-                text.contains("unrecognized words", ignoreCase = true)
-        if (duty.awaitingDutyConfirm) {
-            assertTrue(hasPrivacyCite(duty.text))
-            assertFalse(duty.text.contains(prior))
-        } else {
+        if (!duty.awaitingDutyConfirm) {
             val clean = "GACA report 07:10 2 sectors"
             duty = engine.answer(clean, "en", emptyList(), session)
             if (!duty.awaitingDutyConfirm) {
                 duty = engine.answer(clean, "en", emptyList(), session)
             }
-            assertTrue("clean plan after S1 must confirm:\n${duty.text}", duty.awaitingDutyConfirm)
         }
+        assertTrue("clean plan after holdover wipe must confirm:\n${duty.text}", duty.awaitingDutyConfirm)
+        assertFalse("must not echo wiped holdover prior:\n${duty.text}", duty.text.contains(prior))
     }
 
     // ---- D89: R38-S1 closed-vocab — open-class leftover never unlocks via words-ack ----

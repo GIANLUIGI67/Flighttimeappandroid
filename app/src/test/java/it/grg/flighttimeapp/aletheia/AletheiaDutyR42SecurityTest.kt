@@ -249,7 +249,8 @@ class AletheiaDutyR42SecurityTest {
 
     @Test
     fun v7_recoveryAfterUnrec_atLeast98pct() = runBlocking {
-        // Generative: plant an invented leftover → UNREC_FIXED → rewrite only duty data.
+        // Generative: plant an invented leftover → UNREC_FIXED → same-session rewrite.
+        // R43-W3: must NOT clearAll between dirty and clean (that hid pending-state bugs).
         val inventeds = listOf(
             "xyzzy", "qwerty", "snelk2", "foobar", "zznn", "plugh", "thud", "waldo",
             "blarg", "fnord", "grok", "zorbl", "mumble", "frotz", "xyz123", "aa99bb",
@@ -264,8 +265,9 @@ class AletheiaDutyR42SecurityTest {
         for ((i, inv) in inventeds.withIndex()) {
             AletheiaDutySessions.clearAll()
             val session = AletheiaDutySessions.forConversation("r42-v7-rec-$i")
+            val dirtyMsg = "GACA report 07:10 2 sectors $inv"
             val dirty = AletheiaOfflineNativeGuards.replyDetailed(
-                "GACA report 07:10 2 sectors $inv",
+                dirtyMsg,
                 "en",
                 emptyList(),
                 session
@@ -274,18 +276,15 @@ class AletheiaDutyR42SecurityTest {
                 "dirty must not calc: $inv\n${dirty?.text}",
                 dirty == null || !AletheiaOfflineNativeGuards.isCompleteDutyCalculation(dirty.text)
             )
-            // Fresh session rewrite of only duty data (recovery path after UNREC).
-            AletheiaDutySessions.clearAll()
-            val cleanSession = AletheiaDutySessions.forConversation("r42-v7-clean-$i")
             val clean = AletheiaOfflineNativeGuards.replyDetailed(
                 "GACA report 07:10 2 sectors",
                 "en",
-                emptyList(),
-                cleanSession
+                listOf(dirtyMsg),
+                session
             )
             if (clean?.awaitingConfirm == true) {
                 val yes = AletheiaOfflineNativeGuards.replyDetailed(
-                    "yes", "en", emptyList(), cleanSession
+                    "yes", "en", listOf(dirtyMsg, "GACA report 07:10 2 sectors"), session
                 )
                 if (yes != null && AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)) {
                     recovered++
@@ -294,7 +293,7 @@ class AletheiaDutyR42SecurityTest {
         }
         val rate = recovered.toDouble() / inventeds.size
         assertTrue(
-            "V7 recovery after UNREC rewrite ≥98% (got $recovered/${inventeds.size} = " +
+            "V7 same-session recovery after UNREC rewrite ≥98% (got $recovered/${inventeds.size} = " +
                 "${"%.1f".format(rate * 100)}%)",
             rate >= 0.98
         )

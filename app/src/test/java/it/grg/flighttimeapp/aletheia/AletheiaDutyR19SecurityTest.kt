@@ -643,7 +643,8 @@ class AletheiaDutyR19SecurityTest {
                 "Controlla $r inizio $hh:$mm $sec settori",
                 "Calcoli $r inizio $hh:$mm $sec settori",
                 "$r presentazione $hh:$mm $sec settori",
-                "Aiutami $r inizio $hh:$mm $sec settori",
+                // R43-W1: Aiutami is distress — never a calc courtesy opener; use Dimmi instead.
+                "Dimmi $r inizio $hh:$mm $sec settori",
                 "Riporto $r inizio $hh:$mm $sec settori"
             )[i % 8]
         }

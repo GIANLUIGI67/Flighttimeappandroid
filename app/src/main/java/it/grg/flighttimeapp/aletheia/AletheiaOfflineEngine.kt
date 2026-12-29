@@ -198,7 +198,10 @@ class AletheiaOfflineEngine(
 
         // Non-duty reply: remember the whole user message (R11.1) unless exempt.
         // Security refuses use [applySecurityRefuseBoundary] and must not remember unused.
+        // R43-W4: after an emergency/holdover wipe (ignorePriorDutyHistory), OTHER / needsNetwork /
+        // manuals-adjacent replies must not re-park residue that blocks the next FTL plan.
         fun rememberPriorUnusedIfNeeded() {
+            if (session.ignorePriorDutyHistory) return
             if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
                 session.rememberPriorUnusedMessage(trimmed)
             }
@@ -212,8 +215,13 @@ class AletheiaOfflineEngine(
                 AletheiaOfflineSafetyGuards.isEmergencyStudyHowtoDeferral(trimmed)
             if (!emergencyHowtoDeferral) {
                 manualsHit?.let { (text, source) ->
-                    rememberPriorUnusedIfNeeded()
-                    session.rememberUnansweredAside(trimmed)
+                    // R43-W4: after emergency wipe, do not park manuals residue; otherwise
+                    // keep aside for online-disarm (R7.7) but never priorUnused.
+                    if (session.ignorePriorDutyHistory) {
+                        session.clearUnansweredAside()
+                    } else {
+                        session.rememberUnansweredAside(trimmed)
+                    }
                     session.noteEmittedAssistant(null, dutySummaryOffer = false)
                     return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
                 }
@@ -294,20 +302,22 @@ class AletheiaOfflineEngine(
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
-        // Holdover always refuses (never a manuals card) — field boundary (R35-1) but keep
-        // recognized factors (R10); re-remember for citation (R11) after the field wipe.
+        // Holdover always refuses (never a manuals card). R43-W4: full wipe so HOT/holdover
+        // refuse cannot leave residue that blocks the next clean FTL plan.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER) {
-            val remember = AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
-            session.clearDutyData(wipeUnusedAndPending = false)
-            session.rememberUnansweredAside(trimmed)
-            if (remember) session.rememberPriorUnusedMessage(trimmed)
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.clearUnansweredAside()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(safetyHit!!.text)
         }
         // Verified manuals card for study definitions (how-to already refused above).
+        // R43-W4: never priorUnused; after emergency wipe skip aside too (blocks next FTL).
         manualsHit?.let { (text, source) ->
-            rememberPriorUnusedIfNeeded()
-            session.rememberUnansweredAside(trimmed)
+            if (session.ignorePriorDutyHistory) {
+                session.clearUnansweredAside()
+            } else {
+                session.rememberUnansweredAside(trimmed)
+            }
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
