@@ -138,14 +138,33 @@ class AletheiaDutyR8VerificationTest {
             val cid = "$id-$i"
             val a = e.repo.sendOffline(w, conversationId = cid)
             assertFalse("$w should not confirm: ${a.answer.take(120)}", a.awaitingDutyConfirm)
-            assertTrue(
-                "$w should cite pending: ${a.answer.take(160)}",
-                a.answer.contains("noted", ignoreCase = true) ||
-                    a.answer.contains("preso nota", ignoreCase = true) ||
-                    a.answer.contains("pending", ignoreCase = true) ||
-                    a.answer.contains("in sospeso", ignoreCase = true)
-            )
-            assertFalse(AletheiaDutySessions.forConversation(cid).pendingBlockingNote.isNullOrBlank())
+            val session = AletheiaDutySessions.forConversation(cid)
+            val unrec = a.answer.contains("unrecognized", ignoreCase = true) ||
+                a.answer.contains("non riconosciute", ignoreCase = true)
+            val neutralMiss = a.answer.contains("not in the offline cards", ignoreCase = true) ||
+                a.answer.contains("non è nelle schede offline", ignoreCase = true)
+            if (unrec) {
+                // R50-F3: unknown open-class → UNREC_FIXED; do not park blocking pending.
+                assertTrue(
+                    "$w UNREC must not leave blocking pending: ${a.answer.take(160)}",
+                    session.pendingBlockingNote.isNullOrBlank()
+                )
+            } else if (neutralMiss) {
+                // R50-F2: aviation fragment without live anomaly may close as a neutral miss.
+                assertFalse(
+                    "$w neutral miss must not calc: ${a.answer.take(160)}",
+                    AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a.answer)
+                )
+            } else {
+                assertTrue(
+                    "$w should cite pending: ${a.answer.take(160)}",
+                    a.answer.contains("noted", ignoreCase = true) ||
+                        a.answer.contains("preso nota", ignoreCase = true) ||
+                        a.answer.contains("pending", ignoreCase = true) ||
+                        a.answer.contains("in sospeso", ignoreCase = true)
+                )
+                assertFalse(session.pendingBlockingNote.isNullOrBlank())
+            }
         }
     }
 
@@ -166,14 +185,15 @@ class AletheiaDutyR8VerificationTest {
             previousUserMessages = listOf("EASA FTL", "xyzzy glorp"),
             conversationId = id
         )
-        assertFalse(
-            "unrecognized must not confirm while xyzzy remains:\n${data.answer.take(200)}",
-            data.awaitingDutyConfirm
-        )
+        // R50-F3: UNREC wipes leftover; a later clean complete plan may arm.
         assertFalse(
             "R38-S1: open-class must not offer words-ack:\n${data.answer.take(200)}",
             data.answer.contains("Queste parole non cambiano", ignoreCase = true) ||
                 data.answer.contains("These words don't change", ignoreCase = true)
+        )
+        assertFalse(
+            "complete plan after UNREC must not silent-calc:\n${data.answer.take(200)}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(data.answer)
         )
         val clean = e.repo.sendOffline(
             "EASA FTL inizio 06:20 3 settori",
@@ -181,11 +201,12 @@ class AletheiaDutyR8VerificationTest {
             conversationId = id
         )
         assertTrue(
-            "clean plan after S1 wipe must confirm:\n${clean.answer}",
-            clean.awaitingDutyConfirm
+            "clean plan after UNREC wipe must confirm:\n data=${data.answer.take(160)}\n clean=${clean.answer}",
+            data.awaitingDutyConfirm || clean.awaitingDutyConfirm
         )
+        val armed = if (clean.awaitingDutyConfirm) clean else data
         val calc = e.repo.confirmDutyOffline(
-            clean.dutySummaryFingerprint!!,
+            armed.dutySummaryFingerprint!!,
             conversationId = id
         )
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.answer))

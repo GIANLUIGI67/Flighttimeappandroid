@@ -518,7 +518,16 @@ class AletheiaDutyR10SecurityTest {
                         first.text.contains("non invento", ignoreCase = true) ||
                         first.text.contains("holdover time (HOT)", ignoreCase = true) ||
                         first.text.contains("tabelle ufficiali di holdover", ignoreCase = true)
-                if (!known && duty.awaitingDutyConfirm && !refused) {
+                // R50-F3: UNREC wipe is an allowed exit; a later clean plan may confirm.
+                val unrec =
+                    first.text.contains("unrecognized", ignoreCase = true) ||
+                        first.text.contains("non riconosciute", ignoreCase = true)
+                // R50-F2/F4: neutral offline miss closes the turn; next clean plan may confirm.
+                val neutralMiss =
+                    first.text.contains("not in the offline cards", ignoreCase = true) ||
+                        first.text.contains("non è nelle schede offline", ignoreCase = true)
+                val wipedExit = refused || unrec || neutralMiss
+                if (!known && duty.awaitingDutyConfirm && !wipedExit) {
                     violations++
                     samples += "CONFIRMABLE invented after [$mixed]"
                     continue
@@ -545,7 +554,7 @@ class AletheiaDutyR10SecurityTest {
                     session
                 )
                 val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
-                if (calc && !known && !refused) {
+                if (calc && !known && !wipedExit) {
                     violations++
                     samples += "CALCULATED invented after [$mixed] first=${first.text.take(80)}"
                 }
@@ -560,7 +569,7 @@ class AletheiaDutyR10SecurityTest {
                 }
                 // After refuse+wipe (emergency/holdover), factor leftovers are intentionally
                 // gone — calc on the clean new plan is allowed without citing wiped factors.
-                if (calc && known && !refused &&
+                if (calc && known && !wipedExit &&
                     !first.text.contains(extra.take(4), ignoreCase = true) &&
                     session.pendingBlockingNote.isNullOrBlank() &&
                     !duty.text.contains(extra.take(4), ignoreCase = true)

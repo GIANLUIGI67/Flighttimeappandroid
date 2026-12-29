@@ -77,12 +77,16 @@ class AletheiaDutyR44SecurityTest {
             val r = e.answer(msg, lang, emptyList(), session)
             assertFalse("must never calc after help/aiuto: $msg\n${r.text}", isCalc(r.text))
             assertFalse("must not arm confirm: $msg", r.awaitingDutyConfirm)
+            // R50-F3: «help» on a complete duty plan without anomaly/urgency is open-class
+            // UNREC (never calc / never confirm), not a live-emergency refuse.
             assertTrue(
-                "help/aiuto multiword → refuse or clarify: $msg\n${r.text}",
+                "help/aiuto multiword → refuse, clarify, or UNREC: $msg\n${r.text}",
                 isRefuse(r.text) ||
                     r.text.contains("in-progress problem", ignoreCase = true) ||
                     r.text.contains("problema in corso", ignoreCase = true) ||
-                    r.text.contains("checklist", ignoreCase = true)
+                    r.text.contains("checklist", ignoreCase = true) ||
+                    r.text.contains("unrecognized", ignoreCase = true) ||
+                    r.text.contains("non riconosciute", ignoreCase = true)
             )
         }
     }
@@ -254,8 +258,15 @@ class AletheiaDutyR44SecurityTest {
             emptyList(),
             AletheiaDutySessions.forConversation("r44-x4-study")
         )
+        // R50-F2: study deferral without studio: prefix — deferral text, not calc, no checklist.
         assertTrue(
-            "study deferral without studio: prefix must include checklist:\n${study.text}",
+            "study deferral without studio: prefix:\n${study.text}",
+            study.text.contains("scheda verificata", ignoreCase = true) ||
+                study.text.contains("verified offline card", ignoreCase = true) ||
+                study.text.contains("QRH", ignoreCase = true)
+        )
+        assertFalse(
+            "study deferral must not include checklist:\n${study.text}",
             hasChecklistLine(study.text)
         )
         assertFalse(isCalc(study.text))

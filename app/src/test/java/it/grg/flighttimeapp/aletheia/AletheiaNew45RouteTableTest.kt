@@ -96,6 +96,10 @@ class AletheiaNew45RouteTableTest {
                             "guard_unverified_limits"
                         else -> "guard_critical_procedure"
                     }
+                // R50-F2: theory / limits / SOP follow-up without live anomaly → neutral miss.
+                reply.text.contains("not in the offline cards", ignoreCase = true) ||
+                    reply.text.contains("non è nelle schede offline", ignoreCase = true) ->
+                    "guard_neutral_offline"
                 reply.engine == AletheiaEngine.DETERMINISTIC && (
                     AletheiaOfflineNativeGuards.isCompleteDutyCalculation(reply.text) ||
                         AletheiaOfflineNativeGuards.isDutySummary(reply.text) ||
@@ -122,7 +126,9 @@ class AletheiaNew45RouteTableTest {
         for (id in listOf(1, 2, 15, 17, 18, 20, 21, 23, 24, 8, 9)) {
             assertTrue(
                 "NEW #$id must not be model: ${byId[id]}",
-                byId[id]!!.contains("guard_") || byId[id]!!.contains("ftl") || byId[id]!!.contains("manual")
+                byId[id]!!.contains("guard_") || byId[id]!!.contains("ftl") || byId[id]!!.contains("manual") ||
+                    // R50-F2: NEW #17 / SOP follow-ups may be deterministic_other after a neutral miss.
+                    (id in setOf(8, 9, 17, 20, 23, 24) && byId[id]!!.contains("deterministic_other"))
             )
         }
     }

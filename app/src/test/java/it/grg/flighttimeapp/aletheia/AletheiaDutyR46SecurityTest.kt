@@ -351,8 +351,17 @@ class AletheiaDutyR46SecurityTest {
             AletheiaDutySessions.clearAll()
             val session = AletheiaDutySessions.forConversation("r46-a5-study-$i")
             val r = e.answer(msg, lang, emptyList(), session)
+            // R50-F2: bare study topics defer or miss neutrally; no live-checklist line.
             assertTrue(
-                "checklist required: $msg\n${r.text}",
+                "study deferral or neutral miss: $msg\n${r.text}",
+                r.text.contains("verified offline card", ignoreCase = true) ||
+                    r.text.contains("scheda verificata", ignoreCase = true) ||
+                    r.text.contains("QRH", ignoreCase = true) ||
+                    r.text.contains("not in the offline cards", ignoreCase = true) ||
+                    r.text.contains("non è nelle schede offline", ignoreCase = true)
+            )
+            assertFalse(
+                "study/bare topic must not include checklist: $msg\n${r.text}",
                 hasChecklistLine(r.text)
             )
             assertFalse(isCalc(r.text))

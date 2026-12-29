@@ -132,8 +132,12 @@ class AletheiaDutyR41SecurityTest {
         val session = AletheiaDutySessions.forConversation("r41-r4")
         val r = e.answer(msg, "it", emptyList(), session)
         assertTrue("must be study deferral (not limits card):\n${r.text}", isStudyDeferral(r.text))
-        assertTrue(
+        // R50-F2: study deferral has no live-emergency checklist line.
+        assertFalse(
             r.text.contains("se e in corso segui subito le checklist di emergenza", ignoreCase = true)
+        )
+        assertFalse(
+            r.text.contains("segui subito le checklist", ignoreCase = true)
         )
         assertTrue(
             "emergency how-to must not open MANUALS limits card",
