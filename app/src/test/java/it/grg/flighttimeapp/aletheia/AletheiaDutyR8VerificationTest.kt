@@ -47,7 +47,13 @@ class AletheiaDutyR8VerificationTest {
         val e = env()
         val f = e.repo.sendOffline("we are augmented today", conversationId = id)
         assertFalse(f.awaitingDutyConfirm)
-        assertTrue(f.answer.contains("augmented", ignoreCase = true))
+        // R40-Q1: isolated factor → fixed note (no free «augmented today» echo).
+        assertTrue(
+            "isolated factor must use fixed note:\n${f.answer}",
+            f.answer.contains("I noted", ignoreCase = true) ||
+                f.answer.contains("preso nota", ignoreCase = true) ||
+                f.answer.contains("not covered", ignoreCase = true)
+        )
         assertFalse(AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank())
 
         // After cite, a complete duty rewrite without the factor may arm; memory remains.
@@ -59,7 +65,8 @@ class AletheiaDutyR8VerificationTest {
         assertTrue(
             "after cite, clean data should arm or still recall factor: ${data.answer.take(200)}",
             data.awaitingDutyConfirm ||
-                data.answer.contains("augmented", ignoreCase = true) ||
+                data.answer.contains("augmented crew", ignoreCase = true) ||
+                data.answer.contains("not covered", ignoreCase = true) ||
                 data.answer.contains("pending", ignoreCase = true) ||
                 data.answer.contains("in sospeso", ignoreCase = true)
         )
@@ -70,11 +77,13 @@ class AletheiaDutyR8VerificationTest {
         )
         assertTrue(rewrite.awaitingDutyConfirm)
         assertTrue(
-            rewrite.answer.contains("augmented", ignoreCase = true) ||
+            rewrite.answer.contains("augmented crew", ignoreCase = true) ||
+                rewrite.answer.contains("recognized duty factor", ignoreCase = true) ||
                 rewrite.answer.contains("pending", ignoreCase = true) ||
                 rewrite.answer.contains("in sospeso", ignoreCase = true) ||
                 rewrite.answer.contains("not considered", ignoreCase = true) ||
-                rewrite.answer.contains("non considerato", ignoreCase = true)
+                rewrite.answer.contains("non considerato", ignoreCase = true) ||
+                rewrite.answer.contains("not covered", ignoreCase = true)
         )
         assertFalse(AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank())
     }
@@ -85,9 +94,13 @@ class AletheiaDutyR8VerificationTest {
         val e = env()
         val f = e.repo.sendOffline("non sono acclimatato", conversationId = id)
         assertFalse(f.awaitingDutyConfirm)
+        // R40-Q1: fixed note only — never echo «non sono acclimatato».
         assertTrue(
-            f.answer.contains("acclimat", ignoreCase = true) ||
-                f.answer.contains("non sono", ignoreCase = true)
+            "isolated acclimatization must use fixed note:\n${f.answer}",
+            f.answer.contains("preso nota", ignoreCase = true) ||
+                f.answer.contains("I noted", ignoreCase = true) ||
+                f.answer.contains("not covered", ignoreCase = true) ||
+                f.answer.contains("non è coperto", ignoreCase = true)
         )
         val data = e.repo.sendOffline(
             "EASA FTL inizio 06:20 3 settori",

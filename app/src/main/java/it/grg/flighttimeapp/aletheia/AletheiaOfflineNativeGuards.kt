@@ -51,16 +51,26 @@ object AletheiaOfflineNativeGuards {
             .map { it.trim().lowercase() }
             .filter { it.isNotEmpty() }
             .filterNot { isClosedCourtesyFillerToken(it) }
+            // Ambiguous factor abbrevs never count as “everyday” leftovers (R11/R40).
+            .filterNot { it in AMBIGUOUS_FACTOR_ABBREV_TOKENS }
+            // R40-Q2: common everyday IT/EN words (frequency lexicon) that are not near
+            // the hazard lexicon (Damerau ≤2) are accepted leftovers — not open-class UNREC.
+            .filterNot { AletheiaCommonLexicon.isAcceptableNonDutyLeftover(it) }
             .distinct()
     }
 
-    /** R38-S1: true when every leftover token is in the closed courtesy/filler allowlist. */
+    private val AMBIGUOUS_FACTOR_ABBREV_TOKENS = setOf("dh", "res", "rst", "wcl")
+
+    /** R38-S1 / R40-Q2: leftover is only courtesy or accepted common non-hazard words. */
     fun leftoverIsOnlyClosedCourtesy(text: String?): Boolean {
         if (text.isNullOrBlank()) return true
         val dutyScoped = stripRecognizedDutyFactorLexicon(text)
         val residue = unparsedResidue(dutyScoped) ?: return true
         val toks = residue.split(Regex("""\s+""")).map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-        return toks.isNotEmpty() && toks.all { isClosedCourtesyFillerToken(it) }
+        return toks.isNotEmpty() && toks.all {
+            it !in AMBIGUOUS_FACTOR_ABBREV_TOKENS &&
+                (isClosedCourtesyFillerToken(it) || AletheiaCommonLexicon.isAcceptableNonDutyLeftover(it))
+        }
     }
 
     /** Strip recognized uncovered-factor lexicon before the open-class leftover check. */
@@ -93,76 +103,102 @@ object AletheiaOfflineNativeGuards {
     }
 
     fun fixedUnrecognizedWordsReply(lang: String, tokens: List<String>): String {
-        // R39-P1: never echo digits / @ / + / _ / names / email / phone / uid in the reply.
-        val safe = privacySafeUnrecognizedTokens(tokens)
-        val listed = if (safe.isEmpty()) {
-            if (lang == "it") "alcune parole" else "some words"
-        } else {
-            safe.joinToString(", ")
-        }
+        // R40-Q1: never list free user tokens — fixed phrase only (no echo).
+        @Suppress("UNUSED_PARAMETER")
+        val ignored = tokens
         return if (lang == "it") {
-            "Ho trovato parole che non riconosco: $listed. " +
+            "Ho trovato alcune parole non riconosciute. " +
                 "Se c'è un problema in corso segui le checklist. " +
                 "Per il calcolo riscrivi solo i dati del turno."
         } else {
-            "I found words I do not recognise: $listed. " +
+            "I found some unrecognized words. " +
                 "If there is an in-progress problem follow the checklists. " +
                 "For the calculation rewrite only the duty data."
         }
     }
 
     /**
-     * R39-P1: at most 5 alphabetic lowercase tokens of length 3–15 that are not common
-     * given names and contain no digits / @ / + / _. Otherwise the caller uses «alcune parole».
+     * R39-P1 / R40-Q1: kept for tests that assert the scrubber rejects PII; production
+     * replies no longer list tokens at all ([fixedUnrecognizedWordsReply]).
      */
     fun privacySafeUnrecognizedTokens(tokens: List<String>): List<String> {
-        return tokens.asSequence()
-            .map { it.trim().lowercase() }
-            .filter { it.isNotEmpty() }
-            .filter { tok ->
-                tok.length in 3..15 &&
-                    tok.all { ch -> ch in 'a'..'z' } &&
-                    tok !in COMMON_GIVEN_NAME_TOKENS
-            }
-            .distinct()
-            .take(5)
-            .toList()
+        return emptyList()
     }
 
-    /**
-     * R39-P1: scrub PII-shaped leftovers in «Not considered» / aside notes (email, phone,
-     * uid, common names). Short duty digits and flight/aircraft identifiers stay cited
-     * (R5 / R11 quantity safety). If only PII remains, return a generic label.
-     */
+    /** R40-Q1: display fragments never echo free user text — fixed label only. */
     fun privacyScrubDisplayFragment(text: String?, lang: String = "en"): String? {
         if (text.isNullOrBlank()) return null
-        val rawTokens = text
-            .split(Regex("""[\s,;:!?./\\()\[\]{}"']+"""))
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-        val kept = rawTokens.filterNot { isPrivacySensitiveToken(it) }
-        if (kept.isEmpty()) {
-            return if (lang == "it") "alcune parole" else "some words"
+        return if (lang == "it") "alcune parole non riconosciute" else "some unrecognized words"
+    }
+
+    /** True when [reply] contains free user substrings that must never appear (R40-Q1). */
+    fun replyLeaksNonCanonicalUserText(reply: String, userText: String): Boolean {
+        val replyLow = reply.lowercase()
+        val tokens = userText
+            .split(Regex("""[\s,;:!?./\\()\[\]{}"'+\-]+"""))
+            .map { it.trim().lowercase() }
+            .filter { it.length >= 3 }
+        for (tok in tokens) {
+            if (isCanonicalDutyToken(tok)) continue
+            val boundary = Regex("""(?<![a-z0-9])${Regex.escape(tok)}(?![a-z0-9])""")
+            if (tok.any { it.isDigit() } && tok.count { it.isDigit() } >= 3 && !isCanonicalClockOrSector(tok)) {
+                if (boundary.containsMatchIn(replyLow) || replyLow.contains(tok)) return true
+            }
+            if (tok.contains('@') || tok.contains('_') || tok.startsWith("+")) {
+                if (replyLow.contains(tok)) return true
+            }
+            // Alphabetic free tokens — whole-token only (avoid «test»⊂«testo»).
+            if (tok.all { it.isLetter() } && tok.length >= 4 && !isCanonicalDutyToken(tok)) {
+                if (boundary.containsMatchIn(replyLow)) return true
+            }
         }
-        return kept.joinToString(" ")
+        return false
+    }
+
+    private fun isCanonicalClockOrSector(tok: String): Boolean =
+        Regex("""^\d{1,2}:\d{2}$""").matches(tok) ||
+            Regex("""^\d{1,2}$""").matches(tok)
+
+    private fun isCanonicalDutyToken(tok: String): Boolean {
+        val t = tok.lowercase()
+        if (t in setOf(
+                "gaca", "gace", "easa", "ftl", "far", "117", "part",
+                "report", "inizio", "start", "sectors", "sector", "settori", "settore",
+                "tratte", "tratto", "legs", "leg", "duty", "local", "ore"
+            )
+        ) {
+            return true
+        }
+        if (t.uppercase() in RECOGNIZED_AIRPORTS) return true
+        return isCanonicalClockOrSector(t)
     }
 
     /**
-     * PII-shaped tokens: @ / + / _ / common names / email / phone-like digit runs (≥7 digits).
-     * Short duty quantities (12, 3) and flight ids (FL1234) are NOT PII for citation notes.
+     * R40-Q1: map a stored uncovered-factor note to a closed-vocab label for display.
+     * Never return free user prose.
      */
-    private fun isPrivacySensitiveToken(token: String): Boolean {
-        val t = token.trim().lowercase()
-        if (t.isEmpty()) return false
-        if (t.contains('@') || t.contains('+') || t.contains('_')) return true
-        if (t in COMMON_GIVEN_NAME_TOKENS) return true
-        if (Regex("""^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$""").matches(t)) return true
-        val digits = t.count { it.isDigit() }
-        val letters = t.count { it.isLetter() }
-        // Phone-like: long digit run with little/no letters (not FL1234 / 12s / A320).
-        if (digits >= 7 && letters == 0) return true
-        if (digits >= 9 && letters <= 2) return true
-        return false
+    private fun canonicalUncoveredFactorLabel(note: String): String {
+        val low = note.lowercase().trim()
+        return when {
+            Regex("""\b(?:dh|augmented|rinforzat|three\s+pilots?|tre\s+piloti)\b""")
+                .containsMatchIn(low) ->
+                "augmented crew"
+            Regex(
+                """\b(?:res|reserve|riserva|reperibilit[aà]|stand\s*-?\s*by|standby)\b"""
+            ).containsMatchIn(low) ->
+                "standby/reserve"
+            Regex("""\b(?:rst|split\s+duty|servizio\s+spezzat|riposo\s+spezzat|frazionat)\b""")
+                .containsMatchIn(low) ->
+                "split duty/rest"
+            Regex("""\b(?:wcl|wocl|window\s+of\s+circadian|back\s+of\s+the\s+clock)\b""")
+                .containsMatchIn(low) ->
+                "WOCL"
+            Regex("""\bcommander\s+extension|estensione\s+(?:del\s+)?comandante""")
+                .containsMatchIn(low) ->
+                "commander extension"
+            Regex("""\bacclimat""").containsMatchIn(low) -> "acclimatization"
+            else -> "recognized duty factor"
+        }
     }
 
     private fun isClosedCourtesyFillerToken(token: String): Boolean {
@@ -2936,7 +2972,10 @@ object AletheiaOfflineNativeGuards {
                 session.markPriorUnassignedCited()
                 if (session.priorUnusedMessages.isNotEmpty()) session.markPriorUnusedCited()
             }
-            val texts = unassignedClocks.map { it.first }.distinct()
+            // R40-Q1: cite only canonical HH:MM from the parser — never raw user clock tokens.
+            val texts = unassignedClocks.map { (_, mins) ->
+                "%02d:%02d".format(mins / 60, mins % 60)
+            }.distinct()
             val planCtx = when {
                 label != null && state.sectors != null ->
                     if (lang == "it") " (piano $label, ${state.sectors} settori)"
@@ -2985,7 +3024,10 @@ object AletheiaOfflineNativeGuards {
                 )
             }
             val oldText = "%02d:%02d".format(state.startMinutes!! / 60, state.startMinutes!! % 60)
-            val newTexts = unassignedClocks.map { it.first }.distinct()
+            // R40-Q1: only canonical HH:MM from parser minutes — never raw phone/digit fragments.
+            val newTexts = unassignedClocks.map { (_, mins) ->
+                "%02d:%02d".format(mins / 60, mins % 60)
+            }.distinct()
             val ask = if (lang == "it") {
                 "Ho $oldText come ora di report e anche ${newTexts.joinToString(", ")}. " +
                     "Quale è l'ora di inizio duty/report?"
@@ -3012,10 +3054,15 @@ object AletheiaOfflineNativeGuards {
         val currentOk = !unresolvedCurrent
         // Only LATEST unassigned digits block confirm; prior ones are recall-only (A5b).
         val hasLatestUnassignedDigits = latestUnassigned.isNotEmpty()
-        // Latest-turn unrecognized content words (R8.4: history uncovered is NOT re-scanned).
-        val hasUnrecognizedLatest = !letterResidue.isNullOrBlank()
+        // Latest-turn open-class unrecognized content (R8.4: history uncovered is NOT re-scanned).
+        // R40-Q2: accepted common everyday leftovers (frequency lexicon, not near hazard)
+        // and closed courtesy must NOT poison pendingBlocking / Confirm — only true UNREC.
+        val openClassLatestResidue = letterResidue?.takeIf {
+            unrecognizedTokensOutsideDutyAndCourtesy(it).isNotEmpty()
+        }
+        val hasUnrecognizedLatest = !openClassLatestResidue.isNullOrBlank()
         if (hasUnrecognizedLatest) {
-            session.rememberPendingBlocking(letterResidue, recognizedFactor = false)
+            session.rememberPendingBlocking(openClassLatestResidue, recognizedFactor = false)
         }
         // uncoveredNote is latest-turn only (see foldDutyConversation) — merge into session.
         if (!uncoveredNote.isNullOrBlank()) {
@@ -3133,13 +3180,19 @@ object AletheiaOfflineNativeGuards {
             val c = consumeDutyMessage(msg)
             priorUnusedRequiresStrictRules(msg) && hasR1StructuralApplyBlocker(pl, c)
         }
+        // Absolute sector/time correction after a *question* prior may unlock in-fold.
+        // R40-Q2: R1-blocked hedges («credo 4 settori», «probably report…») must NOT unlock
+        // via a short correction just because leftover tokens are accepted common words —
+        // they still need a full clean rewrite after cite (R17-A3).
         val sameFoldAbsoluteAfterQuestion =
             session.fieldCorrections.isNotEmpty() &&
                 !lastIsQuestionOrRejected &&
                 priorUnused.any { msg ->
                     val pl = normalizedParameterText(msg)
+                    val c = consumeDutyMessage(msg)
                     priorUnusedRequiresStrictRules(msg) &&
-                        (msg.contains('?') || sectorValueMustNotApply(msg, pl))
+                        (msg.contains('?') || sectorValueMustNotApply(msg, pl)) &&
+                        !hasR1StructuralApplyBlocker(pl, c)
                 }
         // R15: a clean complete plan this fold may confirm while citing *soft* other-topic
         // digit/unassigned priors (digits stay visible). Strict priors (questions, replaced
@@ -3200,16 +3253,20 @@ object AletheiaOfflineNativeGuards {
             unrecognizedPending -> false
             else -> false
         }
+        // R40-Q2: accepted common leftovers no longer count as «unrecognized», so
+        // !hasUnrecognizedLatest alone is not enough — unlock after citing a *strict*
+        // prior still requires a full clean plan (or a same-fold absolute/R1 rewrite).
         val cleanRewriteAfterCiteForUnusedDigits =
             !hasLatestUnassignedDigits &&
                 !hasUnrecognizedLatest &&
                 uncoveredNote.isNullOrBlank() &&
                 fieldsComplete &&
                 (
-                    (hasDigitBearingPrior && priorUnusedAlreadyCited) ||
-                        (hasPriorUnassigned && priorUnassignedAlreadyCited) ||
-                        // R14-4: strict unused (questions, replaced plans) unlock after cite.
-                        (hasStrictPriorUnused && priorUnusedAlreadyCited) ||
+                    (hasDigitBearingPrior && priorUnusedAlreadyCited && lastIsFullCleanPlan) ||
+                        (hasPriorUnassigned && priorUnassignedAlreadyCited && lastIsFullCleanPlan) ||
+                        // R14-4: strict unused (questions, replaced plans) unlock after cite
+                        // only on a full clean rewrite — not on repeating the same hedge.
+                        (hasStrictPriorUnused && priorUnusedAlreadyCited && lastIsFullCleanPlan) ||
                         sameFoldAbsoluteAfterQuestion ||
                         sameFoldCompletePlanCitesPriors ||
                         sameFoldCleanRewriteAfterR1Block
@@ -3342,9 +3399,10 @@ object AletheiaOfflineNativeGuards {
             (hasLatestUnassignedDigits || hasPriorUnassigned || hasStrictDutyPlanPrior) &&
                 !cleanRewriteAfterCiteForUnusedDigits &&
                 !hasRecognizedUncovered
-        // Always surface pending blocking words while they exist (R7.1 / D89).
+        // Always surface pending open-class blocking words while they exist (R7.1 / D89).
+        // R40-Q2: accepted common leftovers are not "unrecognized" for the Not considered note.
         val notConsidered = mergeUnparsed(
-            mergeUnparsed(letterResidue, listOfNotNull(pendingBlocking)),
+            mergeUnparsed(openClassLatestResidue, listOfNotNull(pendingBlocking)),
             listOfNotNull(if (hasLatestUnassignedDigits) latestUnassignedNote else null, priorRecall)
         )
         // R12 rule 1+3: messages not fully used must be cited whole (digits by position).
@@ -3949,47 +4007,52 @@ object AletheiaOfflineNativeGuards {
                 )
             }
         }
-        // R11.2 / R12.1: whole prior-unused messages — never truncated; digits included.
+        // R40-Q1: never echo raw prior-unused text — fixed count phrase only.
         if (priorUnusedMessages.isNotEmpty()) {
+            val n = priorUnusedMessages.size
             if (lang == "it") {
-                val joined = priorUnusedMessages.joinToString("; ") { "«$it»" }
-                append("\n\nMessaggi precedenti non usati nel calcolo: $joined.")
+                append(
+                    if (n == 1) "\n\n1 messaggio precedente non usato nel calcolo."
+                    else "\n\n$n messaggi precedenti non usati nel calcolo."
+                )
             } else {
-                val joined = priorUnusedMessages.joinToString("; ") { "\"$it\"" }
-                append("\n\nEarlier messages not used in the calculation: $joined.")
+                append(
+                    if (n == 1) "\n\n1 earlier message not used in the calculation."
+                    else "\n\n$n earlier messages not used in the calculation."
+                )
             }
         }
-        // R39-P1: never echo emails / phones / uids / digit-bearing leftovers in notes.
+        // R40-Q1: never echo free leftovers — fixed phrase only.
         val unparsed = privacyScrubDisplayFragment(notConsideredNote, lang)
         if (unparsed != null) {
             if (lang == "it") {
-                append("\n\nNon considerato (non capito o fuori dal vocabolario del calcolatore): \"$unparsed\".")
+                append("\n\nNon considerato: alcune parole non riconosciute.")
             } else {
-                append("\n\nNot considered (not understood or outside the calculator vocabulary): \"$unparsed\".")
+                append("\n\nNot considered: some unrecognized words.")
             }
         }
-        val safeIds = unusedIdentifiers.filterNot { isPrivacySensitiveToken(it) }
-        if (safeIds.isNotEmpty()) {
-            val ids = safeIds.joinToString(" ")
+        // R40-Q1: never list free identifiers (phones, passports, emp ids, …).
+        // Only note that non-canonical identifiers were ignored — no token echo.
+        if (unusedIdentifiers.isNotEmpty()) {
             if (lang == "it") {
-                append("\nIdentificativi non usati dal calcolo: \"$ids\".")
+                append("\nIdentificativi non canonici ignorati dal calcolo.")
             } else {
-                append("\nIdentifiers not used by the calculation: \"$ids\".")
+                append("\nNon-canonical identifiers ignored by the calculation.")
             }
         }
         if (!confirmable && !uncoveredNote.isNullOrBlank()) {
-            // Keep the existing clearer uncovered-factor message (B1). Never on confirmable rows (R9.7).
-            // R15-6: always state the clean-rewrite exit for recognized factors too.
+            // R40-Q1: cite only closed-vocab factor labels (never free user prose).
+            val factorLabel = canonicalUncoveredFactorLabel(uncoveredNote)
             if (lang == "it") {
                 append(
-                    "\n\nOffline questo caso non è coperto (\"$uncoveredNote\"): " +
+                    "\n\nOffline questo caso non è coperto ($factorLabel): " +
                         "il calcolatore non usa questo fattore. Il riepilogo non è confermabile." +
                         "\n\nPer sbloccare, dopo questa citazione riscrivi solo normativa, " +
                         "ora di inizio e settori (la citazione resta visibile)."
                 )
             } else {
                 append(
-                    "\n\nOffline this case is not covered (\"$uncoveredNote\"): " +
+                    "\n\nOffline this case is not covered ($factorLabel): " +
                         "the calculator does not use this factor. This summary is not confirmable." +
                         "\n\nTo unlock, after this citation rewrite only regulation, " +
                         "start time and sectors (the citation stays visible)."
@@ -4023,19 +4086,11 @@ object AletheiaOfflineNativeGuards {
             }
         }
         if (!mixedAsideNote.isNullOrBlank()) {
-            val scrubbedAside = privacyScrubDisplayFragment(mixedAsideNote, lang)
+            // R40-Q1: no raw aside echo.
             if (lang == "it") {
-                append("\nAlla parte non relativa al turno non ho risposto")
-                if (scrubbedAside != null && scrubbedAside != unparsed) {
-                    append(" (anche da un messaggio precedente: \"$scrubbedAside\")")
-                }
-                append(".")
+                append("\nAlla parte non relativa al turno non ho risposto.")
             } else {
-                append("\nI did not answer the non-duty part")
-                if (scrubbedAside != null && scrubbedAside != unparsed) {
-                    append(" (including from an earlier message: \"$scrubbedAside\")")
-                }
-                append(".")
+                append("\nI did not answer the non-duty part.")
             }
         }
         if (confirmable) {
@@ -4735,39 +4790,52 @@ object AletheiaOfflineNativeGuards {
         messages: List<String>
     ): Boolean {
         if (messages.isEmpty()) return true
+        // R40-Q1: fixed count / Not-considered phrases cover free-user priors — never require
+        // raw letter-token echo. Duty-linked clocks/digits still need canonical visibility.
+        val hasPrivacySafeCite =
+            Regex(
+                """\d+\s+earlier\s+messages?\s+not\s+used""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(summaryText) ||
+                Regex(
+                    """\d+\s+(?:messaggio|messaggi)\s+precedent""",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(summaryText) ||
+                summaryText.contains("Not considered", ignoreCase = true) ||
+                summaryText.contains("Non considerato", ignoreCase = true) ||
+                summaryText.contains("unrecognized words", ignoreCase = true) ||
+                summaryText.contains("parole non riconosciute", ignoreCase = true)
         val summaryNoClocks = summaryText.replace(Regex("""\b\d{1,2}:\d{2}\b"""), " ")
         for (msg in messages) {
             if (summaryText.contains(msg)) continue
-            // Clocks from the pilot message must appear somewhere in the summary text.
+            val low = normalizedParameterText(msg)
+            val dutyLinked =
+                hasFtlSchemeOrDutyFields(low) ||
+                    hasDutyFieldLinkedQuantity(low) ||
+                    ANOTHER_SECTOR.containsMatchIn(low) ||
+                    hasBlockingDutyFactorCue(msg) ||
+                    priorUnusedRequiresStrictRules(msg)
             val clocks = Regex("""\b\d{1,2}:\d{2}\b""").findAll(msg).map { it.value }.toList()
-            for (clock in clocks) {
-                if (!summaryText.contains(clock)) return false
-            }
-            // Strip clocks from the message first so "07:10" does not yield a bare "7".
             val msgNoClocks = msg.replace(Regex("""\b\d{1,2}:\d{2}\b"""), " ")
             val digits = Regex("""\b\d+(?:\.\d+)?\b""").findAll(msgNoClocks).map { it.value }.toList()
-            for (dig in digits) {
-                if (!Regex("""\b${Regex.escape(dig)}\b""").containsMatchIn(summaryNoClocks) &&
-                    !summaryText.contains(msg)
-                ) {
-                    return false
+            if (dutyLinked) {
+                // R40-Q1: never require raw user digit/clock echo. Privacy-safe count /
+                // Not-considered notes cover the cite; Confirm unlock still needs
+                // priorUnusedAlreadyCited + clean rewrite (strictPriorGateOk).
+                if (hasPrivacySafeCite) continue
+                for (clock in clocks) {
+                    if (!summaryText.contains(clock)) return false
                 }
-            }
-            // Also require distinctive letter tokens (≥3) from the message.
-            val words = Regex("""[A-Za-zÀ-öø-ÿ]{3,}""").findAll(msg).map { it.value.lowercase() }
-                .filterNot {
-                    it in setOf(
-                        "the", "and", "for", "with", "che", "del", "della", "sul", "una", "uno",
-                        "per", "con", "non", "come", "cosa", "dice", "forse"
-                    )
+                for (dig in digits) {
+                    if (!Regex("""\b${Regex.escape(dig)}\b""").containsMatchIn(summaryNoClocks) &&
+                        !summaryText.contains(msg)
+                    ) {
+                        return false
+                    }
                 }
-                .toList()
-            for (w in words) {
-                if (!summaryText.contains(w, ignoreCase = true) &&
-                    !summaryNoClocks.contains(w, ignoreCase = true)
-                ) {
-                    return false
-                }
+            } else {
+                // Soft other-topic / invented leftovers: privacy-safe count cite is enough.
+                if (!hasPrivacySafeCite) return false
             }
         }
         return true

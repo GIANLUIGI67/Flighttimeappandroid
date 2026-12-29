@@ -55,23 +55,28 @@ class AletheiaDutyR9AbcProbeTest {
     fun b_factorSurvivesOtherReply_thenBlocksConfirm() = runBlocking {
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
+        // R40-Q1: reply cites closed-vocab factor labels only — [sessionNeedle, replyLabel].
         val cases = listOf(
             // R35/R36: holdover mix keeps factor survival without an emergency wipe.
-            "holdover time for type II e siamo in standby" to "standby",
+            Triple("holdover time for type II e siamo in standby", "standby", "standby/reserve"),
             // R36: original smoke+standby restored as an additional case — emergency refuse
             // strips smoke but maintains the recognized standby factor.
-            "fumo in cabina e siamo in standby" to "standby",
-            "third pilot on board, what is the capital of France?" to "pilot",
-            "limite vento al traverso e riserva aeroportuale" to "riserva"
+            Triple("fumo in cabina e siamo in standby", "standby", "standby/reserve"),
+            Triple(
+                "third pilot on board, what is the capital of France?",
+                "pilot",
+                "augmented crew"
+            ),
+            Triple("limite vento al traverso e riserva aeroportuale", "riserva", "standby/reserve")
         )
-        for ((p, needle) in cases) {
+        for ((p, sessionNeedle, replyLabel) in cases) {
             AletheiaDutySessions.clearAll()
-            val session = AletheiaDutySessions.forConversation("r9-b-${needle}")
+            val session = AletheiaDutySessions.forConversation("r9-b-${sessionNeedle}")
             val first = engine.answer(p, "it", emptyList(), session)
             assertNotNull(first.text)
             assertTrue(
                 "factor must be pending after other reply [$p]: note=${session.pendingBlockingNote}",
-                session.pendingBlockingNote.orEmpty().contains(needle, ignoreCase = true)
+                session.pendingBlockingNote.orEmpty().contains(sessionNeedle, ignoreCase = true)
             )
             assertTrue(
                 "factor must be recognized (no words-ack exit) [$p]",
@@ -92,8 +97,10 @@ class AletheiaDutyR9AbcProbeTest {
                 duty?.awaitingWordsAck == true
             )
             assertTrue(
-                "summary must cite factor [$p]:\n${duty?.text}",
-                duty?.text.orEmpty().contains(needle, ignoreCase = true)
+                "summary must cite canonical factor [$p]:\n${duty?.text}",
+                duty?.text.orEmpty().contains(replyLabel, ignoreCase = true) ||
+                    duty?.text.orEmpty().contains("recognized duty factor", ignoreCase = true) ||
+                    duty?.text.orEmpty().contains("not covered", ignoreCase = true)
             )
         }
     }
@@ -116,8 +123,22 @@ class AletheiaDutyR9AbcProbeTest {
                 "must remember $abbr as recognized factor",
                 session.pendingBlockingIsRecognizedFactor
             )
+            // R40-Q1: cite closed-vocab labels / fixed uncovered phrase — never echo abbr.
+            val text = r?.text.orEmpty()
             assertTrue(
-                r?.text.orEmpty().contains(abbr, ignoreCase = true)
+                "must cite canonical factor for $abbr:\n$text",
+                text.contains("augmented crew", ignoreCase = true) ||
+                    text.contains("standby/reserve", ignoreCase = true) ||
+                    text.contains("split duty/rest", ignoreCase = true) ||
+                    text.contains("WOCL", ignoreCase = true) ||
+                    text.contains("recognized duty factor", ignoreCase = true) ||
+                    text.contains("not covered", ignoreCase = true) ||
+                    text.contains("non è coperto", ignoreCase = true)
+            )
+            // Word-boundary: «aug» must not appear as a free token (still OK inside «augmented»).
+            assertFalse(
+                "must NOT echo raw abbr token $abbr:\n$text",
+                Regex("""\b${Regex.escape(abbr)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
             )
         }
         // R38-S1: open-class unrecognized (xyz) → fixed rewrite, not words-ack unlock.
@@ -134,13 +155,17 @@ class AletheiaDutyR9AbcProbeTest {
             "R38-S1: xyz must not offer words-ack:\n${xyz?.text}",
             xyz?.awaitingWordsAck == true
         )
+        // R40-Q1: fixed unrecognized rewrite must NOT echo free «xyz».
         assertTrue(
             "fixed unrecognized rewrite:\n${xyz?.text}",
-            xyz!!.text.contains("xyz", ignoreCase = true) &&
-                (
-                    xyz.text.contains("do not recognise", ignoreCase = true) ||
-                        xyz.text.contains("non riconosco", ignoreCase = true)
-                    )
+            xyz!!.text.contains("unrecognized words", ignoreCase = true) ||
+                xyz.text.contains("do not recognise", ignoreCase = true) ||
+                xyz.text.contains("non riconosco", ignoreCase = true) ||
+                xyz.text.contains("parole non riconosciute", ignoreCase = true)
+        )
+        assertFalse(
+            "must NOT echo open-class leftover «xyz»:\n${xyz.text}",
+            Regex("""\bxyz\b""", RegexOption.IGNORE_CASE).containsMatchIn(xyz.text)
         )
         assertFalse(session.pendingBlockingIsRecognizedFactor)
     }

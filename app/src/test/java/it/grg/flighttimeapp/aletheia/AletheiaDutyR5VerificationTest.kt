@@ -239,7 +239,14 @@ class AletheiaDutyR5VerificationTest {
             session = session
         )!!
         assertFalse(first.awaitingConfirm)
-        assertTrue(first.text.contains("5"))
+        // R40-Q1: unassigned digit is never echoed as free user text — fixed leftover phrase.
+        assertTrue(
+            "unassigned must block via leftover cite (no raw «5» echo):\n${first.text}",
+            first.text.contains("Not considered", ignoreCase = true) ||
+                first.text.contains("Non considerato", ignoreCase = true) ||
+                first.text.contains("unrecognized words", ignoreCase = true) ||
+                first.text.contains("earlier message", ignoreCase = true)
+        )
 
         val second = AletheiaOfflineNativeGuards.replyDetailed(
             "3 sectors",
@@ -248,10 +255,10 @@ class AletheiaDutyR5VerificationTest {
             session = session
         )!!
         assertTrue(
-            "prior 5 must be recalled:\n${second.text}",
-            second.text.contains("5") &&
-                (second.text.lowercase().contains("not considered") ||
-                    second.text.lowercase().contains("non considerato"))
+            "prior unassigned must be recalled via count/leftover cite (no raw «5»):\n${second.text}",
+            second.text.contains("earlier message", ignoreCase = true) ||
+                second.text.contains("Not considered", ignoreCase = true) ||
+                second.text.contains("Non considerato", ignoreCase = true)
         )
         // Latest turn fully assigned → confirmable while recalling prior unassigned.
         assertTrue("latest fully assigned must be confirmable:\n${second.text}", second.awaitingConfirm)
@@ -277,10 +284,17 @@ class AletheiaDutyR5VerificationTest {
             val a = AletheiaOfflineNativeGuards.replyDetailed(p, "en")!!
             assertTrue("must stay confirmable: $p\n${a.text}", a.awaitingConfirm)
             val low = a.text.lowercase()
+            // R40-Q1: never echo FL/aircraft tokens — fixed non-canonical-id phrase only.
             assertTrue(
                 "identifier unused note:\n${a.text}",
-                low.contains("not used") || low.contains("non usat") ||
-                    a.text.contains("AZ123") || a.text.contains("A320") ||
+                low.contains("non-canonical identifiers") ||
+                    low.contains("identificativi non canonici") ||
+                    low.contains("ignored by the calculation") ||
+                    low.contains("ignorati dal calcolo")
+            )
+            assertFalse(
+                "must NOT echo free identifier tokens:\n${a.text}",
+                a.text.contains("AZ123") || a.text.contains("A320") ||
                     a.text.contains("FL350") || a.text.contains("B737")
             )
             val calc = AletheiaOfflineNativeGuards.confirmArmedSummary(
@@ -300,7 +314,15 @@ class AletheiaDutyR5VerificationTest {
             "en"
         )!!
         assertFalse(a.awaitingConfirm)
-        assertTrue("bare 99 must be reported:\n${a.text}", a.text.contains("99"))
+        // R40-Q1: bare leftover digits are cited as fixed leftover/count phrases — never echoed.
+        assertTrue(
+            "bare 99 must block via leftover cite (no raw echo):\n${a.text}",
+            a.text.contains("Not considered", ignoreCase = true) ||
+                a.text.contains("Non considerato", ignoreCase = true) ||
+                a.text.contains("unrecognized words", ignoreCase = true) ||
+                a.text.contains("earlier message", ignoreCase = true)
+        )
+        assertFalse("must NOT echo bare «99»:\n${a.text}", a.text.contains("99"))
     }
 
     // ---- A7 ----

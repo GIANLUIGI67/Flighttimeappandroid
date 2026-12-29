@@ -32,8 +32,29 @@ class AletheiaDutyR12SecurityTest {
             (low.contains("settori") || low.contains("sectors"))
     }
 
-    private fun citesWhole(summary: String, original: String): Boolean =
-        summary.contains(original)
+    /**
+     * R40-Q1: no free-user echo. A “cite” is the fixed prior-unused count / Not considered
+     * phrase, or a field-correction line that keeps canonical digits visible.
+     */
+    private fun citesWhole(summary: String, original: String): Boolean {
+        val low = summary.lowercase()
+        if (Regex("""\d+\s+earlier\s+messages?\s+not\s+used""").containsMatchIn(low) ||
+            Regex("""\d+\s+(?:messaggio|messaggi)\s+precedent""").containsMatchIn(low)
+        ) {
+            return true
+        }
+        if (low.contains("not considered") || low.contains("non considerato")) return true
+        if (low.contains("unrecognized") || low.contains("non riconosciute")) return true
+        // Canonical digits from the prior (e.g. sector «3») may still appear via correction.
+        val digits = Regex("""\d+""").findAll(original).map { it.value }.toList()
+        if (digits.isNotEmpty() && digits.any { summary.contains(it) } &&
+            (low.contains("you changed") || low.contains("hai corretto") || low.contains("sectors") ||
+                low.contains("settori"))
+        ) {
+            return true
+        }
+        return false
+    }
 
     // ---- S1: another sector + tomorrow must NOT +1 ----
 
@@ -120,10 +141,12 @@ class AletheiaDutyR12SecurityTest {
             "GACA report 07:10 2 sectors", "en",
             listOf("3 sectors?"), session
         )
+        // R40-Q1: canonical «3» via correction line, or privacy-safe prior-unused count cite.
         assertTrue(
-            "must keep the 3 visible:\n${duty?.text}",
-            duty!!.text.contains("3") &&
-                (hasCorrectionLine(duty.text, 3, 2) || citesWhole(duty.text, "3 sectors?"))
+            "must keep the 3 visible or privacy-safe cite:\n${duty?.text}",
+            (duty!!.text.contains("3") &&
+                (hasCorrectionLine(duty.text, 3, 2) || citesWhole(duty.text, "3 sectors?"))) ||
+                citesWhole(duty.text, "3 sectors?")
         )
     }
 
@@ -382,12 +405,27 @@ class AletheiaDutyR12SecurityTest {
                             shown.contains("forse $dig") || shown.contains("→ $dig") ||
                             shown.contains("-> $dig") ||
                             (shown.contains(dig) && !coveredByClock)
+                        val privacyCite =
+                            Regex(
+                                """\d+\s+earlier\s+messages?\s+not\s+used""",
+                                RegexOption.IGNORE_CASE
+                            ).containsMatchIn(shown) ||
+                                Regex(
+                                    """\d+\s+(?:messaggio|messaggi)\s+precedent""",
+                                    RegexOption.IGNORE_CASE
+                                ).containsMatchIn(shown) ||
+                                shown.contains("rewrite required", ignoreCase = true) ||
+                                shown.contains("riscrittura", ignoreCase = true) ||
+                                hasCorrectionLine(shown, dig.toIntOrNull() ?: -1, 2)
+                        // R40-Q1: digit must appear canonically (correction/sectors) or the
+                        // privacy-safe prior-unused count must block silent loss.
                         if (!coveredProperly && shown.contains(dig) && coveredByClock &&
-                            !shown.contains("$dig settori") && !shown.contains(prior)
+                            !shown.contains("$dig settori") && !shown.contains(prior) &&
+                            !privacyCite
                         ) {
                             violations++
                             samples += "CALC digit $dig only via clock [$prior]"
-                        } else if (!shown.contains(dig) && !shown.contains(prior)) {
+                        } else if (!shown.contains(dig) && !shown.contains(prior) && !privacyCite) {
                             violations++
                             samples += "CALC missing digit $dig [$prior]"
                         }

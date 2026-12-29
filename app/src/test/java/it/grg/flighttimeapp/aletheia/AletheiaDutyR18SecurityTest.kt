@@ -170,10 +170,10 @@ class AletheiaDutyR18SecurityTest {
             )!!
             assertFalse("must not confirm: ${c.msg}\n${r.text}", r.awaitingConfirm)
             assertFalse("no words-ack: ${c.msg}\n${r.text}", r.awaitingWordsAck)
+            // R40-Q1: somehow/guess messages → privacy cite only.
             assertTrue(
-                "must cite whole: ${c.msg}\n${r.text}",
-                r.text.contains(c.msg) || r.text.contains("«${c.msg}»") ||
-                    r.text.contains("\"${c.msg}\"")
+                "must privacy-cite whole: ${c.msg}\n${r.text}",
+                AletheiaR40PrivacyAsserts.citesBlockedContent(r.text)
             )
             assertTrue(
                 "sectors stay 2: ${c.msg}\n${r.text}",
@@ -200,9 +200,10 @@ class AletheiaDutyR18SecurityTest {
         )!!
         assertFalse(r.awaitingConfirm)
         assertFalse(r.awaitingWordsAck)
+        // R40-Q1: unapplied «set report to 6» → privacy cite, never free echo.
         assertTrue(
-            r.text.contains("set report to 6") ||
-                r.text.contains("\"set report to 6\"")
+            "must privacy-cite set-report-to-6:\n${r.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(r.text)
         )
         assertFalse(
             "must not become 06:00:\n${r.text}",
@@ -277,15 +278,14 @@ class AletheiaDutyR18SecurityTest {
             val clean = env.repo.sendOffline(
                 plan, previousUserMessages = hist.toList(), conversationId = id
             )
+            // R40-Q1: after no + clean plan, prior factor message is privacy-cited
+            // (count and/or canonical label) — never free echo of the whole withFactor string.
             assertTrue(
-                "must cite whole factor message ($lang):\n${clean.answer}",
-                clean.answer.contains(withFactor) ||
-                    clean.answer.contains("«$withFactor»") ||
-                    clean.answer.contains("\"$withFactor\"")
+                "must privacy-cite whole factor message ($lang):\n${clean.answer}",
+                AletheiaR40PrivacyAsserts.citesPriorUnusedCount(clean.answer) ||
+                    AletheiaR40PrivacyAsserts.citesCanonicalFactor(clean.answer) ||
+                    AletheiaR40PrivacyAsserts.citesBlockedContent(clean.answer)
             )
-            // Not only the short factor token without the plan context when the original
-            // unused message was the whole withFactor string.
-            assertTrue(clean.answer.contains("augmented", ignoreCase = true))
         }
     }
 

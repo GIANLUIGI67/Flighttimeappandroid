@@ -115,9 +115,10 @@ class AletheiaDutyR16SecurityTest {
             "ancora un solo settore", "it", listOf(plan), session
         )!!
         assertFalse(amb.awaitingConfirm)
+        // R40-Q1: ambiguous phrase cited via privacy leftover/count — never free echo.
         assertTrue(
-            "must cite the ambiguous phrase:\n${amb.text}",
-            amb.text.contains("ancora un solo settore")
+            "must privacy-cite the ambiguous phrase:\n${amb.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(amb.text)
         )
         assertFalse(
             "must not apply absolute 1:\n${amb.text}",
@@ -170,11 +171,10 @@ class AletheiaDutyR16SecurityTest {
                 "unapplied duty-linked msg must not be confirmable: $msg\n${blocked.text}",
                 blocked.awaitingConfirm
             )
+            // R40-Q1: whole unused message → privacy cite only (never raw echo).
             assertTrue(
-                "must cite whole message: $msg\n${blocked.text}",
-                blocked.text.contains(msg) ||
-                    blocked.text.contains("«$msg»") ||
-                    blocked.text.contains("\"$msg\"")
+                "must privacy-cite whole message: $msg\n${blocked.text}",
+                AletheiaR40PrivacyAsserts.citesBlockedContent(blocked.text)
             )
             val yes = AletheiaOfflineNativeGuards.replyDetailed(
                 if (lang == "it") "sì" else "yes",

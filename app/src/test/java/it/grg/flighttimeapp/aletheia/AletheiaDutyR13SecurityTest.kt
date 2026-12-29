@@ -51,10 +51,10 @@ class AletheiaDutyR13SecurityTest {
         val duty = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 07:10 2 sectors", "en", listOf(prior), session
         )!!
+        // R40-Q1: cite via count/leftover phrase — never echo free prior text / bare «5».
         assertTrue(
-            "must cite prior 5:\n${duty.text}",
-            duty.text.contains(prior) ||
-                duty.text.contains("5") ||
+            "must cite prior digit-bearing unused:\n${duty.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(duty.text) ||
                 session.priorUnusedMessages.any { it.contains("5") }
         )
         // R16-3 (named): a prior that links a duty field (legs/sectors) to a digit is no longer
@@ -78,9 +78,10 @@ class AletheiaDutyR13SecurityTest {
         val duty = AletheiaOfflineNativeGuards.replyDetailed(
             "EASA FTL start 06:20 3 sectors", "en", listOf(prior), session
         )!!
+        // R40-Q1: unused embedded clock cited via count/leftover — never raw «05:30» echo.
         assertTrue(
-            "05:30 must appear as cite or correction:\n${duty.text}",
-            duty.text.contains("05:30") || duty.text.contains(prior)
+            "05:30 prior must be cited via privacy phrase:\n${duty.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(duty.text)
         )
     }
 
@@ -91,7 +92,11 @@ class AletheiaDutyR13SecurityTest {
         val duty = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 07:10 2 sectors", "en", listOf("3"), session
         )!!
-        assertTrue(duty.text.contains("3") || duty.text.contains("«3»") || duty.text.contains("\"3\""))
+        // R40-Q1: lone prior digit cited via count/leftover — never free «3» echo.
+        assertTrue(
+            "lone «3» prior must be cited via privacy phrase:\n${duty.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(duty.text)
+        )
     }
 
     @Test
@@ -102,8 +107,10 @@ class AletheiaDutyR13SecurityTest {
         val duty = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA inizio 07:10 2 settori", "it", listOf(prior), session
         )!!
+        // R40-Q1: unused presentazione clock → privacy cite only.
         assertTrue(
-            duty.text.contains("05:30") || duty.text.contains(prior)
+            "presentazione prior must be cited via privacy phrase:\n${duty.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(duty.text)
         )
     }
 
@@ -125,9 +132,10 @@ class AletheiaDutyR13SecurityTest {
             "07:10 must remain; 05:30 only cited:\n${mixed.text}",
             mixed.text.contains("07:10")
         )
+        // R40-Q1: embedded unused 05:30 cited via count/leftover — never raw echo.
         assertTrue(
-            mixed.text.contains("05:30") ||
-                mixed.text.contains("translate hello to spanish, report 05:30")
+            "unused translate+05:30 must be privacy-cited:\n${mixed.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(mixed.text)
         )
         assertFalse(
             "must not silently switch start to 05:30 as current plan without correction",
@@ -189,8 +197,10 @@ class AletheiaDutyR13SecurityTest {
             listOf("3 settori?"),
             session
         )!!
+        // R40-Q1: prior «3 settori?» cited via privacy phrase — never free echo.
         assertTrue(
-            first.text.contains("3 settori?") || first.text.contains("3")
+            "prior question must be privacy-cited:\n${first.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(first.text)
         )
         assertFalse("first data after unassigned must not confirm:\n${first.text}", first.awaitingConfirm)
         assertTrue(
@@ -208,7 +218,11 @@ class AletheiaDutyR13SecurityTest {
             "second clean rewrite after cite must be confirmable:\n${second.text}",
             second.awaitingConfirm
         )
-        assertTrue(second.text.contains("3") || second.text.contains("3 settori?"))
+        assertTrue(
+            "confirmable rewrite still privacy-cites prior:\n${second.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(second.text) ||
+                second.text.contains("messaggio precedente", ignoreCase = true)
+        )
     }
 
     // ---- D7: cancella alone == cancel ----
@@ -247,11 +261,11 @@ class AletheiaDutyR13SecurityTest {
             r.text.contains("factor not covered", ignoreCase = true) ||
                 r.text.contains("fattore non coperto", ignoreCase = true)
         )
+        // R40-Q1: duration ask may park as unused/leftover — privacy cite, never free echo.
         assertTrue(
-            "should be confirmable or words-ack for leftover ask:\n${r.text}",
+            "should be confirmable, words-ack, or privacy-cite leftover ask:\n${r.text}",
             r.awaitingConfirm || r.awaitingWordsAck ||
-                r.text.contains("How long may the duty last", ignoreCase = true) ||
-                r.text.contains("6")
+                AletheiaR40PrivacyAsserts.citesBlockedContent(r.text)
         )
     }
 
@@ -331,14 +345,16 @@ class AletheiaDutyR13SecurityTest {
             val digits = Regex("""\b\d+(?:\.\d+)?\b""").findAll(
                 prior.replace(Regex("""\b\d{1,2}:\d{2}\b"""), " ")
             ).map { it.value }.toList()
+            // R40-Q1: unused clocks/digits are covered by privacy cite phrases, not raw echo.
+            val privacyCited = AletheiaR40PrivacyAsserts.citesBlockedContent(shown)
             for (c in clocks) {
-                if (!shown.contains(c) && !shown.contains(prior)) {
+                if (!privacyCited && !shown.contains(c) && !shown.contains(prior)) {
                     violations++
                     samples += "CALC missing clock $c [$prior]"
                 }
             }
             for (dig in digits) {
-                val covered = shown.contains(prior) || shown.contains(dig)
+                val covered = privacyCited || shown.contains(prior) || shown.contains(dig)
                 if (!covered) {
                     violations++
                     samples += "CALC missing digit $dig [$prior]"

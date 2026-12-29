@@ -58,7 +58,13 @@ class AletheiaDutyR11FlightsAsSectorsTest {
         )
         assertFalse(zero?.awaitingConfirm == true)
         assertFalse(zero?.awaitingWordsAck == true)
-        assertTrue(zero?.text.orEmpty().contains("0"))
+        // R40-Q1: unassigned «0 flights» cited via leftover/count — never raw «0» as free echo.
+        assertTrue(
+            "0 flights must block via leftover/count cite:\n${zero?.text}",
+            zero?.text.orEmpty().contains("Not considered", ignoreCase = true) ||
+                zero?.text.orEmpty().contains("unrecognized words", ignoreCase = true) ||
+                zero?.text.orEmpty().contains("earlier message", ignoreCase = true)
+        )
     }
 
     @Test
@@ -68,11 +74,15 @@ class AletheiaDutyR11FlightsAsSectorsTest {
             "GACA report 07:10 2 sectors flight AZ123", "en", emptyList(), session
         )
         assertTrue(r != null)
-        // AZ123 / flight number remains an unused identifier, not a sector count.
+        // R40-Q1: AZ123 is a non-canonical identifier — fixed ignore phrase, never echo.
         assertTrue(
-            r!!.text.contains("AZ123", ignoreCase = true) ||
-                r.text.contains("Identifiers", ignoreCase = true) ||
+            r!!.text.contains("Non-canonical identifiers", ignoreCase = true) ||
+                r.text.contains("Identificativi non canonici", ignoreCase = true) ||
                 r.awaitingConfirm || r.awaitingWordsAck
+        )
+        assertFalse(
+            "must NOT echo free flight id AZ123:\n${r.text}",
+            r.text.contains("AZ123", ignoreCase = true)
         )
         assertTrue(
             "sector count stays 2:\n${r.text}",

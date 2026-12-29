@@ -171,12 +171,13 @@ class AletheiaDutySummaryConfirmTest {
         val summary = AletheiaOfflineNativeGuards.reply(mixed, "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(summary))
         val low = summary.lowercase()
+        // R40-Q1 / R38-S1: fixed unrecognized rewrite — never echo «mtow».
         assertTrue(
             "mixed must flag unanswered/open-class leftover:\n$summary",
             low.contains("did not answer") || low.contains("non ho risposto") ||
                 low.contains("not considered") || low.contains("non considerato") ||
                 low.contains("do not recognise") || low.contains("non riconosco") ||
-                low.contains("mtow")
+                low.contains("unrecognized words") || low.contains("parole non riconosciute")
         )
     }
 

@@ -164,9 +164,13 @@ class AletheiaDutyR10SecurityTest {
             "factor-blocked plan must not confirm yet:\n${duty.text}",
             duty.awaitingDutyConfirm
         )
+        // R40-Q1: cite closed-vocab «standby/reserve» — never free «reperibilità».
         assertTrue(
-            "summary must cite reperibilità:\n${duty.text}",
-            duty.text.contains("reperibil", ignoreCase = true)
+            "summary must cite canonical standby/reserve:\n${duty.text}",
+            duty.text.contains("standby/reserve", ignoreCase = true) ||
+                duty.text.contains("standby/riserva", ignoreCase = true) ||
+                duty.text.contains("recognized duty factor", ignoreCase = true) ||
+                duty.text.contains("non è coperto", ignoreCase = true)
         )
         val si = engine.answer("sì", "it", emptyList(), session)
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(si.text))
@@ -228,10 +232,19 @@ class AletheiaDutyR10SecurityTest {
             "XYZ-QQQ must not be stripped as a known route:\n${r?.text}",
             r?.awaitingConfirm == true
         )
+        // R40-Q1: unknown pair is leftover — fixed unrecognized phrase, never echo XYZ/QQQ.
+        val text = r?.text.orEmpty()
         assertTrue(
-            r?.text.orEmpty().contains("XYZ", ignoreCase = true) ||
-                r?.text.orEmpty().contains("QQQ", ignoreCase = true) ||
+            "unknown route must surface as unrecognized leftover:\n$text",
+            text.contains("unrecognized words", ignoreCase = true) ||
+                text.contains("Not considered", ignoreCase = true) ||
+                text.contains("Non considerato", ignoreCase = true) ||
+                text.contains("parole non riconosciute", ignoreCase = true) ||
                 r?.awaitingWordsAck == true
+        )
+        assertFalse(
+            "must NOT echo free airport tokens:\n$text",
+            Regex("""\b(?:XYZ|QQQ)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
         )
     }
 

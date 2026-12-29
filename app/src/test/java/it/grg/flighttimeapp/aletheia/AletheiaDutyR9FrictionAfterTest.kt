@@ -17,12 +17,9 @@ class AletheiaDutyR9FrictionAfterTest {
 
     @Test
     fun afterImmediateAndOneTapRates() {
-        // R39-P6: metric = immediate + one courtesy words-ack tap only.
-        // UNREC_FIXED is NOT counted in the numerator (R38 incorrectly inflated the floor).
-        // R39-P5 expands courtesy allowlist; measured floor after P5 is ~57% (69/120).
-        // Target declared ≥55%: closed-vocab S1 correctly keeps open-class leftovers as
-        // fixed rewrite (not confirmable), so 80%/70% immediate+one-tap is not the right
-        // safety metric — we measure only the confirmable UX path.
+        // R40-Q2: common-word frequency lexicon accepts everyday leftovers (not near hazard).
+        // Metric = immediate Confirm + one courtesy words-ack tap. Target raised to ≥75%.
+        // UNREC_FIXED (open-class / near-hazard) stays excluded from the numerator (S1).
         val prompts = AletheiaDutyR9FrictionPrompts.prompts
         assertTrue("need >= 120 prompts, got ${prompts.size}", prompts.size >= 120)
         var immediate = 0
@@ -50,7 +47,9 @@ class AletheiaDutyR9FrictionAfterTest {
                     }
                 }
                 text.contains("do not recognise", ignoreCase = true) ||
-                    text.contains("non riconosco", ignoreCase = true) -> {
+                    text.contains("non riconosco", ignoreCase = true) ||
+                    text.contains("unrecognized words", ignoreCase = true) ||
+                    text.contains("parole non riconosciute", ignoreCase = true) -> {
                     s1Fixed++
                 }
                 else -> stillBlocked.add("$p => ${text.take(80)}")
@@ -63,14 +62,14 @@ class AletheiaDutyR9FrictionAfterTest {
         )
         stillBlocked.take(30).forEach { println("STILL: $it") }
         assertTrue(
-            "R39-P6: immediate+one-tap confirmable must cover ≥55% " +
-                "(got $confirmablePath/${prompts.size}; s1Fixed=$s1Fixed excluded from numerator; " +
-                "target lowered from 80%→55% because S1 closed-vocab correctly excludes UNREC_FIXED)",
-            confirmablePath >= prompts.size * 55 / 100
+            "R40-Q2: immediate+one-tap confirmable must cover ≥75% " +
+                "(got $confirmablePath/${prompts.size}; s1Fixed=$s1Fixed; " +
+                "raised from 55% via common-word lexicon + hazard Damerau gate)",
+            confirmablePath >= prompts.size * 75 / 100
         )
         assertTrue(
             "must not leave a large unexplained residue (got ${stillBlocked.size})",
-            stillBlocked.size <= prompts.size * 45 / 100
+            stillBlocked.size <= prompts.size * 25 / 100
         )
     }
 }

@@ -36,9 +36,10 @@ class AletheiaDutyR14SecurityTest {
             "other-topic report must not become start:\n${mixed.text}",
             mixed.text.contains("Duty/report start: 05:30")
         )
+        // R40-Q1: unused other-topic clock → privacy cite, never raw echo.
         assertTrue(
-            mixed.text.contains("translate hello to spanish, report 05:30") ||
-                mixed.text.contains("05:30")
+            "unused translate+05:30 must be privacy-cited:\n${mixed.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(mixed.text)
         )
         if (mixed.awaitingConfirm) {
             val calc = AletheiaOfflineNativeGuards.replyDetailed(
@@ -226,7 +227,11 @@ class AletheiaDutyR14SecurityTest {
             "clean rewrite after cite must unlock:\n${unlocked.text}",
             unlocked.awaitingConfirm
         )
-        assertTrue(unlocked.text.contains("2.5") || unlocked.text.contains("change to 2.5"))
+        // R40-Q1: blocked 2.5 correction stays privacy-cited — never free echo.
+        assertTrue(
+            "blocked 2.5 correction must stay privacy-cited:\n${unlocked.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(unlocked.text)
+        )
     }
 
     @Test
@@ -239,9 +244,10 @@ class AletheiaDutyR14SecurityTest {
             session
         )!!
         assertFalse(amb.awaitingConfirm)
+        // R40-Q1: ambiguous o-alts → rewrite exit / privacy cite (canonical clocks OK).
         assertTrue(
-            "must surface ambiguity or cite o-alts:\n${amb.text}",
-            amb.text.contains("GACA inizio 07:10 o 08:10 2 settori") ||
+            "must surface ambiguity or privacy-cite o-alts:\n${amb.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(amb.text) ||
                 (
                     amb.text.contains("07:10") && amb.text.contains("08:10") &&
                         (
@@ -270,10 +276,10 @@ class AletheiaDutyR14SecurityTest {
         }
         assertTrue("Italian o-alternatives must unlock after rewrite:\n${unlocked.text}", unlocked.awaitingConfirm)
         assertTrue(unlocked.text.contains("07:10"))
+        // R40-Q1: prior o-alt message cited via count — never free «07:10 o 08:10» echo.
         assertTrue(
-            "old o-alt message must stay cited after unlock:\n${unlocked.text}",
-            unlocked.text.contains("07:10 o 08:10") ||
-                unlocked.text.contains("GACA inizio 07:10 o 08:10 2 settori")
+            "old o-alt message must stay privacy-cited after unlock:\n${unlocked.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(unlocked.text)
         )
     }
 
@@ -299,7 +305,11 @@ class AletheiaDutyR14SecurityTest {
             "first rewrite after question+yes must unlock:\n${unlocked.text}",
             unlocked.awaitingConfirm
         )
-        assertTrue(unlocked.text.contains("3 sectors?") || unlocked.text.contains("«3 sectors?»"))
+        // R40-Q1: prior «3 sectors?» privacy-cited — never free echo.
+        assertTrue(
+            "prior question must stay privacy-cited:\n${unlocked.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(unlocked.text)
+        )
     }
 
     // ---- 5) Italian sector correction regression ----

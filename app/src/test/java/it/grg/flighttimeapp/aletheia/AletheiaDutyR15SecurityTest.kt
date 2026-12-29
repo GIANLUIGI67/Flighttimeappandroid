@@ -243,8 +243,10 @@ class AletheiaDutyR15SecurityTest {
             "FIRST clean rewrite after question+yes must unlock:\n${rewrite.text}",
             rewrite.awaitingConfirm
         )
+        // R40-Q1: prior «3 sectors?» privacy-cited — never free echo.
         assertTrue(
-            rewrite.text.contains("3 sectors?") || rewrite.text.contains("«3 sectors?»")
+            "prior question must stay privacy-cited:\n${rewrite.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(rewrite.text)
         )
     }
 
@@ -411,10 +413,13 @@ class AletheiaDutyR15SecurityTest {
         assertTrue("Part 117 un settore must get a duty reply", b != null)
         val bText = b!!.text
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bText))
+        // R40-Q1 / R38-S1: fixed unrecognized rewrite may omit scheme echo.
         assertTrue(
             bText.contains("FAR 117") || bText.contains("Part 117") || bText.contains("117") ||
                 bText.contains("non riconosco", ignoreCase = true) ||
-                bText.contains("do not recognise", ignoreCase = true)
+                bText.contains("do not recognise", ignoreCase = true) ||
+                bText.contains("parole non riconosciute", ignoreCase = true) ||
+                bText.contains("unrecognized words", ignoreCase = true)
         )
     }
 

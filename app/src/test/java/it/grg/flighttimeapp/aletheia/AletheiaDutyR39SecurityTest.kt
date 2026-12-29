@@ -77,18 +77,13 @@ class AletheiaDutyR39SecurityTest {
             "it",
             listOf("Marco", "anna.rossi@mail.it", "+39 340 9988776", "uid_firebase_x")
         )
-        assertTrue(
-            itReply.contains("alcune parole", ignoreCase = true) ||
-                !itReply.contains("Marco")
-        )
+        assertTrue(itReply.contains("alcune parole", ignoreCase = true))
         assertFalse(itReply.contains("@") || itReply.contains("+39") || itReply.contains("uid_"))
-        // Safe alphabetic inventeds may still be listed (≤5).
+        // R40-Q1: production never lists leftover tokens — scrubber returns empty.
         val safe = AletheiaOfflineNativeGuards.privacySafeUnrecognizedTokens(
             listOf("zibblefrotz", "plimworth", "wuzzleby", "Marco", "a1b2", "x")
         )
-        assertTrue(safe.all { it.all { ch -> ch in 'a'..'z' } && it.length in 3..15 })
-        assertFalse(safe.any { it == "marco" })
-        assertTrue(safe.size <= 5)
+        assertTrue("R40: privacySafeUnrecognizedTokens must be empty", safe.isEmpty())
     }
 
     @Test

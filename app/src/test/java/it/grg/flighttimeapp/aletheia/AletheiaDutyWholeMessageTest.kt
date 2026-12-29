@@ -180,17 +180,22 @@ class AletheiaDutyWholeMessageTest {
         val history = listOf("EASA FTL, report time 06:00, 2 sectors")
         val first = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", history, session)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first.text))
-        assertFalse(first.awaitingConfirm)
+        // R40-Q2: «tomorrow» is an accepted common leftover — plan may confirm immediately
+        // (S1 still holds for open-class inventeds). Never require raw «tomorrow» echo (R40-Q1).
         assertTrue(
-            first.awaitingWordsAck ||
-                first.text.contains("tomorrow", ignoreCase = true) ||
+            "another-duty with accepted leftover must confirm or soft-ack:\n${first.text}",
+            first.awaitingConfirm ||
+                first.awaitingWordsAck ||
                 first.text.contains("do not recognise", ignoreCase = true) ||
                 first.text.contains("non riconosco", ignoreCase = true) ||
+                first.text.contains("unrecognized words", ignoreCase = true) ||
                 first.text.contains("08:00")
         )
-        val clean = AletheiaOfflineNativeGuards.replyDetailed(
-            "FAR 117 report 08:00 4 sectors", "en", emptyList(), session
-        )!!
+        val clean = if (first.awaitingConfirm) first else {
+            AletheiaOfflineNativeGuards.replyDetailed(
+                "FAR 117 report 08:00 4 sectors", "en", emptyList(), session
+            )!!
+        }
         assertTrue("clean rewrite must confirm:\n${clean.text}", clean.awaitingConfirm)
         val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
@@ -214,7 +219,11 @@ class AletheiaDutyWholeMessageTest {
             a.contains("Numero di settori/tratte: 2") ||
                 a.contains("Settori/tratte pianificati: 2")
         )
-        assertTrue(a.contains(q) || a.contains("posso aggiungere"))
+        // R40-Q1: question privacy-cited — never free echo.
+        assertTrue(
+            "question must be privacy-cited:\n$a",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(a)
+        )
         assertFalse(a.contains("Numero di settori/tratte: 3"))
         assertFalse(a.contains("Settori/tratte pianificati: 3"))
     }
@@ -259,16 +268,20 @@ class AletheiaDutyWholeMessageTest {
         val prompt = "Another duty tomorrow: GACA, report 10:00, 3 sectors"
         val fullMulti = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", prior, session)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(fullMulti.text))
-        assertFalse(fullMulti.awaitingConfirm)
+        // R40-Q2: «tomorrow» accepted common leftover may allow immediate confirm.
         assertTrue(
-            fullMulti.awaitingWordsAck ||
-                fullMulti.text.contains("tomorrow", ignoreCase = true) ||
+            "another-duty with accepted leftover must confirm or soft-ack:\n${fullMulti.text}",
+            fullMulti.awaitingConfirm ||
+                fullMulti.awaitingWordsAck ||
                 fullMulti.text.contains("do not recognise", ignoreCase = true) ||
+                fullMulti.text.contains("unrecognized words", ignoreCase = true) ||
                 fullMulti.text.contains("10:00")
         )
-        val clean = AletheiaOfflineNativeGuards.replyDetailed(
-            "GACA report 10:00 3 sectors", "en", emptyList(), session
-        )!!
+        val clean = if (fullMulti.awaitingConfirm) fullMulti else {
+            AletheiaOfflineNativeGuards.replyDetailed(
+                "GACA report 10:00 3 sectors", "en", emptyList(), session
+            )!!
+        }
         assertTrue(clean.awaitingConfirm)
         val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))

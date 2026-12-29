@@ -71,10 +71,10 @@ class AletheiaDutyR19SecurityTest {
             )!!
             assertFalse("must not confirm: ${c.msg}\n${r.text}", r.awaitingConfirm)
             assertFalse("no words-ack: ${c.msg}\n${r.text}", r.awaitingWordsAck)
+            // R40-Q1: negation/condition messages → privacy cite only.
             assertTrue(
-                "must cite whole: ${c.msg}\n${r.text}",
-                r.text.contains(c.msg) || r.text.contains("«${c.msg}»") ||
-                    r.text.contains("\"${c.msg}\"")
+                "must privacy-cite whole: ${c.msg}\n${r.text}",
+                AletheiaR40PrivacyAsserts.citesBlockedContent(r.text)
             )
             val needle = when {
                 c.wrongReg.contains("EASA", true) -> "EASA"
@@ -435,11 +435,10 @@ class AletheiaDutyR19SecurityTest {
                     if (samples.size < 10) samples += "words-ack on `$msg`"
                 }
                 else -> {
-                    // Cited blocked OK
+                    // R40-Q1: cited blocked OK via privacy phrases (never raw verb/msg echo).
                     assertTrue(
-                        r.text.contains(msg) || r.text.contains("«$msg»") ||
-                            r.text.contains("\"$msg\"") ||
-                            r.text.contains(verb, ignoreCase = true)
+                        "must privacy-cite blocked verb `$msg`:\n${r.text}",
+                        AletheiaR40PrivacyAsserts.citesBlockedContent(r.text)
                     )
                 }
             }

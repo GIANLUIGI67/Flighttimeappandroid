@@ -105,9 +105,10 @@ class AletheiaDutyStateWalkerTest {
             a.contains("Numero di settori/tratte: 2") ||
                 a.contains("Settori/tratte pianificati: 2")
         )
+        // R40-Q1: question cited via privacy phrase — never free echo.
         assertTrue(
-            "question must be cited whole:\n$a",
-            a.contains(q) || a.contains("posso fare un altro settore")
+            "question must be privacy-cited:\n$a",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(a)
         )
         assertFalse(a.contains("Settori/tratte pianificati: 3"))
         assertFalse(a.contains("Numero di settori/tratte: 3"))
@@ -138,7 +139,11 @@ class AletheiaDutyStateWalkerTest {
         assertTrue(
             a.contains("Sectors/legs: 2") || a.contains("Sectors/legs planned: 2")
         )
-        assertTrue(a.contains(q) || a.contains("another sector"))
+        // R40-Q1: question privacy-cited — never free echo.
+        assertTrue(
+            "question must be privacy-cited:\n$a",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(a)
+        )
         assertFalse(a.contains("Sectors/legs planned: 3"))
         assertFalse(a.contains("Sectors/legs: 3"))
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
@@ -231,7 +236,11 @@ class AletheiaDutyStateWalkerTest {
         )!!
         assertTrue(a.contains("15:00"))
         assertTrue(a.contains("Sectors/legs: 2") || a.contains("Sectors/legs planned: 2"))
-        assertTrue(a.contains(q) || a.contains("another sector"))
+        // R40-Q1: question privacy-cited — never free echo.
+        assertTrue(
+            "question must be privacy-cited:\n$a",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(a)
+        )
         assertFalse(a.contains("Sectors/legs planned: 3"))
     }
 

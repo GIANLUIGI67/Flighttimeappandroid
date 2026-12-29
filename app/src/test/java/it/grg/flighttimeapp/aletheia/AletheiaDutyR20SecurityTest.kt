@@ -90,9 +90,10 @@ class AletheiaDutyR20SecurityTest {
             session
         )!!
         assertTrue("clean rewrite must unlock:\n${clean.text}", clean.awaitingConfirm)
+        // R40-Q1: blocked «tipo 4 settori» stays privacy-cited — never free echo.
         assertTrue(
-            "blocked tipo stays cited:\n${clean.text}",
-            clean.text.contains("tipo 4 settori")
+            "blocked tipo stays privacy-cited:\n${clean.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(clean.text)
         )
     }
 

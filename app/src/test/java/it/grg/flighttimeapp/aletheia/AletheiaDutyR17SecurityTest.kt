@@ -151,11 +151,10 @@ class AletheiaDutyR17SecurityTest {
                 "short corr after unused+no must not be confirmable (${c.lang}):\n${corr.answer}",
                 corr.awaitingDutyConfirm
             )
+            // R40-Q1: unused stays privacy-cited after no — never raw echo.
             assertTrue(
-                "unused must stay cited (${c.lang}):\n${corr.answer}",
-                corr.answer.contains(c.unused) ||
-                    corr.answer.contains("«${c.unused}»") ||
-                    corr.answer.contains("\"${c.unused}\"")
+                "unused must stay privacy-cited (${c.lang}):\n${corr.answer}",
+                AletheiaR40PrivacyAsserts.citesBlockedContent(corr.answer)
             )
             hist += c.shortCorr
             val rewrite = env.repo.sendOffline(
@@ -525,7 +524,11 @@ class AletheiaDutyR17SecurityTest {
             "ancora una sola tratta", "it", listOf(plan), s2
         )!!
         assertFalse(amb.awaitingConfirm)
-        assertTrue(amb.text.contains("ancora una sola tratta"))
+        // R40-Q1: ambiguous «ancora una sola tratta» → privacy cite, never free echo.
+        assertTrue(
+            "must privacy-cite ambiguous sola phrase:\n${amb.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(amb.text)
+        )
         assertFalse(amb.text.contains("Numero di settori/tratte: 1") && amb.awaitingConfirm)
         val yes = AletheiaOfflineNativeGuards.replyDetailed("sì", "it", emptyList(), s2)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))

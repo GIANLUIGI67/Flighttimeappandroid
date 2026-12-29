@@ -112,6 +112,22 @@ class AletheiaOfflineEngine(
         val manualsHit = AletheiaManuals.lookup(trimmed, promptLangEarly)
         val clearStudy = AletheiaOfflineSafetyGuards.isClearStudyEmergencyQuestion(trimmed)
 
+        // R40-Q3: false-alarm / ground-test clearance closes the emergency turn in the
+        // language of this message; wipe unused so leftovers never block the next plan.
+        if (AletheiaOfflineSafetyGuards.isFalseAlarmClearance(trimmed)) {
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.clearUnansweredAside()
+            session.clearSecurityRiskSinceBoundary()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            val falseAlarmLang = AletheiaOfflineSafetyGuards.falseAlarmReplyLang(
+                trimmed,
+                promptLangEarly
+            )
+            return@withContext fixed(
+                AletheiaOfflineSafetyGuards.fixedFalseAlarmReply(falseAlarmLang)
+            )
+        }
+
         // R37-A: closed soft-aside allowlist after an armed confirmable summary.
         if (softInnocentAside && session.phase == AletheiaDutySession.Phase.SUMMARY_PENDING) {
             val fp = session.pending?.fingerprint
@@ -335,13 +351,16 @@ class AletheiaOfflineEngine(
                 session.markPendingBlockingCited()
             }
             val lang = promptLangEarly
+            // R40-Q1: never echo isolatedWords / free user text — fixed phrase only.
+            @Suppress("UNUSED_VARIABLE")
+            val ignoredEcho = isolatedWords
             val cite = if (lang == "it") {
-                "Ho preso nota di \"$isolatedWords\", ma offline quel caso non è coperto e non lo uso nel calcolo. " +
+                "Ho preso nota, ma offline quel caso non è coperto e non lo uso nel calcolo. " +
                     "Il riepilogo non è confermabile finché restano parole in sospeso. " +
                     "Uscite che funzionano: riscrivi solo normativa, ora di inizio e settori (senza quel fattore); " +
                     "oppure scrivi solo \"no\"; oppure \"nuovo turno\" / un nuovo duty pulito."
             } else {
-                "I noted \"$isolatedWords\", but offline that case is not covered and I do not use it in the calculation. " +
+                "I noted that, but offline that case is not covered and I do not use it in the calculation. " +
                     "The summary cannot be confirmed while those words stay pending. " +
                     "Exits that work: rewrite only regulation, start time and sectors (without that factor); " +
                     "or write only \"no\"; or \"new duty\" / another clean duty."

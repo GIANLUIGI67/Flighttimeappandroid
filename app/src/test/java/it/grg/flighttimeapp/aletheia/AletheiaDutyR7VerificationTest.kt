@@ -37,8 +37,13 @@ class AletheiaDutyR7VerificationTest {
         val e = env()
         val factor = e.repo.sendOffline("equipaggio rinforzato", conversationId = id)
         assertFalse(factor.awaitingDutyConfirm)
+        // R40-Q1: isolated factor reply is a fixed note — never echoes free user words.
         assertTrue(
-            factor.answer.contains("equipaggio") || factor.answer.contains("rinforzato")
+            "isolated factor must use fixed note:\n${factor.answer}",
+            factor.answer.contains("preso nota", ignoreCase = true) ||
+                factor.answer.contains("I noted", ignoreCase = true) ||
+                factor.answer.contains("not covered", ignoreCase = true) ||
+                factor.answer.contains("non è coperto", ignoreCase = true)
         )
         val session = AletheiaDutySessions.forConversation(id)
         assertFalse(session.pendingBlockingNote.isNullOrBlank())
@@ -50,9 +55,13 @@ class AletheiaDutyR7VerificationTest {
             conversationId = id
         )
         assertTrue(
-            data.answer.contains("equipaggio") || data.answer.contains("rinforzato") ||
+            "first data must cite canonical factor or leftover:\n${data.answer}",
+            data.answer.contains("augmented crew", ignoreCase = true) ||
+                data.answer.contains("recognized duty factor", ignoreCase = true) ||
                 data.answer.lowercase().contains("non considerato") ||
                 data.answer.lowercase().contains("not considered") ||
+                data.answer.contains("not covered", ignoreCase = true) ||
+                data.answer.contains("non è coperto", ignoreCase = true) ||
                 data.answer.contains("in sospeso") || data.answer.contains("pending")
         )
         assertTrue("first data must cite the factor", session.pendingBlockingCited)
@@ -69,7 +78,12 @@ class AletheiaDutyR7VerificationTest {
         )
         assertTrue("second rewrite after cite must be confirmable", rewrite.awaitingDutyConfirm)
         assertTrue(
-            rewrite.answer.contains("equipaggio") || rewrite.answer.contains("rinforzato")
+            "confirmable rewrite still recalls canonical factor:\n${rewrite.answer}",
+            rewrite.answer.contains("augmented crew", ignoreCase = true) ||
+                rewrite.answer.contains("recognized duty factor", ignoreCase = true) ||
+                rewrite.answer.contains("not covered", ignoreCase = true) ||
+                rewrite.answer.contains("earlier message", ignoreCase = true) ||
+                rewrite.answer.contains("messaggio precedente", ignoreCase = true)
         )
     }
 

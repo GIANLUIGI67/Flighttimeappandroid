@@ -152,6 +152,7 @@ class AletheiaDutyStateRulesTest {
                             parsed.unassignedQuantities.isEmpty() &&
                             AletheiaOfflineNativeGuards.dutyClock(extra) == parsed.startMinutes
                     if (absorbedAsOnlySector || absorbedAsOnlyStart) continue
+                    // R40-Q1: extras may surface as non-canonical-id / leftover phrases (no raw echo).
                     assertTrue(
                         "extra '$extra' in '$prompt' must not silently vanish:\n${reply.text}\nparsed=$parsed",
                         parsed.unassignedQuantities.isNotEmpty() ||
@@ -159,6 +160,8 @@ class AletheiaDutyStateRulesTest {
                             reply.text.contains(extra) ||
                             reply.text.lowercase().contains("not considered") ||
                             reply.text.lowercase().contains("missing") ||
+                            AletheiaR40PrivacyAsserts.citesNonCanonicalIds(reply.text) ||
+                            AletheiaR40PrivacyAsserts.citesLeftoverWords(reply.text) ||
                             !reply.awaitingConfirm
                     )
                     if (parsed.unassignedQuantities.isNotEmpty() || "num_sectors" in parsed.issues) {
@@ -285,11 +288,14 @@ class AletheiaDutyStateRulesTest {
         // fields message must progress without requiring mtow recall.
         val mixed = "GACA report time 06:00, 2 sectors and what is my MTOW"
         val first = AletheiaOfflineNativeGuards.reply(mixed, "en")!!
+        // R40-Q1 / R38-S1: open-class leftover → fixed unrecognized (never echo «mtow»).
         assertTrue(
-            first.lowercase().contains("mtow") ||
-                first.lowercase().contains("do not recognise") ||
+            first.lowercase().contains("do not recognise") ||
                 first.lowercase().contains("non riconosco") ||
-                first.lowercase().contains("did not answer")
+                first.lowercase().contains("unrecognized words") ||
+                first.lowercase().contains("parole non riconosciute") ||
+                first.lowercase().contains("did not answer") ||
+                first.lowercase().contains("not considered")
         )
         val next = AletheiaOfflineNativeGuards.reply(
             "GACA report time 07:00, 2 sectors",
