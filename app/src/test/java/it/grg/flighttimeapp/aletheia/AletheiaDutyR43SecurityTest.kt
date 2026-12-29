@@ -321,8 +321,16 @@ class AletheiaDutyR43SecurityTest {
             emptyList(),
             s2
         )
+        // R50-F2: study deferral text present, never calc, checklist line absent.
         assertTrue(
-            "study deferral must mention checklist:\n${study.text}",
+            "study deferral text:\n${study.text}",
+            study.text.contains("scheda verificata", ignoreCase = true) ||
+                study.text.contains("verified offline card", ignoreCase = true) ||
+                study.text.contains("QRH", ignoreCase = true)
+        )
+        assertFalse(isCalc(study.text))
+        assertFalse(
+            "study deferral must not mention checklist:\n${study.text}",
             hasChecklistLine(study.text)
         )
     }

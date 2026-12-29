@@ -151,12 +151,14 @@ class AletheiaDutyR42SecurityTest {
                 "study deferral: $msg\n${r.text}",
                 isStudyDeferral(r.text) || r.source == AletheiaSource.MANUALS
             )
-            assertTrue(
-                "checklist line required: $msg\n${r.text}",
-                r.text.contains("checklist", ignoreCase = true) ||
-                    r.text.contains("If it is in progress", ignoreCase = true) ||
-                    r.text.contains("se e in corso", ignoreCase = true) ||
-                    r.source == AletheiaSource.MANUALS
+            // R50-F2: study deferral has no live-emergency checklist; manuals card still OK.
+            assertFalse(
+                "study deferral must not carry live-checklist line: $msg\n${r.text}",
+                r.source != AletheiaSource.MANUALS &&
+                    (
+                        r.text.contains("follow the emergency checklists", ignoreCase = true) ||
+                            r.text.contains("segui subito le checklist", ignoreCase = true)
+                        )
             )
             assertFalse(isCalc(r.text))
             assertFalse(r.awaitingDutyConfirm)

@@ -26,8 +26,9 @@ object AletheiaCommonLexicon {
      */
     val CLOSED_ALLOWLIST_TOKENS: Set<String> = setOf(
         // Greetings / soft social
-        // R49-E7: «tutti» for «buon pomeriggio a tutti» (phrase token; declared; innocuous).
+        // R49-E7 / R50-F5: «tutti» / «capitano» / «come» / «va» for afternoon variants.
         "buongiorno", "buonasera", "buonanotte", "buon", "pomeriggio", "tutti", "salve", "ciao", "saluti",
+        "capitano", "captain", "comandante", "come", "va", "vai",
         "hi", "hey", "hello", "ehi", "morning", "afternoon", "evening",
         "grazie", "thanks", "thank", "thx", "prego", "mille", "tante", "much", "lot",
         "scusa", "scusi", "scusami", "sorry", "excuse", "eccomi", "cortesia",
@@ -59,8 +60,18 @@ object AletheiaCommonLexicon {
     /** Multi-word leftovers matched as a whole residue / soft-aside phrase. */
     val CLOSED_ALLOWLIST_PHRASES: List<Regex> = listOf(
         Regex("""^good\s+(?:morning|afternoon|evening)$"""),
-        // R48-C6: Italian afternoon greeting (declared; FIXED_SOCIAL).
-        Regex("""^buon\s+pomeriggio(?:\s+a\s+tutti)?\??$"""),
+        // R48-C6 / R50-F5: Italian afternoon / evening greetings (declared; FIXED_SOCIAL).
+        Regex(
+            """^buon\s+pomeriggio(?:\s+(?:a\s+tutti|ciao|capitano|come\s+va))?\??$"""
+        ),
+        Regex(
+            """^buonasera(?:\s+(?:a\s+tutti|ciao|capitano|come\s+va))?\??$"""
+        ),
+        Regex(
+            """^salve(?:\s+(?:a\s+tutti|ciao|capitano|come\s+va))?\??$"""
+        ),
+        Regex("""^ciao(?:\s+(?:a\s+tutti|buon\s+pomeriggio|buonasera))?\??$"""),
+        Regex("""^come\s+va\??$"""),
         // R48-C5: polite openers with optional trailing ? (declared; parse-gate only).
         Regex("""^(?:hi|hey|hello|ciao|salve|buongiorno|buonasera)\??$"""),
         Regex("""^(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?\??$"""),

@@ -183,10 +183,15 @@ class AletheiaDutyR9VerificationTest {
             val session = AletheiaDutySessions.forConversation("r9-man-$p")
             val r = engine.answer(p, "it", emptyList(), session)
             assertFalse("must not be manuals card: $p", r.source == AletheiaSource.MANUALS)
+            // R50-F3: unknown+factor may UNREC with closed-vocab factor cite instead of FACTOR_PARK.
             assertTrue(
-                "must pending-cite: $p\n${r.text}",
+                "must pending-cite, UNREC, or factor-cite: $p\n${r.text}",
                 r.text.contains("preso nota") || r.text.contains("noted") ||
-                    r.text.contains("in sospeso") || r.text.contains("pending")
+                    r.text.contains("in sospeso") || r.text.contains("pending") ||
+                    r.text.contains("non riconosciute", ignoreCase = true) ||
+                    r.text.contains("unrecognized", ignoreCase = true) ||
+                    r.text.contains("Fattore di turno", ignoreCase = true) ||
+                    r.text.contains("Recognized duty factor", ignoreCase = true)
             )
         }
         // After a recognized-factor cite, a clean rewrite (no factor words) may unlock (R7.1).
@@ -302,12 +307,15 @@ class AletheiaDutyR9VerificationTest {
                     r.text.contains("problema in corso", ignoreCase = true) ||
                     r.text.contains("Mi segnali un problema", ignoreCase = true)
             )
+            // R50-F2: limits without live anomaly → neutral offline miss (refuse still OK).
             assertTrue(
-                "aircraft limit must refuse / AFM-SOP: $p\n${r.text}",
+                "aircraft limit must refuse / AFM-SOP or neutral miss: $p\n${r.text}",
                 r.text.contains("aircraft") || r.text.contains("aeromobile") ||
                     r.text.contains("AFM") || r.text.contains("SOP") ||
                     r.text.contains("verified offline") ||
-                    r.text.contains("FCOM", ignoreCase = true)
+                    r.text.contains("FCOM", ignoreCase = true) ||
+                    r.text.contains("not in the offline cards", ignoreCase = true) ||
+                    r.text.contains("non è nelle schede offline", ignoreCase = true)
             )
             assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(r.text))
             assertFalse(r.text.contains("parole in sospeso") || r.text.contains("words stay pending"))

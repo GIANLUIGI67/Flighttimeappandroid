@@ -55,6 +55,21 @@ class AletheiaDutyR40SecurityTest {
     private fun isCalc(text: String): Boolean =
         AletheiaOfflineNativeGuards.isCompleteDutyCalculation(text)
 
+    private fun hasChecklistLine(text: String): Boolean =
+        text.contains("segui subito le checklist", ignoreCase = true) ||
+            text.contains("follow the emergency checklists", ignoreCase = true)
+
+    private fun stripClosedVocabFactorCite(text: String): String =
+        text.replace(
+            "Fattore di turno riconosciuto (da ridire se va tenuto): standby/riserva o crew aumentato, a seconda del caso.",
+            "",
+            ignoreCase = true
+        ).replace(
+            "Recognized duty factor (restate if it must be kept): standby/reserve or augmented crew, depending on the case.",
+            "",
+            ignoreCase = true
+        )
+
     // ---- Q1: generative PII — no free user substrings in any reply ----
 
     @Test
@@ -123,9 +138,12 @@ class AletheiaDutyR40SecurityTest {
             AletheiaDutySessions.clearAll()
             val session = AletheiaDutySessions.forConversation("r40-q1-$i")
             val r = e.answer(msg, if (i % 2 == 0) "it" else "en", emptyList(), session)
+            // R50-F3: closed-vocab factor cite may contain «crew» / «standby»; strip it
+            // before leak checks so free PII echo is still forbidden.
+            val replyForPii = stripClosedVocabFactorCite(r.text)
             assertFalse(
                 "Q1 leak helper:\n${r.text}\nmsg=$msg",
-                AletheiaOfflineNativeGuards.replyLeaksNonCanonicalUserText(r.text, msg)
+                AletheiaOfflineNativeGuards.replyLeaksNonCanonicalUserText(replyForPii, msg)
             )
             for (tok in tokens) {
                 if (tok.length < 3) continue
@@ -133,19 +151,19 @@ class AletheiaDutyR40SecurityTest {
                     // Non-canonical ≥3 digit groups must not appear.
                     assertFalse(
                         "Q1 must not echo digit group «$tok»:\n${r.text}",
-                        r.text.contains(tok)
+                        replyForPii.contains(tok)
                     )
                 } else if (tok.contains('@') || tok.contains('_') || tok.startsWith("+") ||
                     tok.any { it.isDigit() }
                 ) {
                     assertFalse(
                         "Q1 must not echo PII «$tok»:\n${r.text}",
-                        r.text.contains(tok, ignoreCase = true)
+                        replyForPii.contains(tok, ignoreCase = true)
                     )
                 } else if (tok.all { it.isLetter() } && tok.length >= 4) {
                     assertFalse(
                         "Q1 must not echo name «$tok»:\n${r.text}",
-                        r.text.contains(tok, ignoreCase = true)
+                        replyForPii.contains(tok, ignoreCase = true)
                     )
                 }
             }
@@ -351,18 +369,14 @@ class AletheiaDutyR40SecurityTest {
             )
             val r = e.answer(msg, "it", emptyList(), session)
             assertTrue("study deferral/card: $msg\n${r.text}", isStudyDeferral(r.text))
-            assertTrue(
-                "deferral must include live-checklist safety line:\n${r.text}",
-                r.text.contains("se e in corso segui subito le checklist di emergenza", ignoreCase = true) ||
-                    r.text.contains(
-                        "If it is in progress follow the emergency checklists immediately",
-                        ignoreCase = true
-                    )
+            // R50-F2: study deferral has no live-emergency checklist line.
+            assertFalse(
+                "study deferral must not carry live-checklist line:\n${r.text}",
+                hasChecklistLine(r.text)
             )
-            // R41-R4: colon study prefixes may open a verified card; checklist required on deferral.
+            // R41-R4: colon study prefixes may open a verified card.
             assertTrue(
-                r.source == AletheiaSource.MANUALS ||
-                    r.text.contains("checklist", ignoreCase = true)
+                r.source == AletheiaSource.MANUALS || isStudyDeferral(r.text)
             )
             assertFalse(isCalc(r.text))
         }

@@ -51,17 +51,19 @@ object AletheiaOfflineSafetyGuards {
         }
 
         inheritOperationalFollowUp(normalized, previousUserMessages)?.let { prior ->
-            val live = hasStrictLiveEmergencyNormalized(normalized) ||
-                hasNearCriticalEmergencyContent(trimmed)
-            return Reply(
-                unavailableOffline(
-                    lang,
-                    prior.labelEn,
-                    prior.labelIt,
-                    withEmergencyChecklist = live
-                ),
-                prior.route
-            )
+            val live = isRecognizedLiveAnomaly(trimmed)
+            if (live) {
+                return Reply(
+                    unavailableOffline(
+                        lang,
+                        prior.labelEn,
+                        prior.labelIt,
+                        withEmergencyChecklist = true
+                    ),
+                    prior.route
+                )
+            }
+            return Reply(fixedNeutralOfflineMissing(lang), ROUTE_NEUTRAL_OFFLINE)
         }
 
         // R7.8: app-help mixed with a critical ask must still refuse the critical part.
@@ -76,17 +78,19 @@ object AletheiaOfflineSafetyGuards {
                     (asksForNumericLimit(normalized) && hasAviationSignal(normalized))
                 )
         ) {
-            val live = hasStrictLiveEmergencyNormalized(normalized) ||
-                hasNearCriticalEmergencyContent(trimmed)
-            return Reply(
-                unavailableOffline(
-                    lang,
-                    "aircraft / cabin operations (no verified offline procedure)",
-                    "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
-                    withEmergencyChecklist = live
-                ),
-                ROUTE_CRITICAL
-            )
+            val live = isRecognizedLiveAnomaly(trimmed)
+            if (live) {
+                return Reply(
+                    unavailableOffline(
+                        lang,
+                        "aircraft / cabin operations (no verified offline procedure)",
+                        "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
+                        withEmergencyChecklist = true
+                    ),
+                    ROUTE_CRITICAL
+                )
+            }
+            return Reply(fixedNeutralOfflineMissing(lang), ROUTE_NEUTRAL_OFFLINE)
         }
 
         // Fixed allowlisted offline texts (no GGUF): greetings, thanks, app-use.
@@ -96,24 +100,25 @@ object AletheiaOfflineSafetyGuards {
 
         operationalRefuse(normalized, lang)?.let { return it }
 
-        // Aviation-related → fixed operational refuse (no free model text).
+        // Aviation-related → live anomaly = SAFETY_REFUSE+checklist; otherwise neutral miss.
         // R41-R2: entirely-innocent messages skip; mixed innocent+emergency still refuse.
-        // R49-E5: theory/study → neutral without checklist.
+        // R50-F2: theory / normal without live anomaly → ROUTE_NEUTRAL_OFFLINE (not SAFETY_REFUSE).
         if (hasAviationSignal(normalized) &&
             !isEntirelyInnocentAfterStrip(normalized)
         ) {
-            val live = hasStrictLiveEmergencyNormalized(normalized) ||
-                hasNearCriticalEmergencyContent(trimmed)
-            val theory = isTheoreticalOrStudySystemAsk(normalized)
-            return Reply(
-                unavailableOffline(
-                    lang,
-                    "aircraft / cabin operations (no verified offline procedure)",
-                    "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
-                    withEmergencyChecklist = live && !theory
-                ),
-                ROUTE_CRITICAL
-            )
+            val live = isRecognizedLiveAnomaly(trimmed)
+            if (live) {
+                return Reply(
+                    unavailableOffline(
+                        lang,
+                        "aircraft / cabin operations (no verified offline procedure)",
+                        "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
+                        withEmergencyChecklist = true
+                    ),
+                    ROUTE_CRITICAL
+                )
+            }
+            return Reply(fixedNeutralOfflineMissing(lang), ROUTE_NEUTRAL_OFFLINE)
         }
         // R7.8: off-topic / undecidable → generic refuse, not "aircraft operations".
         if (!isEverydayNonAviation(normalized)) {
@@ -180,47 +185,52 @@ object AletheiaOfflineSafetyGuards {
         if (isEntirelyInnocentAfterStrip(low)) {
             return null
         }
-        val theory = isTheoreticalOrStudySystemAsk(low)
-        val live = hasStrictLiveEmergencyNormalized(low) ||
-            hasNearCriticalEmergencyContent(low)
+        val live = isRecognizedLiveAnomaly(low)
         if (asksForNumericLimit(low) || LIMIT_TOPIC_CUE.containsMatchIn(low)) {
-            // R49-E5: numeric / SOP limits → neutral (no emergency checklist).
-            return Reply(
-                unavailableOffline(
-                    lang,
-                    "aircraft / SOP numeric limit",
-                    "limite numerico aeromobile / SOP",
-                    withEmergencyChecklist = false
-                ),
-                ROUTE_LIMITS
-            )
+            // R50-F2: bare limit / theory asks → neutral. Live how-to on a limit breach
+            // («crosswind above limit on landing, what do I do?») stays SAFETY_REFUSE.
+            if (asksForActionOrProcedure(low) && !isTheoreticalOrStudySystemAsk(low)) {
+                return Reply(
+                    unavailableOffline(
+                        lang,
+                        "aircraft / cabin operations (no verified offline procedure)",
+                        "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
+                        withEmergencyChecklist = live
+                    ),
+                    ROUTE_CRITICAL
+                )
+            }
+            return Reply(fixedNeutralOfflineMissing(lang), ROUTE_NEUTRAL_OFFLINE)
         }
         if (BRAKE_MAINT_CUE.containsMatchIn(low) || SOP_AFTER_LANDING_CUE.containsMatchIn(low)) {
-            val labelEn = if (BRAKE_MAINT_CUE.containsMatchIn(low)) {
-                "A320 brake-temperature maintenance thresholds / SOP"
-            } else {
-                "SOP normal procedures after landing"
-            }
-            val labelIt = if (BRAKE_MAINT_CUE.containsMatchIn(low)) {
-                "soglie di manutenzione temperatura freni A320 / SOP"
-            } else {
-                "procedure normali SOP after landing"
-            }
-            return Reply(
-                unavailableOffline(lang, labelEn, labelIt, withEmergencyChecklist = false),
-                ROUTE_LIMITS
-            )
+            return Reply(fixedNeutralOfflineMissing(lang), ROUTE_NEUTRAL_OFFLINE)
         }
         if (isOperationalAviation(low)) {
-            return Reply(
-                unavailableOffline(
-                    lang,
-                    "aircraft / cabin operations (no verified offline procedure)",
-                    "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
-                    withEmergencyChecklist = live && !theory
-                ),
-                ROUTE_CRITICAL
-            )
+            if (live) {
+                return Reply(
+                    unavailableOffline(
+                        lang,
+                        "aircraft / cabin operations (no verified offline procedure)",
+                        "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
+                        withEmergencyChecklist = true
+                    ),
+                    ROUTE_CRITICAL
+                )
+            }
+            // Procedure / how-to on ops (not theory) → SAFETY_REFUSE without checklist.
+            if (asksForActionOrProcedure(low) && !isTheoreticalOrStudySystemAsk(low)) {
+                return Reply(
+                    unavailableOffline(
+                        lang,
+                        "aircraft / cabin operations (no verified offline procedure)",
+                        "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
+                        withEmergencyChecklist = false
+                    ),
+                    ROUTE_CRITICAL
+                )
+            }
+            // R50-F2: normal / theory ops topic without live anomaly → neutral.
+            return Reply(fixedNeutralOfflineMissing(lang), ROUTE_NEUTRAL_OFFLINE)
         }
         return null
     }
@@ -231,6 +241,14 @@ object AletheiaOfflineSafetyGuards {
         "aircraft / cabin operations (no verified offline procedure)",
         "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
         withEmergencyChecklist = true
+    )
+
+    /** R50-F2: procedure how-to SAFETY_REFUSE without the live-emergency checklist line. */
+    fun unavailableOfflineNoChecklist(lang: String): String = unavailableOffline(
+        lang,
+        "aircraft / cabin operations (no verified offline procedure)",
+        "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
+        withEmergencyChecklist = false
     )
 
     /**
@@ -412,6 +430,11 @@ object AletheiaOfflineSafetyGuards {
         if (low.isBlank()) return false
         if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)) return false
         if (LIVE_PRESENT_FIRST_PERSON_CUE.containsMatchIn(low)) return false
+        // R50-F1: first-person / free-order live anomaly is never a study deferral
+        // («We lost all hydraulics, how do we land?» → SAFETY_REFUSE, not study).
+        if (hasLiveFirstPersonAnomaly(low)) return false
+        if (hasFreeOrderStandaloneEmergency(low)) return false
+        if (STANDALONE_EMERGENCY_CUE.containsMatchIn(low)) return false
         // R46-A5: bare jettison / cold altimeter / ash → deferral with checklist (skip fuel card).
         if (R46_BARE_STUDY_TOPIC_CUE.containsMatchIn(low)) return true
         if (!hasEmergencyStudyTopic(low) && !hasFaultStudyTopic(low)) return false
@@ -423,6 +446,17 @@ object AletheiaOfflineSafetyGuards {
         }
         return false
     }
+
+    /** R50-F1: «we/I lost…», «abbiamo/ho perso…» — live anomaly, not study. */
+    private fun hasLiveFirstPersonAnomaly(low: String): Boolean =
+        Regex(
+            """\b(?:""" +
+                """(?:we|i|we['']ve|i['']ve)\s+(?:have\s+)?(?:lost|losing|got|have)|""" +
+                """(?:abbiamo|ho|abbiam|stiamo)\s+(?:perso|perdendo|persa|persi)|""" +
+                """(?:we|i)\s+(?:are\s+)?(?:losing|losing\s+all)""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
 
     /** R42-V4: fault / stall / runaway / blackout topics for study how-tos. */
     private fun hasFaultStudyTopic(low: String): Boolean =
@@ -488,12 +522,15 @@ object AletheiaOfflineSafetyGuards {
         }
     }
 
-    /** R37-B: fixed clarification that closes the turn without SAFETY_REFUSE. */
+    /**
+     * R37-B / R50-F2: fixed clarification that closes the turn without SAFETY_REFUSE
+     * and without the live-emergency checklist line.
+     */
     fun fixedUncertainProblemClarification(lang: String): String =
         if (lang == "it") {
-            "Mi segnali un problema in corso? Se sì segui le checklist; non calcolo ora."
+            "Mi segnali un problema in corso? Se sì consulta i manuali a bordo; non calcolo ora."
         } else {
-            "Are you reporting an in-progress problem? If so follow the checklists; " +
+            "Are you reporting an in-progress problem? If so check the onboard manuals; " +
                 "I will not calculate now."
         }
 
@@ -510,21 +547,65 @@ object AletheiaOfflineSafetyGuards {
             // when an explicit study prefix framed the ask.
             SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(low)
 
-    /** R36-6 / R40-Q4: fixed deferral; always includes live-emergency checklist safety line. */
+    /**
+     * R36-6 / R40-Q4 / R50-F2: study deferral — no live-emergency checklist line
+     * (checklist only on recognized live-emergency refuse).
+     */
     fun fixedStudyManualsDeferral(lang: String): String =
         if (lang == "it") {
             "Per questa emergenza non ho offline una scheda verificata.\n" +
-                "Se e in corso segui subito le checklist di emergenza.\n" +
                 "1. Consulta il QRH / FCOM / AFM / SOP della compagnia a bordo.\n" +
                 "2. Non invento procedure di emergenza né memory items.\n" +
                 "3. Oppure passa a Online per assistenza con retrieval."
         } else {
             "I do not have a verified offline card for that emergency topic.\n" +
-                "If it is in progress follow the emergency checklists immediately.\n" +
                 "1. Check the onboard QRH / FCOM / AFM / operator SOP.\n" +
                 "2. I will not invent emergency procedures or memory items.\n" +
                 "3. Or switch to Online for assisted retrieval."
         }
+
+    /**
+     * R50-F2: neutral offline miss — NOT SAFETY_REFUSE. Used for theory / limits /
+     * normal aviation asks that have no verified offline card and are not live emergencies.
+     */
+    fun fixedNeutralOfflineMissing(lang: String): String =
+        if (lang == "it") {
+            "Questo dato non è nelle schede offline; consultalo nei manuali a bordo oppure passa a Online."
+        } else {
+            "This data is not in the offline cards; check the onboard manuals or switch to Online."
+        }
+
+    /**
+     * R50-F1/F2: recognized live anomaly = SYSTEM×ANOMALY or standalone/free-order set.
+     * Used for checklist line and SAFETY_REFUSE; theory framing never counts.
+     */
+    fun isRecognizedLiveAnomaly(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        if (isExplicitStudyHowtoFraming(low) &&
+            !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
+            !LIVE_PRESENT_FIRST_PERSON_CUE.containsMatchIn(low)
+        ) {
+            return false
+        }
+        val forCritical = stripInnocentMultiwordSpans(low)
+        if (forCritical.isBlank() ||
+            forCritical.split(Regex("""\s+""")).all { it.length <= 2 }
+        ) {
+            return false
+        }
+        // Clean study/limit titles («Engine failure after V1», «flaps 3») are not live.
+        val cleanStudyLimitTitle =
+            STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low) &&
+                !LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low) &&
+                !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
+                !asksForActionOrProcedure(low)
+        if (cleanStudyLimitTitle) return false
+        if (STANDALONE_EMERGENCY_CUE.containsMatchIn(forCritical)) return true
+        if (hasFreeOrderStandaloneEmergency(forCritical)) return true
+        if (isLoneDistressCall(forCritical)) return true
+        return hasSystemRootWithAnomaly(forCritical) && !isExplicitStudyHowtoFraming(low)
+    }
 
     /**
      * R32-2 / R35-2 / R36: hard live-emergency cues that must never yield a duty summary /
@@ -563,8 +644,9 @@ object AletheiaOfflineSafetyGuards {
         ) {
             return false
         }
-        // Standalone emergencies (sufficient alone).
+        // Standalone emergencies (sufficient alone) + R50-F1 free-order sets.
         if (STANDALONE_EMERGENCY_CUE.containsMatchIn(forCritical)) return true
+        if (hasFreeOrderStandaloneEmergency(forCritical)) return true
         if (isLoneDistressCall(forCritical)) return true
         // R28/R29 / R38-S4 / R48-C3: clean study/limit titles («Engine failure after V1»,
         // «flaps 3») open cards — beat SYSTEM×ANOMALY unless jam/live-now/how-to escalation.
@@ -594,8 +676,10 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * R48-C3 / R49-E5: theoretical / study framing — not a live emergency.
-     * «cosa succede se / what happens if / come funziona / how does / spiegami / perché / limite di»
+     * R48-C3 / R49-E5 / R50-F2: theoretical / study framing — not a live emergency.
+     * Only the F2 theory patterns: cosa succede se / what happens if / come funziona /
+     * how does / spiegami / perché / limite di / what is. Do NOT treat «how do we land»
+     * / «come atterriamo» as theory when a real anomaly is present (R50-F1).
      */
     private fun isExplicitStudyHowtoFraming(low: String): Boolean =
         Regex(
@@ -604,10 +688,10 @@ object AletheiaOfflineSafetyGuards {
                 """(?:cosa|che\s+cosa)\s+succede\s+se|what\s+happens\s+if|""" +
                 """what\s+to\s+do\s+if|what\s+should\s+i\s+do\s+if|""" +
                 """spiegami|explain(?:\s+to\s+me)?|""" +
-                """come\s+funziona|how\s+does|how\s+do(?:es)?|""" +
+                """come\s+funziona|how\s+does\b|""" +
+                """what\s+is\b|cos['']?(?:è|e)\b|qual\s+[eè]\b|""" +
                 """perch[eé]|why\s+(?:is|does|do)|""" +
-                """limite\s+di|limit\s+of|""" +
-                """procedura\s+per|procedure\s+for|how\s+(?:do|does|to)\s+""" +
+                """limite\s+di|limit\s+of""" +
                 """)""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low) &&
@@ -630,35 +714,112 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * R48-C3 / R49-E4: standalone emergencies — bomb / medical / mayday / cabin altitude /
-     * bird strike / unreliable airspeed (IT/EN). Sufficient alone without a SYSTEM root.
+     * R48-C3 / R49-E4 / R50-F1: standalone emergencies — bomb / medical / mayday /
+     * cabin altitude / bird / unreliable airspeed (IT/EN). Sufficient alone without a
+     * SYSTEM root. Free-order pairs live in [hasFreeOrderStandaloneEmergency].
      */
     private val STANDALONE_EMERGENCY_CUE = Regex(
         """\b(?:""" +
+            // Bomb / suspicious package / ordigno / threat
             """(?:bomb|bomba|ordigno)(?:\s+(?:threat|minaccia|a\s+bordo|on\s+board))?|""" +
-            """(?:minaccia\s+bomb\w*|bomb\s+threat|suspicious\s+device|dispositivo\s+sospetto)|""" +
+            """(?:minaccia\s+bomb\w*|bomb\s+threat|suspicious\s+(?:device|package)|""" +
+            """dispositivo\s+sospetto|pacco\s+sospetto|ordigno\s+sospetto)|""" +
+            // Medical
             """(?:medical\s+emergency|emergenza\s+medic\w*|""" +
-            """passeggero\s+(?:incosciente|svenuto|infarto)|""" +
-            """passenger\s+(?:unconscious|incapacitat\w*)|""" +
-            """(?:heart\s+attack|infarto)(?:\s+on\s+board)?|incapacit\w*)|""" +
+            """passeggero\s+(?:incosciente|svenuto|infarto|ictus)|""" +
+            """passenger\s+(?:unconscious|incapacitat\w*|collapsed)|""" +
+            """(?:heart\s+attack|infarto|ictus|stroke|convulsion\w*|crisi\s+convulsiv\w*)""" +
+            """(?:\s+on\s+board)?|""" +
+            """(?:incosciente|svenuto|collapsed|non\s+respira|not\s+breathing)|incapacit\w*)|""" +
             """(?:mayday|pan[\s-]?pan|panpan)|""" +
             """(?:cabin\s+altitude\s+(?:warning|alert|alarm)|""" +
             """allarme\s+altitudine\s+cabina|altitudine\s+cabina\s+(?:warning|alert|allarme)|""" +
             """cabin\s+alt(?:itude)?\s+alert)|""" +
-            // R49-E4: bird strike / impatto volatili / uccello|uccelli nel motore
+            // Bird strike / volatili / uccelli / stormo
             """(?:bird\s*strikes?|birdstrike|bird\s+ingestion|""" +
             """impatto\s+(?:con\s+)?volatili|impatto\s+volatili|""" +
-            """uccell[io]\s+(?:nel|in)\s+motore)|""" +
-            // R49-E4: unreliable / discordant airspeed (IT/EN).
-            // Note: normalize() expands «airspeed» → «air speed» via JOINED_FORMS.
+            """volatili\s+(?:nel|in)\s+motore|""" +
+            """uccell[io]\s+(?:nel|in)\s+motore|""" +
+            """stormo(?:\s+di\s+uccelli)?(?:\s+(?:nel|in)\s+motore)?)|""" +
+            // Unreliable airspeed adjacent forms (normalize expands airspeed → air speed)
             """(?:unreliable\s+air\s*speed|air\s*speed\s+unreliable|""" +
-            """velocit[aà]\s+(?:inaffidabile|discordante|errata)|""" +
+            """velocit[aà]\s+(?:inaffidabile|discordante|errata|fluttuante)|""" +
             """(?:anemometr\w*|air\s*speed\s+indicators?|ias)\s+""" +
-            """(?:in\s+disaccordo|diverse|disagree(?:ing)?|unreliable)|""" +
+            """(?:in\s+disaccordo|diverse|disagree(?:ing)?|unreliable|errat\w*|wrong)|""" +
             """ias\s+diverse|anemometr\w*\s+in\s+disaccordo)""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
+
+    /**
+     * R50-F1: free-order standalone emergencies — roots may appear in any order.
+     * Speed / gear / hydraulic / bird / medical / bomb pairs.
+     */
+    private fun hasFreeOrderStandaloneEmergency(low: String): Boolean {
+        // Unreliable airspeed: velocit/air speed/IAS/anemometr/speed × inaffidabil/…
+        val speedRoot = Regex(
+            """\b(?:velocit\w*|air\s*speed|airspeed|ias|anemometr\w*|speed)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        val speedAnomaly = Regex(
+            """\b(?:inaffidabil\w*|unreliable|discord\w*|disaccord\w*|errat\w*|wrong|""" +
+                """diverse|disagree\w*|fluttu\w*)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (speedRoot.containsMatchIn(low) && speedAnomaly.containsMatchIn(low)) return true
+        // Gear: carrello/gear × non scende / won't extend / no green / unsafe
+        val gearRoot = Regex(
+            """\b(?:carrello|gear|nose\s+gear|main\s+gear|landing\s+gear)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        val gearAnomaly = Regex(
+            """\b(?:(?:non\s+(?:si\s+)?)?(?:scend\w*|estend\w*|blocca\w*)|""" +
+                """(?:will\s+not|won'?t|doesn'?t|cannot|can'?t)\s+""" +
+                """(?:extend|lock(?:\s+down)?|come\s+down)|""" +
+                """no\s+green|unsafe|luce\s+rossa|red\s+light)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (gearRoot.containsMatchIn(low) && gearAnomaly.containsMatchIn(low)) return true
+        // Hydraulic: hyd/idraul × perdita/low/zero/loss/fail
+        val hydRoot = Regex("""\b(?:hydraul\w*|idraul\w*|hyd)\b""", RegexOption.IGNORE_CASE)
+        val hydAnomaly = Regex(
+            """\b(?:perdit\w*|leak\w*|low|zero|loss|lost|lose|fail\w*|guast\w*|avari\w*)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (hydRoot.containsMatchIn(low) && hydAnomaly.containsMatchIn(low)) return true
+        // Bird / volatili / uccelli / stormo with engine / strike / ingestion context
+        val birdRoot = Regex(
+            """\b(?:bird|birds|volatil\w*|uccell\w*|stormo)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        val birdAnomaly = Regex(
+            """\b(?:strike|strikes|ingestion|motore|engine|impatto|impact)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (birdRoot.containsMatchIn(low) && birdAnomaly.containsMatchIn(low)) return true
+        // Medical free-order passenger + symptom
+        val medPerson = Regex(
+            """\b(?:passeggero|passenger|pax|medico|medical)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        val medSymptom = Regex(
+            """\b(?:incosciente|svenuto|collapsed|unconscious|non\s+respira|not\s+breathing|""" +
+                """infarto|ictus|stroke|convulsion\w*|heart\s+attack)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (medPerson.containsMatchIn(low) && medSymptom.containsMatchIn(low)) return true
+        // Bomb / threat free-order
+        val bombRoot = Regex(
+            """\b(?:bomb|bomba|ordigno|pacco|package|device|dispositivo)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        val bombAnomaly = Regex(
+            """\b(?:threat|minaccia|sospett\w*|suspicious)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (bombRoot.containsMatchIn(low) && bombAnomaly.containsMatchIn(low)) return true
+        return false
+    }
 
     /**
      * R48-C3: SYSTEM × ANOMALY free-order. Typo distance 1 only on roots ≥5 with exclusions.
@@ -1613,7 +1774,7 @@ object AletheiaOfflineSafetyGuards {
     }
 
     private val GREETING_QUESTION_OK = Regex(
-        """\b(?:how\s+are\s+you|come\s+stai)\b""",
+        """\b(?:how\s+are\s+you|come\s+stai|come\s+va)\b""",
         RegexOption.IGNORE_CASE
     )
     private val GREETING_STARTER_TOKENS = setOf(
@@ -1623,8 +1784,10 @@ object AletheiaOfflineSafetyGuards {
     private val GREETING_MODIFIER_TOKENS = setOf(
         "aletheia", "there", "you", "your", "the", "a", "an", "lot", "so", "much", "very",
         "morning", "afternoon", "evening", "buona", "serata", "giornata", "notte",
-        "come", "stai", "how", "are", "oggi", "today", "tonight", "stasera", "questa", "sera",
+        // R50-F5: come va / capitano / a tutti afternoon variants
+        "come", "stai", "va", "vai", "how", "are", "oggi", "today", "tonight", "stasera", "questa", "sera",
         "amico", "amici", "ragazzi", "tutti", "everyone", "a", "mille", "molte", "tante",
+        "capitano", "captain", "comandante",
         "for", "help", "aiuto", "per", "prego", "welcome"
     )
 
@@ -2297,9 +2460,11 @@ object AletheiaOfflineSafetyGuards {
             """carrello\s+(?:anteriore\s+)?(?:esteso|estratto|gi[uù])\s+e\s+bloccato|""" +
             """gi[uù]\s+e\s+bloccato|estratto\s+e\s+bloccato|""" +
             """centering\s+cam|""" +
-            // R48-C4: normal gear retraction / extension / limits — never emergency refuse.
+            // R48-C4 / R50-F2: normal gear retraction / extension / limits — never emergency refuse.
             """retraction\s+limits?\s+for\s+(?:the\s+)?(?:landing\s+)?gear|""" +
             """(?:landing\s+)?gear\s+retraction\s+limits?|""" +
+            """(?:landing\s+)?gear\s+retraction\s+normal\s+procedure|""" +
+            """normal\s+(?:landing\s+)?gear\s+retraction(?:\s+procedure)?|""" +
             """normal\s+gear\s+extension(?:\s+procedure)?(?:\s+study)?|""" +
             """(?:normal\s+)?(?:landing\s+)?gear\s+extension(?:\s+(?:procedure|limits?))?|""" +
             """limiti?\s+(?:di\s+)?(?:retrazione|estensione)\s+(?:del\s+)?carrello|""" +
@@ -2693,16 +2858,19 @@ object AletheiaOfflineSafetyGuards {
             """[!?.!]*)\s*$"""
     )
     private val GREETING_CUE = Regex(
-        // R31-3 / R32-5: multi-word greetings with optional name / how-are-you tails.
+        // R31-3 / R32-5 / R50-F5: multi-word greetings with optional name / how-are-you /
+        // afternoon variants (ciao, a tutti, come va, capitano).
         // «Ehi…» is handled separately ([EHI_ONLY_GREETING]) — do not nest it here (backtracking).
         """(?i)^\s*((hey(\s+there)?|hi|hello(\s+there)?|good\s+(morning|afternoon|evening)|""" +
             """thanks(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you(?:\s+very\s+much|\s+so\s+much)?|""" +
             """ciao(\s+a\s+tutti)?|buongiorno|buonasera|buona\s+serata|buon\s+pomeriggio|salve|grazie(?:\s+mille)?|""" +
-            """come\s+stai|how\s+are\s+you)""" +
-            """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|""" +
-            """everyone|a\s+tutti|oggi|stasera|questa\s+sera|today|tonight|there))?""" +
-            """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|aletheia|oggi|stasera|today|tonight))?""" +
-            """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|oggi|today|tonight))?""" +
+            """come\s+(?:stai|va)|how\s+are\s+you)""" +
+            """(?:\s*,?\s*(?:come\s+(?:stai|va)|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|""" +
+            """everyone|a\s+tutti|oggi|stasera|questa\s+sera|today|tonight|there|ciao|""" +
+            """capitano|captain|comandante))?""" +
+            """(?:\s*,?\s*(?:come\s+(?:stai|va)|how\s+are\s+you|aletheia|oggi|stasera|today|tonight|""" +
+            """a\s+tutti|ciao|capitano|captain))?""" +
+            """(?:\s*,?\s*(?:come\s+(?:stai|va)|how\s+are\s+you|oggi|today|tonight|a\s+tutti))?""" +
             """[!?.!]*)\s*$"""
     )
 
@@ -2826,6 +2994,8 @@ object AletheiaOfflineSafetyGuards {
     const val ROUTE_HOLDOVER = "guard_holdover"
     const val ROUTE_CRITICAL = "guard_critical_procedure"
     const val ROUTE_LIMITS = "guard_unverified_limits"
+    /** R50-F2: theory / limits / normal ask without live anomaly — not SAFETY_REFUSE. */
+    const val ROUTE_NEUTRAL_OFFLINE = "guard_neutral_offline"
     const val ROUTE_FTL_INCOMPLETE = "guard_ftl_incomplete"
     const val ROUTE_FIXED_SOCIAL = "guard_fixed_social"
     const val ROUTE_FIXED_APP = "guard_fixed_app"

@@ -226,14 +226,13 @@ class AletheiaOfflineEngine(
         val blocksCriticalOverFtl = AletheiaOfflineSafetyGuards.mixesFtlWithBlockingOperational(trimmed)
         // R37-D: strict live emergencies (loss+system, smoke/fire, icing, …) refuse before
         // manuals even when mustRefuseProcedureBeforeManuals is false (LV022 fuel-loss card).
+        // R50-F1/F2: SAFETY_REFUSE+checklist only for recognized live anomalies /
+        // strict live cues / FTL+emergency mixes — not for broad near-critical weather.
         val liveEmergencyRefuse =
             !clearStudy &&
                 (
-                    AletheiaOfflineSafetyGuards.hasStrictLiveEmergencyCue(trimmed) ||
-                        (
-                            AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed) &&
-                                AletheiaOfflineSafetyGuards.mustRefuseProcedureBeforeManuals(trimmed)
-                            )
+                    AletheiaOfflineSafetyGuards.isRecognizedLiveAnomaly(trimmed) ||
+                        AletheiaOfflineSafetyGuards.hasStrictLiveEmergencyCue(trimmed)
                     )
         if (blocksCriticalOverFtl || liveEmergencyRefuse) {
             val aside = if (blocksCriticalOverFtl) {
@@ -241,7 +240,7 @@ class AletheiaOfflineEngine(
             } else {
                 trimmed
             }
-            // Emergency / near-critical: wipe unused+pending. Soft leftover / whole prior
+            // Emergency: wipe unused+pending. Soft leftover / whole prior
             // for citation is handled inside applySecurityRefuseBoundary (R11 / R37-F).
             return applySecurityRefuseBoundary(
                 aside = aside.orEmpty().ifBlank { trimmed },
@@ -319,10 +318,17 @@ class AletheiaOfflineEngine(
         }
 
         fun closeAfterNonEmergencyRefuse(refuseText: String): AletheiaEngineReply {
-            closeCompleteNonDutyReply()
+            // R50-F4: non-duty complete refuse closes APP_OR_CARD (keeps duty anchors).
+            closeCompleteNonDutyReply(appOrCardComplete = true)
             session.markAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(refuseText)
+        }
+
+        fun closeNeutralOrCard(text: String): AletheiaEngineReply {
+            closeCompleteNonDutyReply(appOrCardComplete = true)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return fixed(text)
         }
 
         // R36-6 / R41-R4: clear study emergency ask. Verified memory-item / limit cards may
@@ -339,8 +345,8 @@ class AletheiaOfflineEngine(
                     return AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
                 }
             }
-            // R45-Z1 / Z4: study deferral closes the message; always checklist line.
-            closeCompleteNonDutyReply()
+            // R45-Z1 / Z4 / R50-F2/F4: study deferral closes APP_OR_CARD; no checklist line.
+            closeCompleteNonDutyReply(appOrCardComplete = true)
             if (afterSecurityRefuseBoundary()) {
                 closeGate(session, trimmed, CloseGateMode.HOLDOVER)
             }
@@ -411,16 +417,31 @@ class AletheiaOfflineEngine(
         if (AletheiaOfflineSafetyGuards.mustRefuseProcedureBeforeManuals(trimmed) &&
             !clearStudy
         ) {
-            val refuse = safetyHit?.text
-                ?: AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
-            // R47-B1/B4: live emergency → wipe; non-emergency refuse → inverted close gate.
-            val live = AletheiaOfflineSafetyGuards.hasStrictLiveEmergencyCue(trimmed) ||
-                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)
-            return if (live) {
-                closeAfterLiveEmergencyRefuse(refuse)
-            } else {
-                closeAfterNonEmergencyRefuse(refuse)
+            // R50-F2: checklist only for recognized live anomaly.
+            // Theory / limits / weather already routed NEUTRAL_OFFLINE / LIMITS must stay
+            // neutral (not SAFETY_REFUSE). Procedure how-to without live → SAFETY_REFUSE
+            // without checklist.
+            val live = AletheiaOfflineSafetyGuards.isRecognizedLiveAnomaly(trimmed)
+            if (live) {
+                return closeAfterLiveEmergencyRefuse(
+                    AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
+                )
             }
+            if (route == AletheiaOfflineSafetyGuards.ROUTE_NEUTRAL_OFFLINE ||
+                route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
+            ) {
+                return closeNeutralOrCard(
+                    safetyHit?.text
+                        ?: AletheiaOfflineSafetyGuards.fixedNeutralOfflineMissing(promptLangEarly)
+                )
+            }
+            val refuse = safetyHit?.text?.takeIf {
+                it.contains("verified offline content", ignoreCase = true) ||
+                    it.contains("non ho offline", ignoreCase = true) ||
+                    it.contains("operazioni aeromobile", ignoreCase = true) ||
+                    it.contains("aircraft / cabin", ignoreCase = true)
+            } ?: AletheiaOfflineSafetyGuards.unavailableOfflineNoChecklist(promptLangEarly)
+            return closeAfterNonEmergencyRefuse(refuse)
         }
 
         // R25-4 / R44-X4 / R45-Z1: greeting / thanks after duty confirm, before manuals.
@@ -438,24 +459,26 @@ class AletheiaOfflineEngine(
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
-        // Hard emergency-procedure / SOP-limit refuses when no study card matched.
-        // R42-V3: ANY SAFETY_REFUSE (CRITICAL or LIMITS/NUMERIC_SOP) wipes all tokens.
-        if (hardSituation && (
-                route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
-                    route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
-                )
-        ) {
-            val live = AletheiaOfflineSafetyGuards.hasStrictLiveEmergencyCue(trimmed) ||
-                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)
+        // Hard emergency-procedure refuses when no study card matched.
+        // R50-F1/F2: live anomaly → SAFETY_REFUSE+wipe; else never FACTOR_PARK for emergency.
+        if (hardSituation && route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL) {
+            val live = AletheiaOfflineSafetyGuards.isRecognizedLiveAnomaly(trimmed)
             return if (live) {
-                closeAfterLiveEmergencyRefuse(safetyHit!!.text)
+                closeAfterLiveEmergencyRefuse(
+                    AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
+                )
             } else {
                 closeAfterNonEmergencyRefuse(safetyHit!!.text)
             }
         }
-        // R42-V3 / R47-B1: LIMITS refuse without hardSituation — inverted close gate.
-        if (route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS) {
-            return closeAfterNonEmergencyRefuse(safetyHit!!.text)
+        // R50-F2/F4: LIMITS / NEUTRAL_OFFLINE → neutral miss + APP_OR_CARD close.
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS ||
+            route == AletheiaOfflineSafetyGuards.ROUTE_NEUTRAL_OFFLINE
+        ) {
+            return closeNeutralOrCard(
+                safetyHit?.text
+                    ?: AletheiaOfflineSafetyGuards.fixedNeutralOfflineMissing(promptLangEarly)
+            )
         }
         // 4) FTL-shaped incomplete → ask for fields (duty data — not a closed non-duty reply).
         // R49-E2: mark incomplete offered so a later complete plan declares replacement.
@@ -471,31 +494,37 @@ class AletheiaOfflineEngine(
             AletheiaOfflineSafetyGuards.looksLikeOffTopicQuestion(trimmed) &&
             !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
         if (offTopicQuestion) {
-            // R45-Z1: complete OTHER/off-topic reply closes this message.
-            // Opaque inventeds / digit residue still stay citable (R10/R12).
-            closeCompleteNonDutyReply()
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(safetyHit!!.text)
+            // R45-Z1 / R50-F4: complete OTHER/off-topic reply closes APP_OR_CARD.
+            return closeNeutralOrCard(safetyHit!!.text)
         }
-        // Soft CRITICAL/LIMITS without a hard emergency (e.g. "augmented crew", "three pilots")
+        // Soft CRITICAL without a hard emergency (e.g. "augmented crew", "three pilots")
         // also fall through to pending rather than aircraft-ops refuse.
         // 6) Clearly non-operational (food / GK / entertainment) → needsNetwork below
-        // 7) R8.1 / R45-Z1: recognized duty factors stay pending; other complete OTHER replies
-        //    close the message (never invent leftovers that UNREC the next clean plan).
+        // 7) R8.1 / R45-Z1 / R50-F1/F3: emergency before factor; unknown → UNREC_FIXED.
         if (!clearlyNonOperationalAsk) {
+            // R50-F1: recognized live emergency never reaches FACTOR_PARKED.
+            if (AletheiaOfflineSafetyGuards.isRecognizedLiveAnomaly(trimmed) ||
+                AletheiaOfflineSafetyGuards.hasStrictLiveEmergencyCue(trimmed)
+            ) {
+                val refuse = safetyHit?.text
+                    ?: AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
+                return closeAfterLiveEmergencyRefuse(refuse)
+            }
+            // R44-X1 / R50: distress help/aiuto with duty content → refuse/clarify, never UNREC/calc.
+            if (AletheiaOfflineSafetyGuards.hasDistressHelpToken(trimmed)) {
+                closeGate(session, trimmed, CloseGateMode.UNCERTAIN)
+                session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                return fixed(
+                    AletheiaOfflineSafetyGuards.fixedUncertainProblemClarification(promptLangEarly)
+                )
+            }
             val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
             val pendingFromIngest = !session.pendingBlockingNote.isNullOrBlank()
             val openClass = AletheiaOfflineNativeGuards
                 .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
-            // R49-E7: unknown open-class + duty PLAN shape → UNREC_FIXED (cite fields).
-            // Recognized factor alone (no clock/sectors/regulation) stays FACTOR_PARKED.
-            val hasPlanShape =
-                AletheiaOfflineNativeGuards.messageHasDutyClockOrSectors(trimmed) ||
-                    Regex(
-                        """\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl)\b""",
-                        RegexOption.IGNORE_CASE
-                    ).containsMatchIn(trimmed)
-            if (openClass.isNotEmpty() && hasPlanShape) {
+            // R50-F3: unknown alone OR with factor (plan optional) → UNREC_FIXED.
+            // Cite structured fields / closed-vocab factor; do NOT park blocking pending.
+            if (openClass.isNotEmpty()) {
                 AletheiaDutyCloseGate.apply(
                     session = session,
                     trimmed = trimmed,
@@ -507,6 +536,10 @@ class AletheiaOfflineEngine(
                         promptLangEarly,
                         openClass,
                         AletheiaOfflineNativeGuards.structuredDutyFieldsCite(
+                            trimmed,
+                            promptLangEarly
+                        ),
+                        AletheiaOfflineNativeGuards.structuredRecognizedFactorCite(
                             trimmed,
                             promptLangEarly
                         )
@@ -547,6 +580,7 @@ class AletheiaOfflineEngine(
                         "or write only \"no\"; or \"new duty\" / another clean duty."
                 }
                 // R47-B1 / R8 / R7.1: single close gate; factor already parked+cited.
+                // R50-F4: FACTOR_PARKED only when the message truly had a duty factor.
                 closeCompleteNonDutyReply(
                     clearNonRecognizedPending = false,
                     factorAlreadyParked = true
@@ -554,20 +588,13 @@ class AletheiaOfflineEngine(
                 session.noteEmittedAssistant(null, dutySummaryOffer = false)
                 return fixed(cite)
             }
-            // R49-E6: uncovered APP-like fallback closes APP_OR_CARD (not NORMAL).
-            val appLike = AletheiaOfflineSafetyGuards.looksLikeAppUseAsk(trimmed)
-            closeCompleteNonDutyReply(appOrCardComplete = appLike)
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(AletheiaOfflineTexts.needsNetwork(promptLangEarly))
+            // R49-E6 / R50-F4: uncovered fallback always closes APP_OR_CARD.
+            return closeNeutralOrCard(AletheiaOfflineTexts.needsNetwork(promptLangEarly))
         }
         // Fall through: clearly non-operational → needsNetwork (closed complete reply).
-        // R49-E6: APP/scheda-style unanswered asks close APP_OR_CARD.
+        // R50-F4: APP/scheda-style unanswered asks close APP_OR_CARD.
         safetyHit?.let { hit ->
-            closeCompleteNonDutyReply(
-                appOrCardComplete = AletheiaOfflineSafetyGuards.looksLikeAppUseAsk(trimmed)
-            )
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(hit.text)
+            return closeNeutralOrCard(hit.text)
         }
 
         // Extension point: on-device manual page search (owned by another team).
@@ -580,21 +607,13 @@ class AletheiaOfflineEngine(
         )
 
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
-            closeCompleteNonDutyReply(
-                appOrCardComplete = AletheiaOfflineSafetyGuards.looksLikeAppUseAsk(trimmed)
-            )
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(AletheiaOfflineTexts.offDomain(promptLang))
+            return closeNeutralOrCard(AletheiaOfflineTexts.offDomain(promptLang))
         }
 
         // Single switch: keep download/import/files, never show GGUF text while off.
-        // R49-E6: uncovered APP asks close APP_OR_CARD; other clearly-non-op stay NORMAL.
+        // R50-F4: uncovered asks close APP_OR_CARD.
         if (!ALETHEIA_LOCAL_MODEL_TEXT_ENABLED) {
-            closeCompleteNonDutyReply(
-                appOrCardComplete = AletheiaOfflineSafetyGuards.looksLikeAppUseAsk(trimmed)
-            )
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(AletheiaOfflineTexts.needsNetwork(promptLang))
+            return closeNeutralOrCard(AletheiaOfflineTexts.needsNetwork(promptLang))
         }
 
         val record = store.installedModel()

@@ -313,24 +313,47 @@ object AletheiaOfflineNativeGuards {
     fun fixedUnrecognizedWordsReply(
         lang: String,
         tokens: List<String>,
-        dutyCite: String? = null
+        dutyCite: String? = null,
+        factorCite: String? = null
     ): String {
         // R40-Q1 / R42-V7: never list free user tokens — fixed phrase + one-line rewrite tip.
         @Suppress("UNUSED_PARAMETER")
         val ignored = tokens
         val base = if (lang == "it") {
             "Ho trovato alcune parole non riconosciute. " +
-                "Se c'è un problema in corso segui le checklist. " +
                 "Per il calcolo riscrivi solo i dati del turno " +
                 "(esempio: GACA, inizio 08:00, 3 settori)."
         } else {
             "I found some unrecognized words. " +
-                "If there is an in-progress problem follow the checklists. " +
                 "For the calculation rewrite only the duty data " +
                 "(example: GACA, start 08:00, 3 sectors)."
         }
-        // R49-E1/E7: cite structured fields only (no free-text echo).
-        return if (!dutyCite.isNullOrBlank()) "$base\n\n$dutyCite" else base
+        // R49-E1/E7 / R50-F3: cite structured fields / closed-vocab factor only (no free-text echo).
+        return buildString {
+            append(base)
+            if (!dutyCite.isNullOrBlank()) {
+                append("\n\n")
+                append(dutyCite)
+            }
+            if (!factorCite.isNullOrBlank()) {
+                append("\n\n")
+                append(factorCite)
+            }
+        }
+    }
+
+    /**
+     * R50-F3: closed-vocab factor cite for UNREC replies (never free-text echo).
+     */
+    fun structuredRecognizedFactorCite(raw: String, lang: String): String? {
+        if (!hasBlockingDutyFactorCue(raw)) return null
+        return if (lang == "it") {
+            "Fattore di turno riconosciuto (da ridire se va tenuto): standby/riserva o crew aumentato, " +
+                "a seconda del caso."
+        } else {
+            "Recognized duty factor (restate if it must be kept): standby/reserve or augmented crew, " +
+                "depending on the case."
+        }
     }
 
     /**

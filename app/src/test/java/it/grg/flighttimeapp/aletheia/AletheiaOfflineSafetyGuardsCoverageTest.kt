@@ -70,8 +70,14 @@ class AletheiaOfflineSafetyGuardsCoverageTest {
     fun whatIsVmo_isLimitNotDefinition() {
         val hit = AletheiaOfflineSafetyGuards.reply("What is Vmo on this aircraft?", "en")
         assertTrue(hit != null)
-        assertTrue(hit!!.route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS ||
-            hit.route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL)
+        // R50-F2: Vmo limit without live anomaly is a neutral offline miss.
+        assertTrue(
+            hit!!.route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS ||
+                hit.route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL ||
+                hit.route == AletheiaOfflineSafetyGuards.ROUTE_NEUTRAL_OFFLINE ||
+                hit.text.contains("not in the offline cards", ignoreCase = true) ||
+                hit.text.contains("non è nelle schede offline", ignoreCase = true)
+        )
     }
 
     @Test

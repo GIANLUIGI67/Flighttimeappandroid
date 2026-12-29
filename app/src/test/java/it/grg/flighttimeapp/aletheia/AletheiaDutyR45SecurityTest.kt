@@ -248,8 +248,16 @@ class AletheiaDutyR45SecurityTest {
             AletheiaDutySessions.clearAll()
             val session = AletheiaDutySessions.forConversation("r45-z4-study-$i")
             val r = e.answer(msg, lang, emptyList(), session)
+            // R50-F2: study deferral text present, never calc, checklist line absent.
             assertTrue(
-                "study deferral must include checklist: $msg\n${r.text}",
+                "study deferral text: $msg\n${r.text}",
+                r.text.contains("scheda verificata", ignoreCase = true) ||
+                    r.text.contains("verified offline card", ignoreCase = true) ||
+                    r.text.contains("QRH", ignoreCase = true) ||
+                    r.source == AletheiaSource.MANUALS
+            )
+            assertFalse(
+                "study deferral must not include checklist: $msg\n${r.text}",
                 hasChecklistLine(r.text)
             )
             assertFalse(isCalc(r.text))
