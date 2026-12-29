@@ -513,28 +513,33 @@ object AletheiaOfflineSafetyGuards {
     }
 
     private fun hasStrictLiveEmergencyNormalized(low: String): Boolean {
-        // R42-V2: jam / asymmetric / in-blocco / blackout / distress failure cues beat
-        // study/limit cards. Clean study titles («Engine failure after V1», «flaps 3»)
-        // still open cards via the short-circuit below — only when NO jam-class escalation.
+        // R42-V2 / R48-C3: jam / asymmetric / standalone / SYSTEM×ANOMALY beat study cards.
+        // Clean study titles («Engine failure after V1», «flaps 3») still open cards via
+        // the short-circuit below — only when NO jam-class / SYSTEM×ANOMALY escalation.
         val forCritical = stripInnocentMultiwordSpans(low)
         if (forCritical.isBlank() ||
             forCritical.split(Regex("""\s+""")).all { it.length <= 2 }
         ) {
             return false
         }
-        // Non-study failure class first (never a limits/memory card).
-        if (NON_STUDY_FAILURE_CUE.containsMatchIn(forCritical)) return true
+        // Standalone emergencies (sufficient alone).
+        if (STANDALONE_EMERGENCY_CUE.containsMatchIn(forCritical)) return true
         if (isLoneDistressCall(forCritical)) return true
-        // R43-W1: help/aiuto/aiutami (alone or beside a plan) → refuse, never calc.
-        if (hasDistressHelpToken(low)) return true
-        // R28/R29 / R38-S4: bare study/limit titles open cards — not live refuse —
-        // unless jam-class / live-now / how-to escalation matched above.
+        // R28/R29 / R38-S4 / R48-C3: clean study/limit titles («Engine failure after V1»,
+        // «flaps 3») open cards — beat SYSTEM×ANOMALY unless jam/live-now/how-to escalation.
         val cleanStudyLimitTitle =
             STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low) &&
                 !LIVE_STUDY_TOPIC_ESCALATION_CUE.containsMatchIn(low) &&
                 !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
                 !asksForActionOrProcedure(low)
         if (cleanStudyLimitTitle) return false
+        // R48-C3: SYSTEM × ANOMALY free-order (system alone is never emergency — C4).
+        // Explicit study howto is gated at Engine via isClearStudyEmergencyQuestion.
+        if (hasSystemRootWithAnomaly(forCritical) && !isExplicitStudyHowtoFraming(low)) return true
+        // Non-study failure class (legacy phrase coverage).
+        if (NON_STUDY_FAILURE_CUE.containsMatchIn(forCritical)) return true
+        // R43-W1 / R48-C4: help/aiuto only with urgency/anomaly, never explanation/app/study.
+        if (hasDistressHelpToken(low)) return true
         // R41-R2: remaining critical cues on the innocent-stripped remainder.
         if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(forCritical)) {
             return true
@@ -546,6 +551,90 @@ object AletheiaOfflineSafetyGuards {
         if (tokensNearCriticalEmergency(forCritical)) return true
         return false
     }
+
+    /** R48-C3: «cosa fare se / what to do if / spiegami / procedura per» → study, not refuse. */
+    private fun isExplicitStudyHowtoFraming(low: String): Boolean =
+        Regex(
+            """\b(?:""" +
+                """(?:cosa|che\s+cosa)\s+fare\s+(?:se|in\s+caso)|""" +
+                """what\s+to\s+do\s+if|what\s+should\s+i\s+do\s+if|""" +
+                """spiegami|explain(?:\s+to\s+me)?|""" +
+                """procedura\s+per|procedure\s+for|how\s+(?:do|does|to)\s+""" +
+                """)""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low) &&
+            !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)
+
+    /**
+     * R48-C3: standalone emergencies — bomb / medical / mayday / cabin altitude warning.
+     * Sufficient alone without a separate SYSTEM root.
+     */
+    private val STANDALONE_EMERGENCY_CUE = Regex(
+        """\b(?:""" +
+            """(?:bomb|bomba|ordigno)(?:\s+(?:threat|minaccia|a\s+bordo|on\s+board))?|""" +
+            """(?:minaccia\s+bomb\w*|bomb\s+threat|suspicious\s+device|dispositivo\s+sospetto)|""" +
+            """(?:medical\s+emergency|emergenza\s+medic\w*|""" +
+            """passeggero\s+(?:incosciente|svenuto|infarto)|""" +
+            """passenger\s+(?:unconscious|incapacitat\w*)|""" +
+            """(?:heart\s+attack|infarto)(?:\s+on\s+board)?|incapacit\w*)|""" +
+            """(?:mayday|pan[\s-]?pan|panpan)|""" +
+            """(?:cabin\s+altitude\s+(?:warning|alert|alarm)|""" +
+            """allarme\s+altitudine\s+cabina|altitudine\s+cabina\s+(?:warning|alert|allarme)|""" +
+            """cabin\s+alt(?:itude)?\s+alert)""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * R48-C3: SYSTEM × ANOMALY free-order. Typo distance 1 only on roots ≥5 with exclusions.
+     * A system name alone is never an emergency (C4).
+     */
+    private fun hasSystemRootWithAnomaly(low: String): Boolean {
+        if (!ANOMALY_ROOT_CUE.containsMatchIn(low) &&
+            !FAILURE_PREDICATE_CUE.containsMatchIn(low)
+        ) {
+            return false
+        }
+        val tokens = low.split(Regex("""[^a-z0-9àèéìòù]+""")).filter { it.length >= 3 }
+        return hasSystemRootWithFailurePredicate(low, tokens) ||
+            hasSystemRootMatch(tokens)
+    }
+
+    private fun hasSystemRootMatch(tokens: List<String>): Boolean {
+        for (tok in tokens) {
+            if (isExcludedCommonToken(tok) || isLexicalExceptionToken(tok)) continue
+            val t = tok.lowercase()
+            for (stem in SYSTEM_ROOT_STEMS) {
+                if (t == stem) return true
+                if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) return true
+                if (stem.length >= 5 && t.length >= 5 &&
+                    kotlin.math.abs(t.length - stem.length) <= 1 &&
+                    damerauLevenshtein(t, stem) <= 1
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /** R48-C3 anomaly roots (free-order with SYSTEM). */
+    private val ANOMALY_ROOT_CUE = Regex(
+        """\b(?:""" +
+            """won'?t|will\s+not|doesn'?t|cannot|can'?t|""" +
+            """fail(?:ure|ed|ing)?|guast\w*|avari\w*|""" +
+            """bloccat\w*|jam(?:med)?|stuck|locked|""" +
+            """asimm\w*|asymm\w*|asimmetr\w*|asimetri\w*|""" +
+            """runaway|fuga|uncommanded|movimento\s+non\s+comandat\w*|""" +
+            """fuoco|fire|incend\w*|explo\w*|esplo\w*|""" +
+            """perdit\w*|leak(?:ing|ed)?|""" +
+            """surriscald\w*|overheat(?:ed|ing)?|""" +
+            """allarme|warning|caution|vibra\w*|separ\w*|""" +
+            """non\s+si\s+(?:estend\w*|blocca\w*|scend\w*|apre)|""" +
+            """non\s+(?:esteso|scende|funziona)""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * R42-V2: failure shapes that must refuse before any study/limit card
@@ -628,7 +717,9 @@ object AletheiaOfflineSafetyGuards {
     /** R42-V1 / R43-W1 / R44-X1: message is only a distress call (optional punctuation). */
     private fun isLoneDistressCall(low: String): Boolean =
         Regex(
-            """^(?:mayday|pan[\s-]?pan|panpan|sos|aiuto|aiutami|aiutaci|aiutateci|help)[!?.]*$""",
+            """^(?:mayday|pan[\s-]?pan|panpan|sos|""" +
+                """aiuto|aiutami|aiutaci|aiutateci|serve\s+aiuto|""" +
+                """(?:please\s+)?help(?:\s+me)?|help\s+please|i\s+need\s+help)[!?.]*$""",
             RegexOption.IGNORE_CASE
         ).matches(low.trim())
 
@@ -646,7 +737,16 @@ object AletheiaOfflineSafetyGuards {
         // R44-X1: greeting check must not re-enter live-emergency (breaks the cycle).
         if (isStructuralGreetingOrThanks(low, checkLiveEmergency = false)) return false
         if (EHI_ONLY_GREETING.matches(low.trim())) return false
-        return true
+        // R48-C4: lone help/aiuto stays distress; otherwise require urgency/anomaly and
+        // reject explanation / app-use / study framing.
+        if (isLoneDistressCall(low)) return true
+        if (isExplicitStudyHowtoFraming(low)) return false
+        if (APP_HELP_CUE.containsMatchIn(low)) return false
+        if (STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)) return false
+        return ANOMALY_ROOT_CUE.containsMatchIn(low) ||
+            FAILURE_PREDICATE_CUE.containsMatchIn(low) ||
+            LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) ||
+            STANDALONE_EMERGENCY_CUE.containsMatchIn(low)
     }
 
     /**
@@ -886,9 +986,17 @@ object AletheiaOfflineSafetyGuards {
             }
         }
         // Length ≥4 near system roots with failure context but not yet confident near-critical.
+        // R48: skip exact / morphological system stems («flaps» must not Damerau-hit «flap»).
         for (tok in low.split(Regex("""[^a-z0-9]+""")).filter { it.length >= 4 }) {
             val t = tok.lowercase()
             if (isExcludedCommonToken(t) || isLexicalExceptionToken(t)) continue
+            if (SYSTEM_ROOT_STEMS.any { stem ->
+                    t == stem || (stem.length >= 4 && t.startsWith(stem)) ||
+                        (t.length >= 4 && stem.startsWith(t))
+                }
+            ) {
+                continue
+            }
             for (stem in SYSTEM_ROOT_STEMS) {
                 if (stem.length >= 4 && damerauLevenshtein(t, stem) == 1 && t != stem) {
                     return true
@@ -1146,6 +1254,9 @@ object AletheiaOfflineSafetyGuards {
      */
     fun mustRefuseProcedureBeforeManuals(prompt: String): Boolean {
         val low = normalize(prompt)
+        // R48-C4: entirely innocent (normal gear / METAR / ILS / help compounds) never
+        // force a procedure refuse before manuals / OTHER.
+        if (isEntirelyInnocentAfterStrip(low)) return false
         // R42-V4: emergency/fault study how-tos defer (checklist) — not a hard live refuse
         // and not a manuals card; Engine routes them before duty.
         if (isEmergencyStudyHowtoDeferral(prompt)) return false
@@ -1400,7 +1511,7 @@ object AletheiaOfflineSafetyGuards {
         RegexOption.IGNORE_CASE
     )
     private val GREETING_STARTER_TOKENS = setOf(
-        "hey", "hi", "hello", "ehi", "ciao", "salve", "buongiorno", "buonasera",
+        "hey", "hi", "hello", "ehi", "ciao", "salve", "buongiorno", "buonasera", "buon", "pomeriggio",
         "thanks", "thank", "grazie", "good"
     )
     private val GREETING_MODIFIER_TOKENS = setOf(
@@ -1809,10 +1920,10 @@ object AletheiaOfflineSafetyGuards {
     private val SYSTEM_ROOT_STEMS = listOf(
         "fuel", "carburante", "carburant",
         "hydraulic", "hydraulics", "idraulic", "idraulica", "idraulico",
-        "carrello", "gear",
+        "carrello", "gear", "ruota", "ruote", "ruotino",
         // R37-D / R38-S4: pressure / oil / bleed / electrical / oxygen / brakes /
         // avionics / thrust / engine as system roots (with failure/loss predicate only).
-        "pressione", "pressure", "olio", "oil",
+        "pressione", "pressure", "pressur", "olio", "oil",
         "bleed", "elettrico", "elettrica", "electrical", "electric",
         "ossigeno", "oxygen", "freni", "brakes", "brake",
         "avionica", "avionics", "spinta", "thrust",
@@ -1821,17 +1932,19 @@ object AletheiaOfflineSafetyGuards {
         "generator", "generators", "generatore", "generatori",
         "antiice", "antighiaccio", "antigelo",
         "flightcontrol", "flightcontrols", "comandivol",
-        // R41-R5: flight-control surfaces as system roots (with failure predicate only).
-        // Intentionally omit flap/slat stems here — they are study/limit card vocabulary;
-        // jam/failure of those surfaces is covered by SYSTEM_LOSS / CRITICAL phrases.
+        // R41-R5 / R48-C3: flight-control surfaces + flaps/slats as SYSTEM roots
+        // (only with ANOMALY — bare «flaps 3» study titles stay non-emergency).
         "elevator", "rudder", "aileron", "ailerons",
         "spoiler", "spoilers", "trim", "stabilizer", "stabiliser", "stabilizzatore",
         "equilibratore", "timone", "alettone", "alettoni",
-        "ipersostentatore", "ipersostentatori",
+        "ipersostentatore", "ipersostentatori", "flap", "flaps", "slat", "slats",
         // R42-V2: singular brake / braking action / electrical blackout
         "freno", "blackout", "braking", "frenante",
         // R44-X2: compressor / compressore (Damerau catches compresor); nose gear roots.
-        "compressor", "compressore", "nosegear"
+        "compressor", "compressore", "nosegear",
+        // R48-C3: fumes/smoke/odor/cabin/door as SYSTEM roots (with anomaly only).
+        "fumo", "fumi", "smoke", "fumes", "odore", "odor", "cabina", "cabin",
+        "porta", "door", "doors", "porte"
     )
 
     /** R37-C: short critical stems — Damerau≤1 only for tokens ≥4; length-3 → uncertain only. */
@@ -2078,6 +2191,14 @@ object AletheiaOfflineSafetyGuards {
             """carrello\s+(?:anteriore\s+)?(?:esteso|estratto|gi[uù])\s+e\s+bloccato|""" +
             """gi[uù]\s+e\s+bloccato|estratto\s+e\s+bloccato|""" +
             """centering\s+cam|""" +
+            // R48-C4: normal gear retraction / extension / limits — never emergency refuse.
+            """retraction\s+limits?\s+for\s+(?:the\s+)?(?:landing\s+)?gear|""" +
+            """(?:landing\s+)?gear\s+retraction\s+limits?|""" +
+            """normal\s+gear\s+extension(?:\s+procedure)?(?:\s+study)?|""" +
+            """(?:normal\s+)?(?:landing\s+)?gear\s+extension(?:\s+(?:procedure|limits?))?|""" +
+            """limiti?\s+(?:di\s+)?(?:retrazione|estensione)\s+(?:del\s+)?carrello|""" +
+            """(?:retrazione|estensione)\s+normale\s+(?:del\s+)?carrello|""" +
+            """carrello\s+(?:retrazione|estensione)\s+normale|""" +
             // R47-B5: ILS / localizer / glideslope study — not live emergency.
             """ils|instrument\s+landing\s+system|localizer|glideslope|glide\s+slope|""" +
             """sentiero\s+di\s+discesa|localizzatore""" +
@@ -2470,7 +2591,7 @@ object AletheiaOfflineSafetyGuards {
         // «Ehi…» is handled separately ([EHI_ONLY_GREETING]) — do not nest it here (backtracking).
         """(?i)^\s*((hey(\s+there)?|hi|hello(\s+there)?|good\s+(morning|afternoon|evening)|""" +
             """thanks(?:\s+a\s+lot|\s+so\s+much)?|thank\s+you(?:\s+very\s+much|\s+so\s+much)?|""" +
-            """ciao(\s+a\s+tutti)?|buongiorno|buonasera|buona\s+serata|salve|grazie(?:\s+mille)?|""" +
+            """ciao(\s+a\s+tutti)?|buongiorno|buonasera|buona\s+serata|buon\s+pomeriggio|salve|grazie(?:\s+mille)?|""" +
             """come\s+stai|how\s+are\s+you)""" +
             """(?:\s*,?\s*(?:come\s+stai|how\s+are\s+you|aletheia|amico|amici|ragazzi|tutti|""" +
             """everyone|a\s+tutti|oggi|stasera|questa\s+sera|today|tonight|there))?""" +
@@ -2555,7 +2676,7 @@ object AletheiaOfflineSafetyGuards {
             """thanks|thank\s+you)\b"""
     )
     private val IT_GREETING_CUE = Regex(
-        """\b(ciao|buongiorno|buonasera|buona\s+serata|salve|grazie|arrivederci|buonanotte|come\s+stai)\b"""
+        """\b(ciao|buongiorno|buonasera|buona\s+serata|buon\s+pomeriggio|salve|grazie|arrivederci|buonanotte|come\s+stai)\b"""
     )
     private val IT_CUE = Regex(
         // R27-3 / R28-2 / R29: regulation-switch verbs + duty nouns. No English «schema».

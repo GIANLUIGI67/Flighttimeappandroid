@@ -26,7 +26,7 @@ object AletheiaCommonLexicon {
      */
     val CLOSED_ALLOWLIST_TOKENS: Set<String> = setOf(
         // Greetings / soft social
-        "buongiorno", "buonasera", "buonanotte", "salve", "ciao", "saluti",
+        "buongiorno", "buonasera", "buonanotte", "buon", "pomeriggio", "salve", "ciao", "saluti",
         "hi", "hey", "hello", "ehi", "morning", "afternoon", "evening",
         "grazie", "thanks", "thank", "thx", "prego", "mille", "tante", "much", "lot",
         "scusa", "scusi", "scusami", "sorry", "excuse", "eccomi", "cortesia",
@@ -58,6 +58,13 @@ object AletheiaCommonLexicon {
     /** Multi-word leftovers matched as a whole residue / soft-aside phrase. */
     val CLOSED_ALLOWLIST_PHRASES: List<Regex> = listOf(
         Regex("""^good\s+(?:morning|afternoon|evening)$"""),
+        // R48-C6: Italian afternoon greeting (declared; FIXED_SOCIAL).
+        Regex("""^buon\s+pomeriggio(?:\s+a\s+tutti)?\??$"""),
+        // R48-C5: polite openers with optional trailing ? (declared; parse-gate only).
+        Regex("""^(?:hi|hey|hello|ciao|salve|buongiorno|buonasera)\??$"""),
+        Regex("""^(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?\??$"""),
+        Regex("""^per\s+favore(?:\s+calcola)?\??$"""),
+        Regex("""^calcola(?:\s+per\s+favore)?\??$"""),
         Regex("""^ok\s+un\s+attimo$"""),
         Regex("""^va\s+bene$"""),
         Regex("""^per\s+favore$"""),

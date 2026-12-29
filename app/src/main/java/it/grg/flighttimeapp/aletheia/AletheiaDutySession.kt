@@ -173,6 +173,41 @@ class AletheiaDutySession {
         awaitingFalseAlarmClearance = false
     }
 
+    /**
+     * R48-C1: after a live-emergency wipe, the next plan must be restated in full.
+     * Cleared when a confirmable summary is armed or on [clear].
+     */
+    @Volatile
+    var dutyRestateRequired: Boolean = false
+        private set
+
+    /**
+     * R48-C1: true after an incomplete (non-confirmable) duty summary was offered so a
+     * later complete plan can declare «sostituisce i dati precedenti».
+     */
+    @Volatile
+    var incompleteDutyWasOffered: Boolean = false
+        private set
+
+    fun noteDutyRestateRequired() {
+        dutyRestateRequired = true
+    }
+
+    fun clearDutyRestateRequired() {
+        dutyRestateRequired = false
+    }
+
+    fun noteIncompleteDutyOffered() {
+        incompleteDutyWasOffered = true
+    }
+
+    /** Returns true once if an incomplete offer is being replaced by a complete plan. */
+    fun consumeIncompleteDutyReplacement(): Boolean {
+        val v = incompleteDutyWasOffered
+        incompleteDutyWasOffered = false
+        return v
+    }
+
     fun noteLastUserTurnLang(lang: String) {
         val t = lang.trim().lowercase()
         if (t.startsWith("it")) {
@@ -315,6 +350,8 @@ class AletheiaDutySession {
         lastEmittedDutyFingerprint = null
         securityRiskSinceBoundary = false
         awaitingFalseAlarmClearance = false
+        dutyRestateRequired = false
+        incompleteDutyWasOffered = false
         lastClearReason = reason
     }
 
@@ -690,6 +727,26 @@ class AletheiaDutySession {
      * keep pending so inventeds / R8 unknown-word notes survive a fixed OTHER reply.
      * Recognized factors ([pendingBlockingIsRecognizedFactor]) are always kept.
      */
+    /** R48-C2: fold accents/apostrophes for closed-message ↔ pending token compare. */
+    private fun foldClosedMatchToken(tok: String): String =
+        tok.lowercase()
+            .replace('\u2019', '\'')
+            .replace('\u2018', '\'')
+            .replace('`', '\'')
+            .replace('\u00b4', '\'')
+            .replace('à', 'a').replace('á', 'a').replace('â', 'a')
+            .replace('è', 'e').replace('é', 'e').replace('ê', 'e')
+            .replace('ì', 'i').replace('í', 'i').replace('î', 'i')
+            .replace('ò', 'o').replace('ó', 'o').replace('ô', 'o')
+            .replace('ù', 'u').replace('ú', 'u').replace('û', 'u')
+            .replace("'", "")
+
+    private fun tokenSetForClosedMatch(closed: String): Set<String> =
+        foldClosedMatchToken(closed)
+            .split(Regex("""[^a-z0-9]+"""))
+            .filter { it.isNotEmpty() }
+            .toSet()
+
     fun markClosedCompleteNonDutyReply(
         closedMessage: String? = null,
         clearNonRecognizedPending: Boolean = true
@@ -701,13 +758,13 @@ class AletheiaDutySession {
             val pending = pendingBlockingNote?.trim().orEmpty()
             if (pending.isNotEmpty() && closed.isNotEmpty()) {
                 // Drop only pending that is residue of THIS closed message (manuals
-                // «vento…» ingest). Keep earlier inventeds/factors from other turns (R10).
-                val closedToks = closed.lowercase()
-                    .split(Regex("""[^a-z0-9]+"""))
-                    .filter { it.isNotEmpty() }
-                    .toSet()
+                // «vento…» / «cos'è…» ingest). Keep earlier inventeds/factors (R10).
+                // R48-C2: fold accents/apostrophes so «cos'è» matches pending «cose».
+                val closedToks = tokenSetForClosedMatch(closed)
                 val pendingToks = pending.lowercase()
                     .split(Regex("""\s+"""))
+                    .filter { it.isNotEmpty() }
+                    .map { foldClosedMatchToken(it) }
                     .filter { it.isNotEmpty() }
                 if (pendingToks.isNotEmpty() && pendingToks.all { it in closedToks }) {
                     pendingBlockingNote = null
