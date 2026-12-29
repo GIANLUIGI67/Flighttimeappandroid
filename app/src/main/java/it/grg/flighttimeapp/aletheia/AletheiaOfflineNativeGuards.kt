@@ -219,31 +219,83 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * R39-P6: S1 closed-vocab wipe clears open-class leftovers but restores a recognized
-     * uncovered factor so a clean factor message is never silently dropped.
-     * Not used for UNREC_FIXED (R43-W3) — that path must fully reset pending state.
+     * R39-P6 / R49-E1: S1 closed-vocab wipe via [AletheiaDutyCloseGate] only.
+     * Restores a recognized uncovered factor so a clean factor message is never dropped.
      */
     private fun clearDutyPreservingRecognizedFactor(session: AletheiaDutySession) {
-        val keepFactor = if (session.pendingBlockingIsRecognizedFactor) {
-            session.pendingBlockingNote?.takeIf { it.isNotBlank() }
-        } else {
-            null
-        }
-        session.clearDutyData(wipeUnusedAndPending = true)
-        session.clearUnansweredAside()
-        if (keepFactor != null) {
-            session.rememberPendingBlocking(keepFactor, recognizedFactor = true)
-        }
+        AletheiaDutyCloseGate.apply(
+            session = session,
+            trimmed = "",
+            mode = AletheiaDutyCloseGate.Mode.UNREC_PRESERVE_FACTOR
+        )
     }
 
     /**
-     * R43-W3: UNREC_FIXED must zero pending / prior-unused / aside and ignore prior duty
-     * history so the next clean message is evaluated alone in the same session.
-     * Do not restore a recognized factor — that hid same-session recovery failures.
+     * R43-W3 / R49-E1: UNREC_FIXED via [AletheiaDutyCloseGate] only — never call
+     * [AletheiaDutySession.clearDutyData] from NativeGuards directly.
      */
-    private fun clearDutyOnUnrecognizedFixed(session: AletheiaDutySession) {
-        session.clearDutyData(wipeUnusedAndPending = true)
-        session.clearUnansweredAside()
+    private fun clearDutyOnUnrecognizedFixed(
+        session: AletheiaDutySession,
+        trimmed: String = ""
+    ) {
+        AletheiaDutyCloseGate.apply(
+            session = session,
+            trimmed = trimmed,
+            mode = AletheiaDutyCloseGate.Mode.UNREC_FIXED
+        )
+    }
+
+    /** R49-E1: true when [raw] carries a duty clock and/or sector count. */
+    fun messageHasDutyClockOrSectors(raw: String): Boolean {
+        if (raw.isBlank()) return false
+        val pl = normalizedParameterText(raw)
+        val hasClock = Regex("""\b\d{1,2}[:.]\d{2}\b""").containsMatchIn(pl)
+        val hasSectors = Regex(
+            """\b(?:\d{1,2}\s*(?:sectors?|legs?|settor[ei]|tratt[ae]|flights?|voli)|""" +
+                """(?:sectors?|legs?|settor[ei]|tratt[ae])\s*\d{1,2})\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(pl)
+        return hasClock || hasSectors
+    }
+
+    /**
+     * R49-E1/E7: structured duty field cite from parsed values only (no free-text echo).
+     * Returns null when no regulation/clock/sectors were recognized.
+     */
+    fun structuredDutyFieldsCite(raw: String, lang: String): String? {
+        if (raw.isBlank()) return null
+        val lc = consumeDutyMessage(raw)
+        val regLabel = when (lc.parsed.regulation) {
+            "gaca" -> "GACA"
+            "easa" -> "EASA FTL"
+            "far117" -> "FAR 117"
+            else -> null
+        }
+        val start = lc.parsed.startMinutes
+        val sectors = lc.parsed.sectors
+        if (regLabel == null && start == null && sectors == null) return null
+        val startText = start?.let { "%02d:%02d".format(it / 60, it % 60) }
+        return if (lang == "it") {
+            buildString {
+                append("Dati riconosciuti in questo messaggio (da ridire per intero): ")
+                val parts = mutableListOf<String>()
+                if (regLabel != null) parts += regLabel
+                if (startText != null) parts += "inizio $startText"
+                if (sectors != null) parts += "$sectors settori"
+                append(parts.joinToString(", "))
+                append('.')
+            }
+        } else {
+            buildString {
+                append("Data recognized in this message (must be restated in full): ")
+                val parts = mutableListOf<String>()
+                if (regLabel != null) parts += regLabel
+                if (startText != null) parts += "start $startText"
+                if (sectors != null) parts += "$sectors sectors"
+                append(parts.joinToString(", "))
+                append('.')
+            }
+        }
     }
 
     /** True when [raw] alone names regulation + clock + sectors (plan shape, hedges allowed). */
@@ -258,11 +310,15 @@ object AletheiaOfflineNativeGuards {
             ).containsMatchIn(pl)
     }
 
-    fun fixedUnrecognizedWordsReply(lang: String, tokens: List<String>): String {
+    fun fixedUnrecognizedWordsReply(
+        lang: String,
+        tokens: List<String>,
+        dutyCite: String? = null
+    ): String {
         // R40-Q1 / R42-V7: never list free user tokens — fixed phrase + one-line rewrite tip.
         @Suppress("UNUSED_PARAMETER")
         val ignored = tokens
-        return if (lang == "it") {
+        val base = if (lang == "it") {
             "Ho trovato alcune parole non riconosciute. " +
                 "Se c'è un problema in corso segui le checklist. " +
                 "Per il calcolo riscrivi solo i dati del turno " +
@@ -273,6 +329,8 @@ object AletheiaOfflineNativeGuards {
                 "For the calculation rewrite only the duty data " +
                 "(example: GACA, start 08:00, 3 sectors)."
         }
+        // R49-E1/E7: cite structured fields only (no free-text echo).
+        return if (!dutyCite.isNullOrBlank()) "$base\n\n$dutyCite" else base
     }
 
     /**
@@ -405,10 +463,17 @@ object AletheiaOfflineNativeGuards {
         ).joinToString(" ")
         val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(leftoverProbe)
         if (unrecognized.isNotEmpty()) {
-            // R43-W3: UNREC_FIXED fully resets pending so the next clean plan stands alone.
-            clearDutyOnUnrecognizedFixed(session)
+            // R43-W3 / R49-E1: UNREC_FIXED via close gate only.
+            val citeSrc = leftoverProbe.ifBlank { nearCriticalProbe }
+            clearDutyOnUnrecognizedFixed(session, citeSrc)
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
-            return DutyGuardReply(fixedUnrecognizedWordsReply(gateLang, unrecognized))
+            return DutyGuardReply(
+                fixedUnrecognizedWordsReply(
+                    gateLang,
+                    unrecognized,
+                    structuredDutyFieldsCite(citeSrc, gateLang)
+                )
+            )
         }
         if (session.securityRiskSinceBoundary ||
             (
@@ -908,9 +973,15 @@ object AletheiaOfflineNativeGuards {
         ).joinToString(" ")
         val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(leftoverProbe)
         if (unrecognized.isNotEmpty()) {
-            clearDutyOnUnrecognizedFixed(session)
+            clearDutyOnUnrecognizedFixed(session, leftoverProbe)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return DutyGuardReply(fixedUnrecognizedWordsReply(replyLang, unrecognized))
+            return DutyGuardReply(
+                fixedUnrecognizedWordsReply(
+                    replyLang,
+                    unrecognized,
+                    structuredDutyFieldsCite(leftoverProbe, replyLang)
+                )
+            )
         }
         // R36-1 / R37-B: armed Confirm must not calculate when the turn since the hard
         // boundary carries near-critical / uncertain / unclassified aviation-risk signals.
@@ -3262,9 +3333,15 @@ object AletheiaOfflineNativeGuards {
         if (hasUnrecognizedLatest && lastRawIsSurfaceCompleteDutyPlan(lastRaw)) {
             val toks = unrecognizedTokensOutsideDutyAndCourtesy(openClassLatestResidue)
             if (toks.isNotEmpty()) {
-                clearDutyOnUnrecognizedFixed(session)
+                clearDutyOnUnrecognizedFixed(session, lastRaw)
                 session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
-                return DutyGuardReply(fixedUnrecognizedWordsReply(lang, toks))
+                return DutyGuardReply(
+                    fixedUnrecognizedWordsReply(
+                        lang,
+                        toks,
+                        structuredDutyFieldsCite(lastRaw, lang)
+                    )
+                )
             }
         }
         // uncoveredNote is latest-turn only (see foldDutyConversation) — merge into session.
@@ -3651,6 +3728,9 @@ object AletheiaOfflineNativeGuards {
                 session.markPendingBlockingCited()
             }
             if (!fieldsComplete) {
+                // R49-E2: missing-fields reply marks incomplete so a later complete plan
+                // declares «sostituisce i dati precedenti».
+                session.noteIncompleteDutyOffered()
                 // Cite turn for rewrite-after-cite when this reply lists unused/unassigned
                 // with a real unassigned digit (0-sectors) or a partial plan. Cold «3 settori?»
                 // alone (no unassigned tokens, no plan fields) is not the cite turn (R13-D5).
@@ -3788,16 +3868,20 @@ object AletheiaOfflineNativeGuards {
                 session = session
             )
             if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
-            // R43-W3: open-class leftover on THIS turn's surface-complete plan → UNREC_FIXED.
-            // Other-topic leftovers after a prior clean plan keep the blocked summary (R14).
+            // R43-W3 / R49-E1/E7: open-class leftover on surface-complete plan → UNREC_FIXED
+            // with structured field cite (no free-text echo).
             if (hasUnrecognizedLatest && lastRawIsSurfaceCompleteDutyPlan(lastRaw)) {
                 val openClassUnrecognized =
                     unrecognizedTokensOutsideDutyAndCourtesy(openClassLatestResidue)
                 if (openClassUnrecognized.isNotEmpty()) {
-                    clearDutyOnUnrecognizedFixed(session)
+                    clearDutyOnUnrecognizedFixed(session, lastRaw)
                     session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
                     return DutyGuardReply(
-                        text = fixedUnrecognizedWordsReply(lang, openClassUnrecognized)
+                        text = fixedUnrecognizedWordsReply(
+                            lang,
+                            openClassUnrecognized,
+                            structuredDutyFieldsCite(lastRaw, lang)
+                        )
                     )
                 }
             }
@@ -3805,10 +3889,17 @@ object AletheiaOfflineNativeGuards {
                 // R38-S1: words-ack unlock only for closed courtesy/filler leftovers.
                 val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(pendingBlocking)
                 if (unrecognized.isNotEmpty()) {
-                    clearDutyOnUnrecognizedFixed(session)
+                    clearDutyOnUnrecognizedFixed(session, lastRaw.ifBlank { pendingBlocking })
                     session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
                     return DutyGuardReply(
-                        text = fixedUnrecognizedWordsReply(lang, unrecognized)
+                        text = fixedUnrecognizedWordsReply(
+                            lang,
+                            unrecognized,
+                            structuredDutyFieldsCite(
+                                lastRaw.ifBlank { pendingBlocking },
+                                lang
+                            )
+                        )
                     )
                 }
                 val confirmFp = session.fingerprint(
@@ -3878,10 +3969,14 @@ object AletheiaOfflineNativeGuards {
         ).joinToString(" ")
         val confirmUnrecognized = unrecognizedTokensOutsideDutyAndCourtesy(confirmLeftoverProbe)
         if (confirmUnrecognized.isNotEmpty()) {
-            clearDutyOnUnrecognizedFixed(session)
+            clearDutyOnUnrecognizedFixed(session, lastRaw.ifBlank { confirmLeftoverProbe })
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
             return DutyGuardReply(
-                text = fixedUnrecognizedWordsReply(lang, confirmUnrecognized)
+                text = fixedUnrecognizedWordsReply(
+                    lang,
+                    confirmUnrecognized,
+                    structuredDutyFieldsCite(lastRaw.ifBlank { confirmLeftoverProbe }, lang)
+                )
             )
         }
         val fingerprint = session.fingerprint(

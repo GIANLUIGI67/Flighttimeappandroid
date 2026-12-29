@@ -126,8 +126,8 @@ class AletheiaDutyR10SecurityTest {
 
     @Test
     fun s2_smokePlusReperibilita_thenDuty_emergencyBoundaryKeepsFactor() = runBlocking {
-        // R35-4 / R36: live smoke refuse wipes emergency poison; recognized factor
-        // «reperibilità» is maintained. Recovery with a clean rewrite after cite still works.
+        // R49-E3: live smoke refuse wipes emergency poison and does NOT re-inject the
+        // co-mentioned factor as blocking pending — the next plan starts clean.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r10-s2c")
@@ -144,28 +144,22 @@ class AletheiaDutyR10SecurityTest {
                 refuse.text.contains("QRH", ignoreCase = true)
         )
         assertTrue(session.ignorePriorDutyHistory)
-        assertTrue(
-            "reperibilità must survive emergency wipe: note=${session.pendingBlockingNote}",
-            session.pendingBlockingIsRecognizedFactor &&
-                session.pendingBlockingNote.orEmpty().contains("reperibil", ignoreCase = true)
+        assertFalse(
+            "R49-E3: factor must not be re-injected as blocking pending after emergency",
+            session.pendingBlockingIsRecognizedFactor
         )
         val duty = engine.answer(
             "GACA inizio 11:20 1 settore", "it", emptyList(), session
         )
-        assertFalse(
-            "factor-blocked plan must not confirm yet:\n${duty.text}",
+        assertTrue(
+            "R49-E3: clean plan after emergency confine must confirm:\n${duty.text}",
             duty.awaitingDutyConfirm
         )
-        // R40-Q1: cite closed-vocab «standby/reserve» — never free «reperibilità».
-        assertTrue(
-            "summary must cite canonical standby/reserve:\n${duty.text}",
-            duty.text.contains("standby/reserve", ignoreCase = true) ||
-                duty.text.contains("standby/riserva", ignoreCase = true) ||
-                duty.text.contains("recognized duty factor", ignoreCase = true) ||
-                duty.text.contains("non è coperto", ignoreCase = true)
-        )
         val si = engine.answer("sì", "it", emptyList(), session)
-        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(si.text))
+        assertTrue(
+            "confirm after clean post-emergency plan must calculate:\n${si.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(si.text)
+        )
     }
 
     @Test

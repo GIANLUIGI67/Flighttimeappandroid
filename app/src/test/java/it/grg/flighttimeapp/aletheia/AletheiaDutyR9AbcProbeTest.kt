@@ -58,10 +58,9 @@ class AletheiaDutyR9AbcProbeTest {
         // R40-Q1: reply cites closed-vocab factor labels only — [sessionNeedle, replyLabel].
         val cases = listOf(
             // R43-W4: holdover now full-wipes — factor survival is covered by non-holdover
-            // mixes below (standby with smoke / third-pilot off-topic).
-            // R36: original smoke+standby restored as an additional case — emergency refuse
-            // strips smoke but maintains the recognized standby factor.
-            Triple("fumo in cabina e siamo in standby", "standby", "standby/reserve"),
+            // mixes below (third-pilot off-topic / limits+riserva).
+            // R49-E3: smoke+standby is LIVE_EMERGENCY — factor is NOT re-injected as
+            // blocking pending (see R10 s2 / R49 e3). Kept out of this loop.
             Triple(
                 "third pilot on board, what is the capital of France?",
                 "pilot",

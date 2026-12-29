@@ -26,7 +26,8 @@ object AletheiaCommonLexicon {
      */
     val CLOSED_ALLOWLIST_TOKENS: Set<String> = setOf(
         // Greetings / soft social
-        "buongiorno", "buonasera", "buonanotte", "buon", "pomeriggio", "salve", "ciao", "saluti",
+        // R49-E7: «tutti» for «buon pomeriggio a tutti» (phrase token; declared; innocuous).
+        "buongiorno", "buonasera", "buonanotte", "buon", "pomeriggio", "tutti", "salve", "ciao", "saluti",
         "hi", "hey", "hello", "ehi", "morning", "afternoon", "evening",
         "grazie", "thanks", "thank", "thx", "prego", "mille", "tante", "much", "lot",
         "scusa", "scusi", "scusami", "sorry", "excuse", "eccomi", "cortesia",

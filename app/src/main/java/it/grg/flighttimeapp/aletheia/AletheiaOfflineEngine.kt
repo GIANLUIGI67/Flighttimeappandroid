@@ -76,7 +76,7 @@ class AletheiaOfflineEngine(
     }
 
 
-    /** R48-C1: every wipe/close of a replied turn goes through [closeGate] only. */
+    /** R48-C1 / R49-E1: every wipe/close goes through [AletheiaDutyCloseGate] only. */
     private enum class CloseGateMode {
         NORMAL,
         APP_OR_CARD,
@@ -90,8 +90,7 @@ class AletheiaOfflineEngine(
     }
 
     /**
-     * R48-C1 single close gate. Sole production caller of [AletheiaDutySession.clearDutyData]
-     * and [AletheiaDutySession.markClosedCompleteNonDutyReply] in this class.
+     * R49-E1 facade → [AletheiaDutyCloseGate] (sole wipe/close in production).
      * @return optional refuse suffix (restate notice) for live emergency.
      */
     private fun closeGate(
@@ -101,121 +100,24 @@ class AletheiaOfflineEngine(
         clearNonRecognizedPending: Boolean = true,
         rememberPriorUnused: (() -> Unit)? = null
     ): String? {
-        fun letterInventedConsonantRatio(tok: String): Double {
-            val letters = tok.lowercase().filter { it.isLetter() }
-            if (letters.isEmpty()) return 0.0
-            val vowels = letters.count { it in "aeiouàèéìòù" }
-            val consonants = letters.length - vowels
-            return if (vowels == 0) 99.0 else consonants.toDouble() / vowels.toDouble()
+        val gateMode = when (mode) {
+            CloseGateMode.NORMAL -> AletheiaDutyCloseGate.Mode.NORMAL
+            CloseGateMode.APP_OR_CARD -> AletheiaDutyCloseGate.Mode.APP_OR_CARD
+            CloseGateMode.SOCIAL_SOFT -> AletheiaDutyCloseGate.Mode.SOCIAL_SOFT
+            CloseGateMode.FACTOR_PARKED -> AletheiaDutyCloseGate.Mode.FACTOR_PARKED
+            CloseGateMode.LIVE_EMERGENCY -> AletheiaDutyCloseGate.Mode.LIVE_EMERGENCY
+            CloseGateMode.UNCERTAIN -> AletheiaDutyCloseGate.Mode.UNCERTAIN
+            CloseGateMode.HOLDOVER -> AletheiaDutyCloseGate.Mode.HOLDOVER
+            CloseGateMode.FALSE_ALARM -> AletheiaDutyCloseGate.Mode.FALSE_ALARM
+            CloseGateMode.FAIL_CLOSED -> AletheiaDutyCloseGate.Mode.FAIL_CLOSED
         }
-        when (mode) {
-            CloseGateMode.LIVE_EMERGENCY,
-            CloseGateMode.UNCERTAIN,
-            CloseGateMode.HOLDOVER,
-            CloseGateMode.FALSE_ALARM,
-            CloseGateMode.FAIL_CLOSED -> {
-                val surviving = if (mode == CloseGateMode.LIVE_EMERGENCY) {
-                    AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
-                } else {
-                    null
-                }
-                session.clearDutyData(wipeUnusedAndPending = true)
-                session.clearUnansweredAside()
-                if (surviving != null) {
-                    session.rememberPendingBlocking(surviving, recognizedFactor = true)
-                }
-                if (mode == CloseGateMode.LIVE_EMERGENCY ||
-                    mode == CloseGateMode.HOLDOVER ||
-                    mode == CloseGateMode.FAIL_CLOSED
-                ) {
-                    session.markAwaitingFalseAlarmClearance()
-                }
-                if (mode == CloseGateMode.FALSE_ALARM) {
-                    session.clearSecurityRiskSinceBoundary()
-                    session.clearAwaitingFalseAlarmClearance()
-                }
-                if (mode != CloseGateMode.FALSE_ALARM) {
-                    session.markClosedCompleteNonDutyReply(
-                        trimmed,
-                        clearNonRecognizedPending = true
-                    )
-                }
-                if (mode == CloseGateMode.LIVE_EMERGENCY) {
-                    session.noteDutyRestateRequired()
-                    return "RESTATE"
-                }
-                return null
-            }
-            CloseGateMode.FACTOR_PARKED -> {
-                session.markClosedCompleteNonDutyReply(
-                    trimmed,
-                    clearNonRecognizedPending = clearNonRecognizedPending
-                )
-                return null
-            }
-            CloseGateMode.NORMAL,
-            CloseGateMode.APP_OR_CARD,
-            CloseGateMode.SOCIAL_SOFT -> {
-                val appOrCard = mode == CloseGateMode.APP_OR_CARD
-                val softSocial = mode == CloseGateMode.SOCIAL_SOFT
-                val mustKeep = if (appOrCard) {
-                    // R48-C2: close unless duty clock / sectors / regulation / factor.
-                    // Opaque inventeds (zxq9339wy) still keep — never silent-drop (R10).
-                    AletheiaOfflineNativeGuards.hasDutyPlanAnchorsForAppOrCardClose(trimmed) ||
-                        AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
-                } else {
-                    AletheiaOfflineNativeGuards.messageMustRemainPendingAfterNonDutyReply(trimmed)
-                }
-                // Always keep letter+digit opaque inventeds; never park ordinary ≥8 app words.
-                val opaque = AletheiaOfflineNativeGuards.opaqueInventedOpenClassTokens(trimmed)
-                val allToks = AletheiaOfflineNativeGuards
-                    .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
-                val soft = when {
-                    softSocial -> allToks.filter { it.length >= 6 }
-                    // R48-C2 / R11: park only high-ratio gibberish (≥8, ratio≥2); never
-                    // ordinary APP words («crediti», «giornalieri», «calcolatore»).
-                    appOrCard -> allToks.filter { tok ->
-                        tok.length >= 8 && letterInventedConsonantRatio(tok) >= 2.0
-                    }
-                    else -> emptyList()
-                }
-                val inventeds = (opaque + soft).distinct()
-                val hasAmbiguousAbbrev = Regex(
-                    """\b(?:dh|res|rst|wcl)\b""",
-                    RegexOption.IGNORE_CASE
-                ).containsMatchIn(trimmed)
-                // R11-T2: bare dh/res/rst/wcl inside APP_USE → cite whole message (priorUnused).
-                val citeBareAbbrev = appOrCard && hasAmbiguousAbbrev
-                val factor = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
-                val keepCite = mustKeep || inventeds.isNotEmpty() || citeBareAbbrev
-                if (keepCite) {
-                    if (factor) {
-                        val isolated = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
-                            ?: trimmed.trim().take(120)
-                        session.rememberPendingBlocking(isolated, recognizedFactor = true)
-                    } else if (inventeds.isNotEmpty() && !session.pendingBlockingIsRecognizedFactor) {
-                        val note = inventeds.joinToString(" ")
-                        if (note.isNotBlank()) {
-                            session.rememberPendingBlocking(note, recognizedFactor = false)
-                        }
-                    }
-                    rememberPriorUnused?.invoke()
-                    session.clearUnansweredAside()
-                    if (session.pendingBlockingIsRecognizedFactor && !clearNonRecognizedPending) {
-                        session.markClosedCompleteNonDutyReply(
-                            trimmed,
-                            clearNonRecognizedPending = false
-                        )
-                    }
-                    return null
-                }
-                session.markClosedCompleteNonDutyReply(
-                    trimmed,
-                    clearNonRecognizedPending = clearNonRecognizedPending
-                )
-                return null
-            }
-        }
+        return AletheiaDutyCloseGate.apply(
+            session = session,
+            trimmed = trimmed,
+            mode = gateMode,
+            clearNonRecognizedPending = clearNonRecognizedPending,
+            rememberPriorUnused = rememberPriorUnused
+        )
     }
 
     private suspend fun answerInternal(
@@ -556,7 +458,9 @@ class AletheiaOfflineEngine(
             return closeAfterNonEmergencyRefuse(safetyHit!!.text)
         }
         // 4) FTL-shaped incomplete → ask for fields (duty data — not a closed non-duty reply).
+        // R49-E2: mark incomplete offered so a later complete plan declares replacement.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE) {
+            session.noteIncompleteDutyOffered()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
         }
@@ -581,6 +485,34 @@ class AletheiaOfflineEngine(
         if (!clearlyNonOperationalAsk) {
             val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
             val pendingFromIngest = !session.pendingBlockingNote.isNullOrBlank()
+            val openClass = AletheiaOfflineNativeGuards
+                .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
+            // R49-E7: unknown open-class + duty PLAN shape → UNREC_FIXED (cite fields).
+            // Recognized factor alone (no clock/sectors/regulation) stays FACTOR_PARKED.
+            val hasPlanShape =
+                AletheiaOfflineNativeGuards.messageHasDutyClockOrSectors(trimmed) ||
+                    Regex(
+                        """\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl)\b""",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(trimmed)
+            if (openClass.isNotEmpty() && hasPlanShape) {
+                AletheiaDutyCloseGate.apply(
+                    session = session,
+                    trimmed = trimmed,
+                    mode = AletheiaDutyCloseGate.Mode.UNREC_FIXED
+                )
+                session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                return fixed(
+                    AletheiaOfflineNativeGuards.fixedUnrecognizedWordsReply(
+                        promptLangEarly,
+                        openClass,
+                        AletheiaOfflineNativeGuards.structuredDutyFieldsCite(
+                            trimmed,
+                            promptLangEarly
+                        )
+                    )
+                )
+            }
             if (recognized || pendingFromIngest) {
                 rememberPriorUnusedIfNeeded()
                 if (recognized) {
@@ -622,14 +554,18 @@ class AletheiaOfflineEngine(
                 session.noteEmittedAssistant(null, dutySummaryOffer = false)
                 return fixed(cite)
             }
-            // Complete OTHER reply (no recognized factor / pending) — closed.
-            closeCompleteNonDutyReply()
+            // R49-E6: uncovered APP-like fallback closes APP_OR_CARD (not NORMAL).
+            val appLike = AletheiaOfflineSafetyGuards.looksLikeAppUseAsk(trimmed)
+            closeCompleteNonDutyReply(appOrCardComplete = appLike)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(AletheiaOfflineTexts.needsNetwork(promptLangEarly))
         }
         // Fall through: clearly non-operational → needsNetwork (closed complete reply).
+        // R49-E6: APP/scheda-style unanswered asks close APP_OR_CARD.
         safetyHit?.let { hit ->
-            closeCompleteNonDutyReply()
+            closeCompleteNonDutyReply(
+                appOrCardComplete = AletheiaOfflineSafetyGuards.looksLikeAppUseAsk(trimmed)
+            )
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(hit.text)
         }
@@ -644,14 +580,19 @@ class AletheiaOfflineEngine(
         )
 
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
-            closeCompleteNonDutyReply()
+            closeCompleteNonDutyReply(
+                appOrCardComplete = AletheiaOfflineSafetyGuards.looksLikeAppUseAsk(trimmed)
+            )
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(AletheiaOfflineTexts.offDomain(promptLang))
         }
 
         // Single switch: keep download/import/files, never show GGUF text while off.
+        // R49-E6: uncovered APP asks close APP_OR_CARD; other clearly-non-op stay NORMAL.
         if (!ALETHEIA_LOCAL_MODEL_TEXT_ENABLED) {
-            closeCompleteNonDutyReply()
+            closeCompleteNonDutyReply(
+                appOrCardComplete = AletheiaOfflineSafetyGuards.looksLikeAppUseAsk(trimmed)
+            )
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(AletheiaOfflineTexts.needsNetwork(promptLang))
         }
