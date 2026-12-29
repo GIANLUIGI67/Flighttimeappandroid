@@ -9,6 +9,9 @@ import org.junit.Test
  * phrases will not pass first-shot — that is expected. Measure instead:
  * (a) typical courtesy phrases that ARE on the closed allowlist ≥90% immediate or one tap;
  * (b) recovery after UNREC_FIXED by rewriting only duty data ≥98% (see R42SecurityTest).
+ *
+ * R44-X4: magari/forse/perhaps are intentionally excluded from this ≥90% allowlist metric
+ * (and from the allowlist itself) — R14 uncertainty when tied to a duty value must block.
  */
 class AletheiaDutyR9FrictionAfterTest {
 

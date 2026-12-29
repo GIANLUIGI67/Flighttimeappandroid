@@ -329,9 +329,10 @@ class AletheiaDutyR43SecurityTest {
 
     @Test
     fun w5_allowlist_magariForsePerhapsCanYouCalculate() {
-        assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("magari"))
-        assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("forse"))
-        assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("perhaps"))
+        // R44-X4 decision: magari/forse/perhaps stay OUT of the allowlist (R14 uncertainty).
+        assertFalse(AletheiaCommonLexicon.isClosedAllowlistToken("magari"))
+        assertFalse(AletheiaCommonLexicon.isClosedAllowlistToken("forse"))
+        assertFalse(AletheiaCommonLexicon.isClosedAllowlistToken("perhaps"))
         assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("can you calculate"))
         assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("can"))
         assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("calculate"))

@@ -398,7 +398,9 @@ class AletheiaDutySession {
         // R36-1: do not clear securityRiskSinceBoundary here — words-ack / re-arm must not
         // unlock calculation after near-critical or uncertain signals in this turn.
         phase = Phase.SUMMARY_PENDING
-        ignorePriorDutyHistory = false
+        // R44-X3: do not clear ignorePriorDutyHistory here — security refuse boundary stays
+        // until acknowledgeHistoryReuse / clear / successful calc so manuals/OTHER/study
+        // cannot re-park pre-emergency residue after an armed summary.
         lastEmittedDutyFingerprint = summary.fingerprint
         if (!summary.mixedAsideNote.isNullOrBlank()) {
             unansweredAsideNote = summary.mixedAsideNote
@@ -414,7 +416,7 @@ class AletheiaDutySession {
         wordsAckFingerprint = ackFingerprint
         wordsAckSummary = confirmSummary
         phase = Phase.WORDS_ACK_PENDING
-        ignorePriorDutyHistory = false
+        // R44-X3: keep ignorePriorDutyHistory sticky after security refuse (see [arm]).
         lastEmittedDutyFingerprint = ackFingerprint
     }
 

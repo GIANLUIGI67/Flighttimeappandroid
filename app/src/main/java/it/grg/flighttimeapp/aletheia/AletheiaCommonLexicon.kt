@@ -42,8 +42,10 @@ object AletheiaCommonLexicon {
         // R41: «ask»/«asking» excluded — Damerau 1 from critical «mask».
         "vorrei", "dimmi", "dici", "tell", "breve", "briefly",
         "simply", "semplice", "rapidamente", "quickly", "qui", "here", "there",
-        "ancora", "again", "quindi", "allora", "anyway", "perhaps", "forse",
-        "magari", "gentilmente",
+        "ancora", "again", "quindi", "allora", "anyway",
+        // R44-X4: magari/forse/perhaps stay OUT of the allowlist — R14 uncertainty when
+        // tied to a duty value must keep blocking (not courtesy strip → silent calc).
+        "gentilmente",
         // Calculator / duty friction words that are NOT hazards
         // «fare» alone is Damerau 1 from critical «fire» — only via phrase «potresti fare».
         "calcolo", "calculate", "calcola", "calcolare", "calcoli", "previsti",

@@ -46,6 +46,37 @@ class AletheiaOfflineEngine(
         // R35-6: persist conversation language across clear / rotation for Confirm replies.
         session.noteLastUserTurnLang(promptLangEarly)
 
+        // R44-X1: any throwable on the offline path → SAFETY_REFUSE + full wipe, never calc.
+        try {
+            answerInternal(
+                trimmed = trimmed,
+                locale = locale,
+                previousUserMessages = previousUserMessages,
+                session = session,
+                promptLangEarly = promptLangEarly,
+                started = started
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "offline answer failed closed", t)
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.clearUnansweredAside()
+            session.markAwaitingFalseAlarmClearance()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            fixed(
+                AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
+            )
+        }
+    }
+
+    private suspend fun answerInternal(
+        trimmed: String,
+        locale: String,
+        previousUserMessages: List<String>,
+        session: AletheiaDutySession,
+        promptLangEarly: String,
+        started: Long
+    ): AletheiaEngineReply {
+
         // Single entry rule (mirrored on iOS): any message that is not ONLY a pure confirm
         // immediately removes confirmability — except pure reject (B3) and R37-A closed
         // soft-aside allowlist (thanks / wait / short greeting / emoji only).
@@ -128,7 +159,7 @@ class AletheiaOfflineEngine(
                 trimmed,
                 promptLangEarly
             )
-            return@withContext fixed(
+            return fixed(
                 AletheiaOfflineSafetyGuards.fixedFalseAlarmReply(falseAlarmLang)
             )
         }
@@ -142,7 +173,7 @@ class AletheiaOfflineEngine(
             } else {
                 "Noted. The previous summary remains valid — you can still confirm."
             }
-            return@withContext fixed(
+            return fixed(
                 text = keepText,
                 awaitingDutyConfirm = fp != null,
                 dutySummaryFingerprint = fp
@@ -172,7 +203,7 @@ class AletheiaOfflineEngine(
             }
             // Emergency / near-critical: wipe unused+pending. Soft leftover / whole prior
             // for citation is handled inside applySecurityRefuseBoundary (R11 / R37-F).
-            return@withContext applySecurityRefuseBoundary(
+            return applySecurityRefuseBoundary(
                 aside = aside.orEmpty().ifBlank { trimmed },
                 wipeUnusedAndPending = true,
                 rememberUnusedAfterBoundary = false
@@ -191,17 +222,20 @@ class AletheiaOfflineEngine(
             session.clearDutyData(wipeUnusedAndPending = true)
             session.clearUnansweredAside()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(
+            return fixed(
                 AletheiaOfflineSafetyGuards.fixedUncertainProblemClarification(promptLangEarly)
             )
         }
 
         // Non-duty reply: remember the whole user message (R11.1) unless exempt.
         // Security refuses use [applySecurityRefuseBoundary] and must not remember unused.
-        // R43-W4: after an emergency/holdover wipe (ignorePriorDutyHistory), OTHER / needsNetwork /
-        // manuals-adjacent replies must not re-park residue that blocks the next FTL plan.
+        // R43-W4 / R44-X3: after an emergency/holdover security boundary, OTHER / needsNetwork /
+        // manuals / study must not re-park residue that blocks the next FTL plan.
+        fun afterSecurityRefuseBoundary(): Boolean =
+            session.ignorePriorDutyHistory || session.awaitingFalseAlarmClearance
+
         fun rememberPriorUnusedIfNeeded() {
-            if (session.ignorePriorDutyHistory) return
+            if (afterSecurityRefuseBoundary()) return
             if (AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)) {
                 session.rememberPriorUnusedMessage(trimmed)
             }
@@ -215,20 +249,25 @@ class AletheiaOfflineEngine(
                 AletheiaOfflineSafetyGuards.isEmergencyStudyHowtoDeferral(trimmed)
             if (!emergencyHowtoDeferral) {
                 manualsHit?.let { (text, source) ->
-                    // R43-W4: after emergency wipe, do not park manuals residue; otherwise
-                    // keep aside for online-disarm (R7.7) but never priorUnused.
-                    if (session.ignorePriorDutyHistory) {
+                    // R44-X3: after security refuse boundary, never park manuals residue.
+                    // Otherwise keep aside for online-disarm (R7.7) but never priorUnused.
+                    if (afterSecurityRefuseBoundary()) {
                         session.clearUnansweredAside()
                     } else {
                         session.rememberUnansweredAside(trimmed)
                     }
                     session.noteEmittedAssistant(null, dutySummaryOffer = false)
-                    return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+                    return AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
                 }
             }
+            // R44-X3: study deferral never leaves priorUnused/aside that blocks next FTL.
             session.clearUnansweredAside()
+            if (afterSecurityRefuseBoundary()) {
+                session.clearDutyData(wipeUnusedAndPending = true)
+                session.clearUnansweredAside()
+            }
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(
+            return fixed(
                 AletheiaOfflineSafetyGuards.fixedStudyManualsDeferral(promptLangEarly)
             )
         }
@@ -241,7 +280,7 @@ class AletheiaOfflineEngine(
             if (currentRisk && (hit.awaitingWordsAck || hit.awaitingConfirm)) {
                 // Fresh near-critical in THIS message → hard refuse + wipe.
                 if (AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)) {
-                    return@withContext applySecurityRefuseBoundary(
+                    return applySecurityRefuseBoundary(
                         aside = trimmed,
                         wipeUnusedAndPending = true,
                         rememberUnusedAfterBoundary = false
@@ -252,7 +291,7 @@ class AletheiaOfflineEngine(
                 session.clearDutyData(wipeUnusedAndPending = true)
                 session.clearUnansweredAside()
                 session.noteEmittedAssistant(null, dutySummaryOffer = false)
-                return@withContext fixed(
+                return fixed(
                     AletheiaOfflineSafetyGuards.fixedUncertainProblemClarification(promptLangEarly)
                 )
             }
@@ -265,7 +304,7 @@ class AletheiaOfflineEngine(
                 fingerprint = hit.fingerprint,
                 dutySummaryOffer = hit.awaitingConfirm || hit.awaitingWordsAck
             )
-            return@withContext fixed(
+            return fixed(
                 text = hit.text,
                 awaitingDutyConfirm = hit.awaitingConfirm,
                 dutySummaryFingerprint = hit.fingerprint
@@ -291,35 +330,41 @@ class AletheiaOfflineEngine(
             }
             session.markAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(refuse)
+            return fixed(refuse)
         }
 
-        // R25-4: greeting / thanks / app-use before pending «Ho preso nota».
+        // R25-4 / R44-X4: greeting / thanks / app-use after duty confirm, before manuals
+        // (so «yes» still confirms; «Come si usa l'app?» never opens a V1/VR card).
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL ||
             route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP
         ) {
-            rememberPriorUnusedIfNeeded()
+            if (afterSecurityRefuseBoundary()) {
+                session.clearUnansweredAside()
+            } else {
+                rememberPriorUnusedIfNeeded()
+            }
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(safetyHit!!.text)
+            return fixed(safetyHit!!.text)
         }
-        // Holdover always refuses (never a manuals card). R43-W4: full wipe so HOT/holdover
-        // refuse cannot leave residue that blocks the next clean FTL plan.
+        // Holdover always refuses (never a manuals card). R43-W4 / R44-X3: full wipe +
+        // security turn boundary so HOT/holdover cannot leave residue for the next FTL.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER) {
             session.clearDutyData(wipeUnusedAndPending = true)
             session.clearUnansweredAside()
+            session.markAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(safetyHit!!.text)
+            return fixed(safetyHit!!.text)
         }
         // Verified manuals card for study definitions (how-to already refused above).
-        // R43-W4: never priorUnused; after emergency wipe skip aside too (blocks next FTL).
+        // R44-X3: never priorUnused; after security boundary skip aside too (blocks next FTL).
         manualsHit?.let { (text, source) ->
-            if (session.ignorePriorDutyHistory) {
+            if (afterSecurityRefuseBoundary()) {
                 session.clearUnansweredAside()
             } else {
                 session.rememberUnansweredAside(trimmed)
             }
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+            return AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
         // Hard emergency-procedure / SOP-limit refuses when no study card matched.
         // R42-V3: ANY SAFETY_REFUSE (CRITICAL or LIMITS/NUMERIC_SOP) wipes all tokens.
@@ -337,7 +382,7 @@ class AletheiaOfflineEngine(
             }
             session.markAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(safetyHit!!.text)
+            return fixed(safetyHit!!.text)
         }
         // R42-V3: LIMITS / NUMERIC_SOP refuse (even without hardSituation) still wipes all
         // tokens — invented leftovers must not block the next plan. Soft CRITICAL without
@@ -352,12 +397,12 @@ class AletheiaOfflineEngine(
             }
             session.markAwaitingFalseAlarmClearance()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(safetyHit!!.text)
+            return fixed(safetyHit!!.text)
         }
         // 4) FTL-shaped incomplete → ask for fields
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE) {
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(safetyHit!!.text)
+            return fixed(safetyHit!!.text)
         }
         // 5) Clear off-topic QUESTIONS (IT → needs network / offDomain). Short gibberish and
         //    soft factor words are NOT complete other-topic answers — they pending-block (R8.1).
@@ -368,7 +413,7 @@ class AletheiaOfflineEngine(
         if (offTopicQuestion) {
             rememberPriorUnusedIfNeeded()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(safetyHit!!.text)
+            return fixed(safetyHit!!.text)
         }
         // Soft CRITICAL/LIMITS without a hard emergency (e.g. "augmented crew", "three pilots")
         // also fall through to pending rather than aircraft-ops refuse.
@@ -409,17 +454,17 @@ class AletheiaOfflineEngine(
                     "or write only \"no\"; or \"new duty\" / another clean duty."
             }
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(cite)
+            return fixed(cite)
         }
         // Fall through: clearly non-operational → needsNetwork (factors already ingested stay).
         safetyHit?.let { hit ->
             rememberPriorUnusedIfNeeded()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(hit.text)
+            return fixed(hit.text)
         }
 
         // Extension point: on-device manual page search (owned by another team).
-        manualPageSearch(trimmed)?.let { return@withContext it }
+        manualPageSearch(trimmed)?.let { return it }
 
         val promptLang = AletheiaOfflineSafetyGuards.questionLang(
             AletheiaOfflineSafetyGuards.normalize(trimmed),
@@ -430,19 +475,19 @@ class AletheiaOfflineEngine(
         if (AletheiaManuals.isClearlyOffDomainForOffline(trimmed)) {
             rememberPriorUnusedIfNeeded()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(AletheiaOfflineTexts.offDomain(promptLang))
+            return fixed(AletheiaOfflineTexts.offDomain(promptLang))
         }
 
         // Single switch: keep download/import/files, never show GGUF text while off.
         if (!ALETHEIA_LOCAL_MODEL_TEXT_ENABLED) {
             rememberPriorUnusedIfNeeded()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return@withContext fixed(AletheiaOfflineTexts.needsNetwork(promptLang))
+            return fixed(AletheiaOfflineTexts.needsNetwork(promptLang))
         }
 
         val record = store.installedModel()
             ?: installBundledModel()
-            ?: return@withContext fixed(AletheiaOfflineTexts.modelMissing(promptLang))
+            ?: return fixed(AletheiaOfflineTexts.modelMissing(promptLang))
 
         val nCtx = if (powerSave() || lowRam()) AletheiaLlamaRuntime.LOW_RAM_N_CTX else AletheiaLlamaRuntime.DEFAULT_N_CTX
         val maxTok = if (powerSave()) AletheiaLlamaRuntime.POWER_SAVE_MAX_TOKENS else AletheiaLlamaRuntime.DEFAULT_MAX_TOKENS
@@ -452,7 +497,7 @@ class AletheiaOfflineEngine(
             Log.e(TAG, "on-device model load failed", t)
             false
         }
-        if (!loaded) return@withContext fixed(AletheiaOfflineTexts.runtimeUnavailable(promptLang))
+        if (!loaded) return fixed(AletheiaOfflineTexts.runtimeUnavailable(promptLang))
         val raw = try {
             runtime.generate(
                 AletheiaOfflineTexts.chatMlPrompt(AletheiaOfflineTexts.systemPrompt(promptLang), trimmed),
@@ -460,18 +505,18 @@ class AletheiaOfflineEngine(
             )
         } catch (t: Throwable) {
             Log.e(TAG, "on-device generation failed", t)
-            return@withContext fixed(AletheiaOfflineTexts.generationFailed(promptLang))
+            return fixed(AletheiaOfflineTexts.generationFailed(promptLang))
         }
         if (AletheiaOfflineSafetyGuards.looksLikeOperationalModelOutput(raw)) {
-            return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLang))
+            return fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLang))
         }
         val cleaned = AletheiaAnswerFormatter.sanitizeLocalModelOutput(raw)
-            ?: return@withContext fixed(AletheiaOfflineTexts.unusableOutput(promptLang))
+            ?: return fixed(AletheiaOfflineTexts.unusableOutput(promptLang))
         if (AletheiaOfflineSafetyGuards.looksLikeOperationalModelOutput(cleaned)) {
-            return@withContext fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLang))
+            return fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLang))
         }
         Log.d(TAG, "on-device answer in ${System.currentTimeMillis() - started}ms verified=${record.verified}")
-        AletheiaEngineReply(
+        return AletheiaEngineReply(
             text = cleaned,
             source = AletheiaSource.OFFLINE,
             engine = AletheiaEngine.LOCAL_MODEL,
