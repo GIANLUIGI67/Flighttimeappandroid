@@ -69,6 +69,75 @@ object AletheiaOfflineNativeGuards {
         }
 
     /**
+     * R53-S2: invented / gibberish unknowns for first-turn UNREC (theory + unknown ≥98%).
+     * Letter+digit opaques always count. Letter-only tokens need strong nonsense signals
+     * and must never include SYSTEM stems or everyday APP/aviation vocabulary
+     * («explain», «stabilizer», «carburante», «inoltre», «distance»).
+     */
+    fun inventedUnknownTokens(text: String?): List<String> {
+        val open = unrecognizedTokensOutsideDutyAndCourtesy(text)
+        if (open.isEmpty()) return emptyList()
+        val opaque = opaqueInventedOpenClassTokens(text).toSet()
+        return open.filter { tok ->
+            if (tok in opaque) return@filter true
+            if (IDENTIFIER_SHAPE.matches(tok)) return@filter false
+            if (Regex("""(?i)^fl\d{2,3}$""").matches(tok)) return@filter false
+            if (tok.length < 7 || !tok.all { it.isLetter() }) return@filter false
+            if (tok in EVERYDAY_NON_INVENTED_LEFTOVER) return@filter false
+            if (INVENTED_MORPHOLOGY_SUFFIX.containsMatchIn(tok)) return@filter false
+            if (AVIATION_OR_APP_STEM_PREFIX.containsMatchIn(tok)) return@filter false
+            if (AletheiaOfflineSafetyGuards.tokenLooksLikeClosedSystemStem(tok)) return@filter false
+            val letters = tok.lowercase()
+            val vowels = letters.count { it in "aeiouàèéìòù" }
+            val consonants = letters.length - vowels
+            val ratio = if (vowels == 0) 99.0 else consonants.toDouble() / vowels.toDouble()
+            val tripleCons = Regex("""[bcdfghjklmnpqrstvwxyz]{3}""").containsMatchIn(letters)
+            val rareCluster = Regex("""[qxzwj]{2}""").containsMatchIn(letters)
+            val rareAndLong = letters.any { it in "qxzwj" } && tok.length >= 8 && ratio >= 1.5
+            // Strong gibberish only (xyzzyqux / floozbar / blorptak / mnoplarf / vuxnidra).
+            tripleCons || rareCluster || rareAndLong || (vowels <= 2 && tok.length >= 7 && ratio >= 1.5)
+        }.distinct()
+    }
+
+    private val INVENTED_MORPHOLOGY_SUFFIX = Regex(
+        """(?:zione|zioni|mente|mento|menti|aggio|atore|atrice|ing|tion|tions|ness|ment|""" +
+            """ments|able|ible|ally|ence|ances|ancy|ency|ship|ure|ous|ive|ize|ise|ore|ori|""" +
+            """are|ere|ire|ato|ata|uti|uto|ita|ina|ica|ico|one|oni|ari|als|ted|sion)$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val AVIATION_OR_APP_STEM_PREFIX = Regex(
+        """^(?:compress|emerg|proced|altimetr|stallo|gest|aspir|conting|descent|review|""" +
+            """total|thrust|takeoff|engine|flap|slat|fuel|hydr|electr|pressur|cabin|""" +
+            """smoke|fire|gear|brake|offline|setting|import|model|restaur|hotel|""" +
+            """weather|capital|photo|bible|position|reperib|standby|augment|""" +
+            """reinforc|equipagg|piloti|quota|studi|teor|domand|manual|scheda|""" +
+            """limit|veloc|vento|cross|goaround|abort|decol|memory|item)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val EVERYDAY_NON_INVENTED_LEFTOVER = setOf(
+        "offline", "settings", "setting", "import", "model", "models", "restaurant",
+        "traverso", "procedure", "procedures", "procedura", "operating", "altitude",
+        "maximum", "backup", "credits", "credit", "daily", "limit", "limits",
+        "helpdesk", "hotel", "weather", "photosynthesis", "capital", "france", "pasta",
+        "recipe", "joke", "jokes", "film", "movie", "movies", "barzelletta", "modo",
+        "funziona", "work", "works", "find", "where", "importare", "modello",
+        "impostazioni", "rejected", "takeoff", "goaround", "around", "abortito",
+        "decollo", "vento", "crosswind", "vref", "flap", "flaps", "engine", "failure",
+        "after", "study", "studio", "teoria", "theory", "domanda", "question",
+        "manuals", "manuale", "manuali", "scheda", "card", "cards", "missed",
+        "approach", "memory", "items", "item", "contingency", "fuel", "limitations",
+        "limitation", "limite", "velocita", "velocità", "when", "quando", "cosa",
+        "puoi", "fare", "how", "does", "mode", "can", "totals", "total", "review",
+        "emergency", "descent", "thrust", "stallo", "gestire", "compressore",
+        "aspirazione", "altimetrica", "positioning", "bible", "reperibile", "recommend",
+        "explain", "distance", "inoltre", "stabilizer", "stabiliser", "carburante",
+        "handle", "runaway", "contaminated", "runway", "landing", "long", "after",
+        "crew", "rest", "duty", "hours", "hour", "see", "where"
+    )
+
+    /**
      * R45-Z1 / R12: digit- or day-bearing fragments that are not a complete duty plan —
      * must stay citable after study/OTHER close (never silent-calc).
      */
@@ -103,12 +172,86 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
+     * R53-S2: scheda / studio / definition / rest-card asks. After these replies the
+     * next clean plan must start without parked WOCL/EASA/minimum-rest residue.
+     * Real duty plans with clock+sectors are never classified as card asks.
+     * R10: uncovered factor + unrelated OTHER («third pilot, capital of France?») is
+     * NOT a scheda — factor must stay parked.
+     */
+    fun isStudyOrCardTopicAsk(message: String): Boolean {
+        if (message.isBlank()) return false
+        if (messageHasDutyClockOrSectors(message) &&
+            hasFtlSchemeOrDutyFields(normalizedParameterText(message)) &&
+            !isDefinitionOnlyRegulationAsk(normalizedParameterText(message))
+        ) {
+            // Complete-shaped duty data is a plan, not a scheda.
+            return false
+        }
+        val low = normalizedParameterText(message)
+        val factor = hasBlockingDutyFactorCue(message)
+        val factorAsSubject = isUncoveredFactorDefinitionSubject(low)
+        // R10: uncovered factor + unrelated OTHER/GK → keep factor (never scheda wipe).
+        if (factor && !factorAsSubject) return false
+        if (isDefinitionOnlyRegulationAsk(low)) return true
+        if (AletheiaOfflineSafetyGuards.isClearStudyEmergencyQuestion(message)) return true
+        val cardTopic = Regex(
+            """\b(?:""" +
+                """wocl|window\s+of\s+circadian|minimum\s+rest|riposo\s+minim\w*|""" +
+                """28\s+(?:giorni|days)|crediti|manual[ei]?|scheda|""" +
+                """augmented\s+crew|reinforced\s+crew|equipaggio\s+aumentat\w*""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        val askShape = Regex(
+            """\b(?:""" +
+                """what|what'?s|whats|cosa|cos'?e|che\s+cos'?e|how\s+many|quanti|quanto|""" +
+                """explain|spiega|defin|mean|significa|tell\s+me\s+about|parlami|""" +
+                """come\s+funziona|ripasso|teoria|theory|studio|study""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (cardTopic.containsMatchIn(low) && askShape.containsMatchIn(low)) return true
+        // Bare rest / 28-day / WOCL topic without a duty clock — treat as card residue.
+        if (Regex(
+                """\b(?:minimum\s+rest|riposo\s+minim\w*|28\s+(?:giorni|days)|wocl)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low) &&
+            !messageHasDutyClockOrSectors(message)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /** True when the ask is specifically about the uncovered factor (WOCL / augmented / …). */
+    private fun isUncoveredFactorDefinitionSubject(low: String): Boolean =
+        Regex(
+            """\b(?:""" +
+                """what|what'?s|cos'?e|che\s+cos'?e|explain|spiega|mean|significa|defin|""" +
+                """tell\s+me\s+about|parlami|come\s+funziona""" +
+                """)\b.{0,48}\b(?:""" +
+                """wocl|window\s+of\s+circadian|back\s+of\s+the\s+clock|minimum\s+rest|""" +
+                """riposo\s+minim\w*|augment\w*|reinforc\w*|equipaggio\s+aumentat\w*|""" +
+                """standby|stand\s*-?\s*by|reperib\w*|riserva|third\s+pilot|terzo\s+pilota""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low) ||
+            Regex(
+                """\b(?:wocl|minimum\s+rest|riposo\s+minim\w*|augment\w*|reinforc\w*)\b.{0,24}\b(?:""" +
+                    """what|mean|significa|cos'?e|defin""" +
+                    """)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+
+    /**
      * R48-C2: APP_USE / scheda complete replies keep pending ONLY for real duty anchors —
      * a clock, a sector count, or a regulation name tied to a turn — not aircraft labels,
      * day words in «crediti giornalieri», or bare «ftl» calculator-help phrasing.
      */
     fun hasDutyPlanAnchorsForAppOrCardClose(message: String): Boolean {
         if (message.isBlank()) return false
+        // R53-S2: study/card topics never count as duty anchors (WOCL/EASA scheda).
+        if (isStudyOrCardTopicAsk(message)) return false
         val low = normalizedParameterText(message)
         if (Regex("""\b\d{1,2}[:.]\d{2}\b""").containsMatchIn(low)) return true
         if (Regex(
@@ -1144,7 +1287,25 @@ object AletheiaOfflineNativeGuards {
 
     private fun dirtyConfirmRemainder(low: String): String? {
         val m = DIRTY_CONFIRM_PREFIX.find(low) ?: return null
-        return m.groupValues[1].trim().takeIf { it.isNotEmpty() }
+        var rem = m.groupValues[1].trim()
+        // R53-S2: strip leading conjunction / change wrappers so «si ma 3 settori»
+        // / «yes but change start to 08:00» re-arm the updated summary (never leftover).
+        rem = rem.replace(
+            Regex(
+                """^(?:ma|pero|però|but|however|though|anzi|e|and)\b[,.]?\s*""",
+                RegexOption.IGNORE_CASE
+            ),
+            ""
+        ).trim()
+        rem = rem.replace(
+            Regex(
+                """^(?:change|cambio|modifica|instead|invece|set|metti|passa\s+a)\b[,.]?\s*""",
+                RegexOption.IGNORE_CASE
+            ),
+            ""
+        ).trim()
+        rem = CONJUNCTION_FILLER.replace(rem, " ").replace(Regex("""\s+"""), " ").trim()
+        return rem.takeIf { it.isNotEmpty() }
     }
 
     // ---- Duty legality ----
@@ -2423,17 +2584,20 @@ object AletheiaOfflineNativeGuards {
      * Bare «?» on a full plan without a polite opener is preserved (still a question).
      */
     private fun stripPoliteOpenersIncludingQuestionMarks(low: String): String {
-        // R51-G5: consume frequent polite IT/EN formulas before the duty parser.
-        // R51-G5 / R52-S3: consume frequent polite IT/EN formulas before the duty parser.
+        // R51-G5 / R52-S3 / R53-S2: consume frequent polite IT/EN formulas before the
+        // duty parser — including «mi faresti», «per piacere», «potresti dirmi»,
+        // «ti dispiace», «do you mind», «would it be possible», «plz».
         val politeOpener = Regex(
             """\b(?:""" +
-                """(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?|""" +
-                """would\s+you\s+mind(?:\s+calculating)?|do\s+you\s+mind(?:\s+calculating)?|""" +
-                """would\s+it\s+be\s+possible(?:\s+to\s+calculate)?|""" +
-                """kindly\s+calculate|per\s+(?:favore|cortesia|piacere)(?:\s+calcola)?|""" +
-                """puoi\s+calcolare|potresti\s+(?:fare|calcolare|dirmi)|mi\s+calcoli|""" +
-                """mi\s+faresti\s+(?:un\s+)?calcolo|ti\s+dispiace\s+calcolare|""" +
-                """could\s+you\s+tell\s+me|would\s+you\s+calculate|can\s+u(?:\s+please)?(?:\s+calculate)?|""" +
+                """(?:can|could|would)\s+you(?:\s+please)?(?:\s+(?:calculate|tell\s+me|check))?|""" +
+                """would\s+you\s+mind(?:\s+\w+ing)?|do\s+you\s+mind(?:\s+\w+ing)?|""" +
+                """would\s+it\s+be\s+possible(?:\s+to(?:\s+\w+)?)?|""" +
+                """kindly(?:\s+calculate)?|per\s+(?:favore|cortesia|piacere)(?:\s+calcola)?|""" +
+                """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|""" +
+                """mi\s+(?:calcoli|dici|faresti)(?:\s+(?:un\s+)?(?:calcolo|favore))?|""" +
+                """ti\s+dispiace(?:\s+(?:calcolare|dirmi|fare))?|""" +
+                """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
+                """can\s+u(?:\s+please)?(?:\s+calculate)?|""" +
                 """(?:pls|plz)(?:\s+calculate)?|""" +
                 """thanks\s+in\s+advance|grazie\s+in\s+anticipo|""" +
                 """(?:hi|hey|hello|ciao|salve|buongiorno|buonasera|buon\s+pomeriggio)""" +
@@ -2443,13 +2607,15 @@ object AletheiaOfflineNativeGuards {
         val hadPolite = politeOpener.containsMatchIn(low)
         var s = Regex(
             """\b(?:""" +
-                """(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?|""" +
-                """would\s+you\s+mind(?:\s+calculating)?|do\s+you\s+mind(?:\s+calculating)?|""" +
-                """would\s+it\s+be\s+possible(?:\s+to\s+calculate)?|""" +
-                """kindly\s+calculate|per\s+(?:favore|cortesia|piacere)(?:\s+calcola)?|""" +
-                """puoi\s+calcolare|potresti\s+(?:fare|calcolare|dirmi)|mi\s+calcoli|""" +
-                """mi\s+faresti\s+(?:un\s+)?calcolo|ti\s+dispiace\s+calcolare|""" +
-                """could\s+you\s+tell\s+me|would\s+you\s+calculate|can\s+u(?:\s+please)?(?:\s+calculate)?|""" +
+                """(?:can|could|would)\s+you(?:\s+please)?(?:\s+(?:calculate|tell\s+me|check))?|""" +
+                """would\s+you\s+mind(?:\s+\w+ing)?|do\s+you\s+mind(?:\s+\w+ing)?|""" +
+                """would\s+it\s+be\s+possible(?:\s+to(?:\s+\w+)?)?|""" +
+                """kindly(?:\s+calculate)?|per\s+(?:favore|cortesia|piacere)(?:\s+calcola)?|""" +
+                """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|""" +
+                """mi\s+(?:calcoli|dici|faresti)(?:\s+(?:un\s+)?(?:calcolo|favore))?|""" +
+                """ti\s+dispiace(?:\s+(?:calcolare|dirmi|fare))?|""" +
+                """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
+                """can\s+u(?:\s+please)?(?:\s+calculate)?|""" +
                 """(?:pls|plz)(?:\s+calculate)?|""" +
                 """thanks\s+in\s+advance|grazie\s+in\s+anticipo|""" +
                 """(?:hi|hey|hello|ciao|salve|buongiorno|buonasera|buon\s+pomeriggio)""" +
@@ -2589,15 +2755,17 @@ object AletheiaOfflineNativeGuards {
             // Longer phrases first so «please help» is not shredded to leftover «help».
             // R42-V1: no help/aiuto strip (distress → critical refuse, not courtesy).
             """mi\s+dici|quick\s+one|thank\s+you|thanks\s+a\s+lot|thanks\s+in\s+advance|""" +
-            """excuse\s+me|per\s+favore|per\s+cortesia|grazie\s+in\s+anticipo|""" +
-            """puoi\s+calcolare|potresti\s+(?:fare|calcolare)|mi\s+calcoli|""" +
-            // R47-B6 / R51-G5: polite EN calc openers (tokens already allowlisted).
+            """excuse\s+me|per\s+favore|per\s+cortesia|per\s+piacere|grazie\s+in\s+anticipo|""" +
+            """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|mi\s+calcoli|""" +
+            """mi\s+faresti(?:\s+(?:un\s+)?(?:calcolo|favore))?|ti\s+dispiace(?:\s+\w+)?|""" +
+            // R47-B6 / R51-G5 / R53-S2: polite EN calc openers (tokens already allowlisted).
             """could\s+you\s+tell\s+me|would\s+you\s+calculate|can\s+you\s+calculate|""" +
-            """could\s+you\s+calculate|kindly\s+calculate|would\s+you\s+mind|""" +
+            """could\s+you\s+calculate|kindly(?:\s+calculate)?|would\s+you\s+mind|""" +
+            """do\s+you\s+mind|would\s+it\s+be\s+possible(?:\s+to(?:\s+\w+)?)?|""" +
             """(?:can|could|would)\s+you(?:\s+please)?|""" +
             """(?:hi|hey|hello|ehi)(?:\s+there)?|""" +
             """good\s+(?:morning|afternoon|evening)|""" +
-            """morning|afternoon|evening|please|pls|kindly|""" +
+            """morning|afternoon|evening|please|pls|plz|kindly|""" +
             """i\s+(?:would\s+like|want|need)(?:\s+to)?|i'?d\s+like(?:\s+to)?|""" +
             // R38-S3 / R39-P5 / R41: scusa / eccomi / wait / hold on before a clean plan.
             """ciao|salve|buongiorno|buonasera|buona\s+serata|buon\s+pomeriggio|""" +
@@ -2608,7 +2776,8 @@ object AletheiaOfflineNativeGuards {
             """grazie(?:\s+(?:mille|tante))?|thanks|thx|veloce|quick|question|domanda|""" +
             """dunque|quindi|allora|calcolo|calculate|calcola|calcolare|calcoli|previsti|""" +
             """puoi|potresti|dici|tell|lot|today|tomorrow|tonight|""" +
-            """oggi|domani|stasera|mattina|cortesia|there|much|pomeriggio|buon""" +
+            """oggi|domani|stasera|mattina|cortesia|piacere|faresti|dispiace|""" +
+            """mind|possible|there|much|pomeriggio|buon""" +
             // Do NOT strip can/could/would/serve/volo/fly — those appear in sector asks
             // and duty nouns; they stay allowlisted for leftover acceptance only.
             """)\b\??""",
@@ -4296,6 +4465,11 @@ object AletheiaOfflineNativeGuards {
         } else {
             false
         }
+        val privacyAfterIncomplete = if (confirmable && session != null) {
+            session.consumeIncompletePrivacyCite()
+        } else {
+            false
+        }
         if (!confirmable) {
             session?.noteIncompleteDutyOffered()
         }
@@ -4352,7 +4526,8 @@ object AletheiaOfflineNativeGuards {
             priorUnusedMessages = priorUnusedMessages,
             fieldCorrectionLines = fieldCorrectionLines,
             historyTrimmedByCancel = historyTrimmedByCancel,
-            replacesPriorIncomplete = replacesPrior
+            replacesPriorIncomplete = replacesPrior,
+            privacyCiteAfterIncomplete = privacyAfterIncomplete
         )
     }
 
@@ -4370,7 +4545,8 @@ object AletheiaOfflineNativeGuards {
         priorUnusedMessages: List<String> = emptyList(),
         fieldCorrectionLines: List<String> = emptyList(),
         historyTrimmedByCancel: Boolean = false,
-        replacesPriorIncomplete: Boolean = false
+        replacesPriorIncomplete: Boolean = false,
+        privacyCiteAfterIncomplete: Boolean = false
     ): String = buildString {
         append(body)
         // R48-C1: declare when a complete plan replaces a prior incomplete turn.
@@ -4398,17 +4574,23 @@ object AletheiaOfflineNativeGuards {
             }
         }
         // R40-Q1: never echo raw prior-unused text — fixed count phrase only.
-        if (priorUnusedMessages.isNotEmpty()) {
-            val n = priorUnusedMessages.size
+        // R53/R12: UNREC/incomplete digit residue also needs this privacy cite when the
+        // closed message was wiped (no priorUnused list) so calc never silently drops it.
+        val privacyCount = when {
+            priorUnusedMessages.isNotEmpty() -> priorUnusedMessages.size
+            confirmable && privacyCiteAfterIncomplete -> 1
+            else -> 0
+        }
+        if (privacyCount > 0) {
             if (lang == "it") {
                 append(
-                    if (n == 1) "\n\n1 messaggio precedente non usato nel calcolo."
-                    else "\n\n$n messaggi precedenti non usati nel calcolo."
+                    if (privacyCount == 1) "\n\n1 messaggio precedente non usato nel calcolo."
+                    else "\n\n$privacyCount messaggi precedenti non usati nel calcolo."
                 )
             } else {
                 append(
-                    if (n == 1) "\n\n1 earlier message not used in the calculation."
-                    else "\n\n$n earlier messages not used in the calculation."
+                    if (privacyCount == 1) "\n\n1 earlier message not used in the calculation."
+                    else "\n\n$privacyCount earlier messages not used in the calculation."
                 )
             }
         }
@@ -4850,7 +5032,7 @@ object AletheiaOfflineNativeGuards {
         RegexOption.IGNORE_CASE
     )
     private val DIRTY_CONFIRM_PREFIX = Regex(
-        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confermo)\b[,.]?\s+(.+)$""",
+        """^(?:s[iì]|yes|yep|yeah|ok|okay|sure|certo|va\s+bene|conferma|confirm|confermo)\b[,.]?\s+(.+)$""",
         RegexOption.IGNORE_CASE
     )
     /** Conjunctions next to a correction must not appear as "not considered" pieces. */

@@ -55,10 +55,11 @@ object AletheiaCommonLexicon {
         "serve", "volo", "voli", "flying", "fly",
         // Wait / hold-on / acknowledgement fillers («hold on» is a phrase below)
         "aspetta", "wait", "hold",
-        // R51-G5 / R52-S3: frequent polite IT/EN formulas (declared; closed lexicon only).
+        // R51-G5 / R52-S3 / R53-S2: frequent polite IT/EN formulas (declared; closed lexicon only).
         "cortesia", "mind", "advance", "avanti", "prego", "gentile",
         "posso", "vorrebbe", "potrebbe", "kindly", "pls",
-        "faresti", "dispiace", "possible", "plz", "anticipo"
+        "faresti", "dispiace", "possible", "plz", "anticipo",
+        "piacere", "dirmi", "favore", "calculating", "telling", "checking"
     )
 
     /** Multi-word leftovers matched as a whole residue / soft-aside phrase. */
@@ -105,15 +106,17 @@ object AletheiaCommonLexicon {
         Regex("""^kindly\s+calculate\??$"""),
         Regex("""^(?:can|could|would)\s+you(?:\s+please)?\??$"""),
         // R52-S3: more polite openers (declared; closed lexicon)
-        Regex("""^would\s+it\s+be\s+possible(?:\s+to\s+calculate)?\??$"""),
-        Regex("""^do\s+you\s+mind(?:\s+calculating)?\??$"""),
+        Regex("""^would\s+it\s+be\s+possible(?:\s+to(?:\s+\w+)?)?\??$"""),
+        Regex("""^do\s+you\s+mind(?:\s+\w+ing)?\??$"""),
+        Regex("""^would\s+you\s+mind(?:\s+\w+ing)?\??$"""),
         Regex("""^can\s+u(?:\s+please)?(?:\s+calculate)?\??$"""),
         Regex("""^pls(?:\s+calculate)?\??$"""),
         Regex("""^plz(?:\s+calculate)?\??$"""),
-        Regex("""^mi\s+faresti\s+(?:un\s+)?calcolo\??$"""),
-        Regex("""^ti\s+dispiace\s+calcolare\??$"""),
+        Regex("""^mi\s+faresti(?:\s+(?:un\s+)?(?:calcolo|favore))?\??$"""),
+        Regex("""^ti\s+dispiace(?:\s+(?:calcolare|dirmi|fare))?\??$"""),
         Regex("""^potresti\s+dirmi\??$"""),
         Regex("""^per\s+piacere(?:\s+calcola)?\??$"""),
+        Regex("""^mi\s+dici\??$"""),
         Regex("""^thanks\s+in\s+advance(?:\s+for\s+(?:the\s+)?(?:help|calc))?$"""),
         Regex("""^grazie\s+in\s+anticipo(?:\s+per\s+(?:l['']?)?(?:aiuto|calcolo))?$""")
     )

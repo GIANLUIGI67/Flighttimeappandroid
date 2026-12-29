@@ -347,7 +347,41 @@ class AletheiaOfflineEngine(
             return fixed(refuseText)
         }
 
+        /**
+         * R53-S2: invented/unknown tokens on theory/scheda/neutral paths → UNREC_FIXED
+         * (including augmented/reinforced crew + unknown). Everyday APP/help leftovers
+         * («offline», «mode», «restaurant») must NOT steal fixed APP / manuals cards.
+         */
+        fun unrecIfOpenClass(): AletheiaEngineReply? {
+            val openClass = AletheiaOfflineNativeGuards
+                .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
+            if (openClass.isEmpty()) return null
+            val invented = AletheiaOfflineNativeGuards.inventedUnknownTokens(trimmed)
+            if (invented.isEmpty()) return null
+            AletheiaDutyCloseGate.apply(
+                session = session,
+                trimmed = trimmed,
+                mode = AletheiaDutyCloseGate.Mode.UNREC_FIXED
+            )
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return fixed(
+                AletheiaOfflineNativeGuards.fixedUnrecognizedWordsReply(
+                    promptLangEarly,
+                    invented,
+                    AletheiaOfflineNativeGuards.structuredDutyFieldsCite(
+                        trimmed,
+                        promptLangEarly
+                    ),
+                    AletheiaOfflineNativeGuards.structuredRecognizedFactorCite(
+                        trimmed,
+                        promptLangEarly
+                    )
+                )
+            )
+        }
+
         fun closeNeutralOrCard(text: String): AletheiaEngineReply {
+            unrecIfOpenClass()?.let { return it }
             closeCompleteNonDutyReply(appOrCardComplete = true)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(text)
@@ -357,6 +391,7 @@ class AletheiaOfflineEngine(
         // still open; emergency how-tos («cosa fare in caso di fumo…») always get the
         // manuals deferral with the mandatory live-checklist line — never a limits card.
         if (clearStudy) {
+            unrecIfOpenClass()?.let { return it }
             val emergencyHowtoDeferral =
                 AletheiaOfflineSafetyGuards.isEmergencyStudyHowtoDeferral(trimmed)
             if (!emergencyHowtoDeferral) {
@@ -383,6 +418,7 @@ class AletheiaOfflineEngine(
         // polite yes / thanks must still reach confirm / soft-aside in NativeGuards.
         // safetyHit already prefers FTL_INCOMPLETE when calculator-shaped.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP && !pureConfirm && !pureReject) {
+            unrecIfOpenClass()?.let { return it }
             // R48-C2: complete APP_USE closes unless duty clock/sectors/regulation/factor.
             closeCompleteNonDutyReply(appOrCardComplete = true)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
@@ -469,6 +505,7 @@ class AletheiaOfflineEngine(
         // Verified manuals card for study definitions (how-to already refused above).
         // R45-Z1: closed complete reply — never unansweredAside / priorUnused into next FTL.
         manualsHit?.let { (text, source) ->
+            unrecIfOpenClass()?.let { return it }
             // R48-C2: scheda completa closes unless duty anchors remain.
             closeCompleteNonDutyReply(appOrCardComplete = true)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
@@ -537,11 +574,10 @@ class AletheiaOfflineEngine(
             }
             val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
             val pendingFromIngest = !session.pendingBlockingNote.isNullOrBlank()
-            val openClass = AletheiaOfflineNativeGuards
-                .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
-            // R50-F3: unknown alone OR with factor (plan optional) → UNREC_FIXED.
-            // Cite structured fields / closed-vocab factor; do NOT park blocking pending.
-            if (openClass.isNotEmpty()) {
+            // R50-F3 / R53-S2: invented unknowns (alone or with factor) → UNREC_FIXED.
+            // Everyday leftovers («procedure», «offline») fall through to factor/neutral.
+            val invented = AletheiaOfflineNativeGuards.inventedUnknownTokens(trimmed)
+            if (invented.isNotEmpty()) {
                 AletheiaDutyCloseGate.apply(
                     session = session,
                     trimmed = trimmed,
@@ -551,7 +587,7 @@ class AletheiaOfflineEngine(
                 return fixed(
                     AletheiaOfflineNativeGuards.fixedUnrecognizedWordsReply(
                         promptLangEarly,
-                        openClass,
+                        invented,
                         AletheiaOfflineNativeGuards.structuredDutyFieldsCite(
                             trimmed,
                             promptLangEarly
@@ -564,6 +600,17 @@ class AletheiaOfflineEngine(
                 )
             }
             if (recognized || pendingFromIngest) {
+                // R53-S1: standalone SYSTEM / autonomous names (uccelli, medico, …) without a
+                // duty uncovered factor must not take the factor-park cite (its «riepilogo
+                // confermabile» wording fights the safety-net emergencyPass). Neutral+net.
+                if (!recognized &&
+                    AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(trimmed) &&
+                    !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+                ) {
+                    return closeNeutralOrCard(
+                        AletheiaOfflineSafetyGuards.fixedNeutralOfflineMissing(promptLangEarly)
+                    )
+                }
                 rememberPriorUnusedIfNeeded()
                 if (recognized) {
                     val isolatedWords = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)

@@ -189,6 +189,14 @@ class AletheiaDutySession {
     var incompleteDutyWasOffered: Boolean = false
         private set
 
+    /**
+     * R53/R12: incomplete/UNREC turn carried digit or day residue that must be
+     * privacy-cited on the next confirmable summary (never silent-calc).
+     */
+    @Volatile
+    var incompleteNeedsPrivacyCite: Boolean = false
+        private set
+
     fun noteDutyRestateRequired() {
         dutyRestateRequired = true
     }
@@ -201,10 +209,21 @@ class AletheiaDutySession {
         incompleteDutyWasOffered = true
     }
 
+    fun noteIncompleteNeedsPrivacyCite() {
+        incompleteNeedsPrivacyCite = true
+    }
+
     /** Returns true once if an incomplete offer is being replaced by a complete plan. */
     fun consumeIncompleteDutyReplacement(): Boolean {
         val v = incompleteDutyWasOffered
         incompleteDutyWasOffered = false
+        return v
+    }
+
+    /** Returns true once if the next confirmable summary must privacy-cite residue. */
+    fun consumeIncompletePrivacyCite(): Boolean {
+        val v = incompleteNeedsPrivacyCite
+        incompleteNeedsPrivacyCite = false
         return v
     }
 
@@ -352,6 +371,7 @@ class AletheiaDutySession {
         awaitingFalseAlarmClearance = false
         dutyRestateRequired = false
         incompleteDutyWasOffered = false
+        incompleteNeedsPrivacyCite = false
         lastClearReason = reason
     }
 
@@ -713,6 +733,8 @@ class AletheiaDutySession {
      */
     fun acknowledgeHistoryReuse() {
         ignorePriorDutyHistory = false
+        // R53-S1: a complete post-emergency plan clears the restate latch.
+        dutyRestateRequired = false
     }
 
     /**

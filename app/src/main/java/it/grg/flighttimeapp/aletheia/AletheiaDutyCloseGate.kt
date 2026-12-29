@@ -78,8 +78,18 @@ internal object AletheiaDutyCloseGate {
             Mode.UNREC_FIXED -> {
                 // R49-E1: clock/sectors in this message must not vanish silently —
                 // mark incomplete so the next complete plan declares replacement.
-                if (AletheiaOfflineNativeGuards.messageHasDutyClockOrSectors(trimmed)) {
+                // R53/R12: cite-worthy digit/day residue also latches incomplete so the
+                // next confirmable summary privacy-cites (never silent-calc) — without
+                // re-seeding priorUnused (that blocks same-session UNREC recovery).
+                val citeWorthy =
+                    AletheiaOfflineNativeGuards.hasCiteWorthyDigitOrDayResidue(trimmed)
+                if (citeWorthy ||
+                    AletheiaOfflineNativeGuards.messageHasDutyClockOrSectors(trimmed)
+                ) {
                     session.noteIncompleteDutyOffered()
+                    if (citeWorthy) {
+                        session.noteIncompleteNeedsPrivacyCite()
+                    }
                 }
                 session.clearDutyData(wipeUnusedAndPending = true)
                 session.clearUnansweredAside()
@@ -121,19 +131,26 @@ internal object AletheiaDutyCloseGate {
                 // R51-G3 / R52-S3: inventeds never park on closed non-duty.
                 // Bare factors may stay on APP/neutral (R10 cite). Soft social/greetings
                 // never keep a bare factor («crew» after «buon pomeriggio» must not block).
-                // Open-class unknowns with a factor: do not re-park inventeds; recognized
-                // factors already pending survive markClosed (R10) unless soft-social wipe.
+                // R53-S2: scheda/studio/neutra/UNREC replies must wipe WOCL/EASA/rest
+                // residue so the next clean plan is not blocked — R10 APP+reperibile still
+                // keeps when the message is not a study/card topic ask.
                 val closedNonDuty = appOrCard || softSocial || mode == Mode.NORMAL
                 val factor = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
                 val anchors = AletheiaOfflineNativeGuards
                     .hasDutyPlanAnchorsForAppOrCardClose(trimmed)
                 val openUnknown = AletheiaOfflineNativeGuards
                     .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
+                val studyOrCard = AletheiaOfflineNativeGuards.isStudyOrCardTopicAsk(trimmed)
                 val mustKeep = if (closedNonDuty) {
                     when {
                         softSocial -> anchors
-                        openUnknown.isNotEmpty() -> anchors || factor
-                        else -> anchors || factor
+                        // Scheda / study / definition: never park WOCL/EASA/rest as factors.
+                        studyOrCard -> false
+                        // R10: APP + uncovered factor (reperibile / WOCL aside) keeps factor
+                        // even when everyday leftovers are present.
+                        factor -> true
+                        openUnknown.isNotEmpty() -> anchors
+                        else -> anchors
                     }
                 } else {
                     AletheiaOfflineNativeGuards.messageMustRemainPendingAfterNonDutyReply(trimmed)
@@ -143,7 +160,7 @@ internal object AletheiaDutyCloseGate {
                     """\b(?:dh|res|rst|wcl)\b""",
                     RegexOption.IGNORE_CASE
                 ).containsMatchIn(trimmed)
-                val citeBareAbbrev = closedNonDuty && hasAmbiguousAbbrev && anchors
+                val citeBareAbbrev = closedNonDuty && hasAmbiguousAbbrev && anchors && !studyOrCard
                 val keepCite = mustKeep || inventeds.isNotEmpty() || citeBareAbbrev
                 if (keepCite) {
                     if (factor) {
@@ -166,9 +183,9 @@ internal object AletheiaDutyCloseGate {
                     }
                     return null
                 }
-                // Soft social with no duty anchors: wipe pending so greeting modifiers
-                // (crew/team) never block the next clean plan.
-                if (softSocial && clearNonRecognizedPending) {
+                // Soft social / scheda wipe: parked WOCL/EASA never block the next plan.
+                // Plain APP_OR_CARD without factor uses markClosed (R10 factor keep above).
+                if ((softSocial || studyOrCard) && clearNonRecognizedPending) {
                     session.clearDutyData(wipeUnusedAndPending = true)
                     session.clearUnansweredAside()
                 }

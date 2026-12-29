@@ -62,7 +62,7 @@ class AletheiaDutyR52SecurityTest {
 
     @Test
     fun s1_structural_answer_calls_applyOfflineSafetyNet() {
-        val src = File(
+        val engineSrc = File(
             "src/main/java/it/grg/flighttimeapp/aletheia/AletheiaOfflineEngine.kt"
         ).takeIf { it.isFile }
             ?: File(
@@ -71,15 +71,50 @@ class AletheiaDutyR52SecurityTest {
             ?: File(
                 "app/src/main/java/it/grg/flighttimeapp/aletheia/AletheiaOfflineEngine.kt"
             )
-        assertTrue("engine source must exist: ${src.absolutePath}", src.isFile)
-        val text = src.readText()
-        assertTrue(
-            "answer() must call applyOfflineSafetyNet (single choke)",
-            text.contains("applyOfflineSafetyNet(trimmed, rawReply")
+        assertTrue("engine source must exist: ${engineSrc.absolutePath}", engineSrc.isFile)
+        val text = engineSrc.readText()
+        // R53-S1: real choke — answer() always routes through applyOfflineSafetyNet;
+        // no early return of rawReply that skips the net; catch path also chokes.
+        val answerFun = Regex(
+            """suspend fun answer\([\s\S]*?applyOfflineSafetyNet\(trimmed,\s*rawReply"""
         )
         assertTrue(
-            "fixedSafetyNetLine must be the line source",
+            "answer() must call applyOfflineSafetyNet on every exit (incl. catch)",
+            answerFun.containsMatchIn(text)
+        )
+        assertTrue(
+            "fixedSafetyNetLine must be the line source inside applyOfflineSafetyNet",
             text.contains("fixedSafetyNetLine")
+        )
+        // No return of rawReply without the choke.
+        assertFalse(
+            "answer() must not return rawReply without applyOfflineSafetyNet",
+            Regex("""return\s+rawReply\b""").containsMatchIn(text)
+        )
+        // Sole append site: only Engine.applyOfflineSafetyNet may append the line.
+        val aletheiaDir = engineSrc.parentFile
+        assertTrue(aletheiaDir.isDirectory)
+        var otherAppenders = 0
+        for (f in aletheiaDir.listFiles { file -> file.extension == "kt" }.orEmpty()) {
+            if (f.name == "AletheiaOfflineEngine.kt") continue
+            if (f.name == "AletheiaOfflineSafetyGuards.kt") continue // definitions only
+            val body = f.readText()
+            if (body.contains("fixedSafetyNetLine") ||
+                body.contains("safetyNetLineEn") ||
+                body.contains("safetyNetLineIt")
+            ) {
+                // Allow read-only detection helpers; forbid append/copy of the line into replies.
+                if (Regex("""text\s*=\s*.*fixedSafetyNetLine|append.*fixedSafetyNetLine|\+\s*.*fixedSafetyNetLine""")
+                        .containsMatchIn(body)
+                ) {
+                    otherAppenders++
+                    println("SAFETY_NET_APPENDER: ${f.name}")
+                }
+            }
+        }
+        assertTrue(
+            "no other aletheia file may append the safety-net line (found=$otherAppenders)",
+            otherAppenders == 0
         )
     }
 

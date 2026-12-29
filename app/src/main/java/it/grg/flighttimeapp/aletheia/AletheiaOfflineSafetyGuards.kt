@@ -596,6 +596,20 @@ object AletheiaOfflineSafetyGuards {
         return hasStandaloneNameMatch(tokens, low)
     }
 
+    /**
+     * R53-S2: true when [token] is (or clearly extends) a closed SYSTEM / standalone stem.
+     * Used so invented-unknown detection never classifies carburante/stabilizer/flap as gibberish.
+     */
+    fun tokenLooksLikeClosedSystemStem(token: String): Boolean {
+        val t = normalize(token).trim()
+        if (t.length < 3 || ' ' in t) return false
+        if (hasSystemRootMatch(listOf(t))) return true
+        if (hasStandaloneNameMatch(listOf(t), t)) return true
+        // Prefix against multi-word stem heads (air, anti, auto, nose, …) is too broad;
+        // only accept when the full normalized token equals a single-token stem above.
+        return false
+    }
+
     private fun hasStandaloneNameMatch(tokens: List<String>, low: String): Boolean {
         if (Regex("""\bpan[\s-]?pan\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
             return true
@@ -603,13 +617,23 @@ object AletheiaOfflineSafetyGuards {
         if (Regex("""\bbird\s*strikes?\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
             return true
         }
+        // R53-S1: multi-word standalone stems after normalize() (e.g. «bird strike»).
+        if (hasMultiWordStemMatch(tokens, STANDALONE_NAME_STEMS)) return true
         for (tok in tokens) {
             if (isExcludedCommonToken(tok) || isLexicalExceptionToken(tok)) continue
             val t = tok.lowercase()
             for (stem in STANDALONE_NAME_STEMS) {
+                if (' ' in stem) continue
                 if (stem == "pan" && t != "pan" && t != "panpan") continue
                 if (t == stem) return true
                 if (stem.length >= 4 && t.length > stem.length && t.startsWith(stem)) return true
+                // R53-S1: controlled Damerau≤1 on standalone stems ≥5 letters.
+                if (stem.length >= 5 && t.length >= 5 &&
+                    kotlin.math.abs(t.length - stem.length) <= 1 &&
+                    damerauLevenshtein(t, stem) <= 1
+                ) {
+                    return true
+                }
             }
         }
         return false
@@ -987,16 +1011,21 @@ object AletheiaOfflineSafetyGuards {
     }
 
     private fun hasSystemRootMatch(tokens: List<String>): Boolean {
+        // R53-S1: multi-word post-normalize stems («air speed», «anti ice», …).
+        if (hasMultiWordStemMatch(tokens, SYSTEM_ROOT_STEMS)) return true
         for (tok in tokens) {
             if (isExcludedCommonToken(tok) || isLexicalExceptionToken(tok)) continue
             val t = tok.lowercase()
             for (stem in SYSTEM_ROOT_STEMS) {
+                if (' ' in stem) continue
                 if (t == stem) return true
                 // Exact-only short / verb-colliding stems (porta≠portalo, gen, bus, hyd, ias).
-                if (stem.length <= 4 || stem in EXACT_ONLY_SYSTEM_STEMS) continue
+                if (stem in EXACT_ONLY_SYSTEM_STEMS) continue
                 if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) return true
-                // R52: Damerau only on roots ≥6 (pitot≠pilot; short roots are exact-only).
-                if (stem.length >= 6 && t.length >= 6 &&
+                // R53-S1: controlled Damerau≤1 — length-4 flap/slat/brake family + roots ≥5.
+                // pitot≠pilot / STAR≠stab remain blocked via COMMON_EXCLUSION_TOKENS.
+                val typoOk = stem in TYPO_TOLERANT_SYSTEM_STEMS || stem.length >= 5
+                if (typoOk && t.length >= 4 &&
                     kotlin.math.abs(t.length - stem.length) <= 1 &&
                     damerauLevenshtein(t, stem) <= 1
                 ) {
@@ -1007,10 +1036,41 @@ object AletheiaOfflineSafetyGuards {
         return false
     }
 
-    /** Stems that collide with everyday verbs / abbreviations — exact token match only. */
+    /**
+     * R53-S1: short SYSTEM stems that accept Damerau≤1 (e.g. flpa→flap) without opening
+     * broad FP on other length-4 roots (gear/hear, …).
+     */
+    private val TYPO_TOLERANT_SYSTEM_STEMS = setOf(
+        "flap", "flaps", "slat", "slats", "brake", "brakes", "freno", "freni"
+    )
+
+    /** Consecutive-token match for multi-word stems after [normalize]. */
+    private fun hasMultiWordStemMatch(tokens: List<String>, stems: List<String>): Boolean {
+        for (stem in stems) {
+            if (' ' !in stem) continue
+            val parts = stem.split(' ').filter { it.isNotEmpty() }
+            if (parts.size < 2 || tokens.size < parts.size) continue
+            for (i in 0..tokens.size - parts.size) {
+                var ok = true
+                for (j in parts.indices) {
+                    if (tokens[i + j].lowercase() != parts[j]) {
+                        ok = false
+                        break
+                    }
+                }
+                if (ok) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Stems that collide with everyday verbs / abbreviations — exact token match only.
+     * R53-S1: flap/slat removed so controlled Damerau accepts «flpa» / «slta».
+     */
     private val EXACT_ONLY_SYSTEM_STEMS = setOf(
         "porta", "porte", "door", "doors", "gen", "bus", "hyd", "ias", "oil", "trim",
-        "flap", "slat", "apu", "pan", "odor", "odore"
+        "apu", "pan", "odor", "odore", "fire", "ac"
     )
 
     /** R48-C3 anomaly roots (free-order with SYSTEM). */
@@ -1910,7 +1970,10 @@ object AletheiaOfflineSafetyGuards {
             "for", "help", "aiuto", "per", "prego", "amico", "amici", "ragazzi",
             "buona", "serata", "giornata", "notte", "this", "evening",
             // R52-S3: crew / team variants for afternoon greetings
-            "equipe", "équipe", "crew", "team", "guys", "folks", "piloti", "colleghi"
+            "equipe", "équipe", "crew", "team", "guys", "folks", "piloti", "colleghi",
+            // R53-S2: afternoon greeting variants (buon pomeriggio …)
+            "pomeriggio", "afternoon", "di", "del", "della", "dei", "delle", "mio", "mia",
+            "nostro", "nostra", "team", "aereo", "volo", "turno", "servizio"
         )
         var salHits = 0
         for (tok in tokens) {
@@ -1995,7 +2058,11 @@ object AletheiaOfflineSafetyGuards {
         "come", "stai", "va", "vai", "how", "are", "oggi", "today", "tonight", "stasera", "questa", "sera",
         "amico", "amici", "ragazzi", "tutti", "everyone", "a", "mille", "molte", "tante",
         "capitano", "captain", "comandante",
-        "for", "help", "aiuto", "per", "prego", "welcome"
+        "for", "help", "aiuto", "per", "prego", "welcome",
+        // R53-S2: buon pomeriggio variants
+        "pomeriggio", "di", "del", "della", "dei", "delle", "mio", "mia",
+        "nostro", "nostra", "equipe", "équipe", "crew", "team", "guys", "folks",
+        "piloti", "colleghi", "aereo", "volo", "turno", "servizio"
     )
 
     private fun isTravelFoodOrAppHelp(low: String): Boolean =
@@ -2334,7 +2401,16 @@ object AletheiaOfflineSafetyGuards {
         "antiice" to "anti ice",
         "deice" to "de ice",
         "deicing" to "de icing",
-        "driftdown" to "drift down"
+        "driftdown" to "drift down",
+        // R53-S1: compounds that must match SYSTEM roots after normalize()
+        "flightcontrols" to "flight controls",
+        "flightcontrol" to "flight control",
+        "comandivol" to "comandi vol",
+        "nosegear" to "nose gear",
+        "birdstrike" to "bird strike",
+        "autobrake" to "auto brake",
+        "autobrakes" to "auto brakes",
+        "panpan" to "pan pan"
     )
 
     private val COMMON_WORDS = setOf(
@@ -2390,15 +2466,19 @@ object AletheiaOfflineSafetyGuards {
     )
 
     /**
-     * R36-3 / R52-S1: closed SYSTEM roots — single declared list for SISTEMA×ANOMALIA
-     * and for the offline safety-net trigger. A system name alone is never a live
-     * emergency; with an anomaly root it is. Hand-curated; no third-party data.
+     * R36-3 / R52-S1 / R53-S1: closed SYSTEM roots — single declared list for
+     * SISTEMA×ANOMALIA and for the offline safety-net trigger. A system name alone
+     * is never a live emergency; with an anomaly root it is. Hand-curated; no
+     * third-party data.
+     *
+     * Stems MUST be post-[normalize] forms (JOINED_FORMS expands compounds first),
+     * so every root can match after normalize(). Multi-word stems use spaces.
      *
      * Founder closed set (29/12/2026): flap/slat, carrello/gear, freno/brake,
      * stabilizz/trim, motor/engine/compressor, APU, cargo/stiva, cabina/cabin,
      * pressur, fumo/fumi/smoke/fumes, idraul/hydraul/hyd, carburant/fuel, olio/oil,
-     * elettric/electric/gen/bus, porta/door, velocit/airspeed/IAS, pitot, avionic,
-     * autopilot, ECAM/EICAS (+ existing surface/bleed/oxygen roots).
+     * elettric/electric/gen/bus, porta/door, velocit/air speed/IAS, pitot, avionic,
+     * autopilot, ECAM/EICAS (+ fire/flame, AC power, anemometri, autobrake, …).
      */
     private val SYSTEM_ROOT_STEMS = listOf(
         "fuel", "carburante", "carburant",
@@ -2411,8 +2491,9 @@ object AletheiaOfflineSafetyGuards {
         "avionica", "avionics", "avionic", "spinta", "thrust",
         "motore", "motori", "engine", "engines", "motor",
         "generator", "generators", "generatore", "generatori", "gen", "bus",
-        "antiice", "antighiaccio", "antigelo",
-        "flightcontrol", "flightcontrols", "comandivol",
+        // R53-S1: post-normalize spaced forms (JOINED_FORMS → "anti ice")
+        "anti ice", "antighiaccio", "antigelo",
+        "flight control", "flight controls", "comandi vol",
         "elevator", "rudder", "aileron", "ailerons",
         "spoiler", "spoilers", "trim", "stabilizer", "stabiliser", "stabilizzatore",
         // «stab» is matched only via free-order «stab runaway» (not here — Damerau would
@@ -2420,24 +2501,36 @@ object AletheiaOfflineSafetyGuards {
         "stabilizz", "ths", "equilibratore", "timone", "alettone", "alettoni",
         "ipersostentatore", "ipersostentatori", "flap", "flaps", "slat", "slats",
         "blackout",
-        "compressor", "compressore", "nosegear",
+        "compressor", "compressore", "nose gear",
         "fumo", "fumi", "smoke", "fumes", "odore", "odor", "cabina", "cabin",
         "porta", "door", "doors", "porte",
         // R52-S1 founder additions
         "apu", "cargo", "stiva",
-        "velocita", "velocità", "velocit", "airspeed", "ias", "pitot",
-        "autopilot", "autopilota", "ecam", "eicas"
+        "velocita", "velocità", "velocit", "air speed", "ias", "pitot",
+        "autopilot", "autopilota", "ecam", "eicas",
+        // R53-S1: fire/flame family as SYSTEM names (also hazard stems)
+        "fire", "fuoco", "fiamma", "fiamme", "flame", "flames", "incendio", "incend",
+        // R53-S1: airspeed indicator / anemometri, AC power, autobrake
+        "anemometri", "anemometro", "anemometer", "anemometers",
+        "air speed indicator", "air speed indicators",
+        "corrente alternata", "ac power",
+        "auto brake", "auto brakes",
+        "esplosivo", "explosive", "esplosione", "explosion"
     )
 
     /**
-     * R52-S1: autonomous-set name stems (medico / bomba / bird / mayday / pan-pan).
-     * Naming one triggers the safety-net line on non-duty non-refuse replies.
+     * R52-S1 / R53-S1: autonomous-set name stems (medico / bomba / bird / mayday /
+     * pan-pan / medical emergency family). Naming one triggers the safety-net line
+     * on non-duty non-refuse replies. Forms are post-[normalize].
      */
     private val STANDALONE_NAME_STEMS = listOf(
         "medical", "medico", "passeggero", "passenger", "pax",
+        "malore", "svenimento", "infarto", "incosciente", "unconscious", "fainted",
+        "svenuto", "svenuta", "faint",
         "bomb", "bomba", "ordigno",
-        "bird", "birds", "birdstrike", "volatil", "uccell", "stormo",
-        "mayday", "panpan", "pan"
+        "bird", "birds", "bird strike", "volatil", "uccell", "stormo",
+        "mayday", "pan pan", "pan",
+        "esplosivo", "explosive", "esplosione", "explosion"
     )
 
     /** R37-C: short critical stems — Damerau≤1 only for tokens ≥4; length-3 → uncertain only. */
@@ -2475,7 +2568,9 @@ object AletheiaOfflineSafetyGuards {
         // R43-W5: Italian «vuol dire» — dire≠fire via Damerau≤1.
         "dire", "vuol", "vuole", "parole", "semplici", "ricordarmi",
         // R52: pilot≠pitot; STAR approach ≠ stab; never Damerau-arm system roots.
-        "pilot", "pilots", "pilota", "piloti", "star", "stars"
+        "pilot", "pilots", "pilota", "piloti", "star", "stars",
+        // R53-S1: flap/slat Damerau FP guards (flat≠flap, slap≠slat, flake≠flap).
+        "flat", "slap", "flake", "flakes", "flag", "flags", "flash", "flask"
     )
 
     /** Joined compounds that already encode hazard + failure (word-boundary free). */
