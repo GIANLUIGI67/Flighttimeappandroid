@@ -253,43 +253,74 @@ class AletheiaOfflineEngine(
         }
 
         /**
-         * R45-Z1: close this message (no unansweredAside / tracked residue into next FTL).
-         * Preserve only cite-worthy leftovers: opaque inventeds (R10), soft inventeds on
-         * app/social (R11), ambiguous factor abbrevs, digit/day fragments (R12), factors.
+         * R46-A1 (inverted): fully close ONLY when the message has no clock/digit duty
+         * residue, day, regulation, duty-turn vocab, or recognized factor — otherwise keep
+         * pending and cite as before R45 (never silent-drop). Soft letter inventeds only on
+         * FIXED_SOCIAL (R11); FIXED_APP must not park normal words (R46-A4).
          */
-        fun closeCompleteNonDutyReply(preserveSoftLetterInventeds: Boolean = false) {
+        /**
+         * @param preserveSoftLetterInventeds FIXED_SOCIAL: open-class ≥6 (R11).
+         * @param keepLongLetterInventeds FIXED_APP only: letter inventeds ≥8 (zibblefrotz).
+         *   Manuals / study / OTHER must NOT treat everyday words («traverso») as inventeds.
+         */
+        fun closeCompleteNonDutyReply(
+            preserveSoftLetterInventeds: Boolean = false,
+            keepLongLetterInventeds: Boolean = false
+        ) {
+            val mustKeep =
+                AletheiaOfflineNativeGuards.messageMustRemainPendingAfterNonDutyReply(trimmed)
             val opaque = AletheiaOfflineNativeGuards.opaqueInventedOpenClassTokens(trimmed)
-            val soft = if (preserveSoftLetterInventeds) {
-                AletheiaOfflineNativeGuards
-                    .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
-                    .filter { it.length >= 6 }
-            } else {
-                emptyList()
+            val allToks = AletheiaOfflineNativeGuards
+                .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
+            val soft = when {
+                preserveSoftLetterInventeds ->
+                    allToks.filter { it.length >= 6 }
+                keepLongLetterInventeds ->
+                    // R46-A4 / R11: FIXED_APP keeps long letter inventeds (zibblefrotz),
+                    // never ordinary short app words (come/app/crediti).
+                    allToks.filter { tok ->
+                        tok.length >= 8 && tok.all { ch -> ch.isLetter() }
+                    }
+                else -> emptyList()
             }
             val inventeds = (opaque + soft).distinct()
             val hasAmbiguousAbbrev = Regex(
                 """\b(?:dh|res|rst|wcl)\b""",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(trimmed)
-            val digitOrDay =
-                AletheiaOfflineNativeGuards.hasCiteWorthyDigitOrDayResidue(trimmed)
+            // Bare abbrevs only matter for FIXED_APP priorUnused (R11-T2); manuals ignore them.
+            val citeBareAbbrev = keepLongLetterInventeds && hasAmbiguousAbbrev
             val factor = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
-            // Wipe closed-message ingest residue (vento/traverso) first.
+            val keepCite = mustKeep || inventeds.isNotEmpty() || citeBareAbbrev
+            if (keepCite) {
+                // R46-A1: do NOT markClosed / ignorePrior — park for citation like pre-R45.
+                if (factor) {
+                    val isolated = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
+                        ?: trimmed.trim().take(120)
+                    session.rememberPendingBlocking(isolated, recognizedFactor = true)
+                } else if (inventeds.isNotEmpty() && !session.pendingBlockingIsRecognizedFactor) {
+                    // Long inventeds (zibblefrotz) stay pending-UNREC.
+                    // R11-T2 / R46-A4: bare dh/res/rst/wcl in FIXED_APP alone are only
+                    // priorUnused (privacy cite) — never UNREC-block the next clean plan.
+                    val note = if (citeBareAbbrev) {
+                        (inventeds + listOfNotNull(
+                            Regex("""\b(?:dh|res|rst|wcl)\b""", RegexOption.IGNORE_CASE)
+                                .find(trimmed)?.value?.lowercase()
+                        )).distinct().joinToString(" ")
+                    } else {
+                        inventeds.joinToString(" ")
+                    }
+                    if (note.isNotBlank()) {
+                        session.rememberPendingBlocking(note, recognizedFactor = false)
+                    }
+                }
+                // Bare abbrev-only: rememberPriorUnused below; no pendingBlocking.
+                rememberPriorUnusedIfNeeded()
+                session.clearUnansweredAside()
+                return
+            }
+            // Safe close: no duty/factor/clock/invented residue.
             session.markClosedCompleteNonDutyReply(trimmed, clearNonRecognizedPending = true)
-            if (inventeds.isNotEmpty() && !session.pendingBlockingIsRecognizedFactor) {
-                session.rememberPendingBlocking(
-                    inventeds.joinToString(" "),
-                    recognizedFactor = false
-                )
-            }
-            if (factor) {
-                val isolated = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
-                    ?: trimmed.trim().take(120)
-                session.rememberPendingBlocking(isolated, recognizedFactor = true)
-            }
-            if (inventeds.isNotEmpty() || hasAmbiguousAbbrev || digitOrDay || factor) {
-                session.rememberPriorUnusedMessage(trimmed)
-            }
         }
 
         // R36-6 / R41-R4: clear study emergency ask. Verified memory-item / limit cards may
@@ -317,6 +348,24 @@ class AletheiaOfflineEngine(
             return fixed(
                 AletheiaOfflineSafetyGuards.fixedStudyManualsDeferral(promptLangEarly)
             )
+        }
+
+        // R46-A5: FIXED_APP / HOLDOVER before NativeGuards so app credits / daily-limit /
+        // HOT are not swallowed by incomplete FTL asks. Do NOT early-return FIXED_SOCIAL:
+        // polite yes / thanks must still reach confirm / soft-aside in NativeGuards.
+        // safetyHit already prefers FTL_INCOMPLETE when calculator-shaped.
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP && !pureConfirm && !pureReject) {
+            closeCompleteNonDutyReply(keepLongLetterInventeds = true)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return fixed(safetyHit!!.text)
+        }
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER && !pureConfirm && !pureReject) {
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.clearUnansweredAside()
+            session.markAwaitingFalseAlarmClearance()
+            session.markClosedCompleteNonDutyReply(trimmed)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return fixed(safetyHit!!.text)
         }
 
         AletheiaOfflineNativeGuards.replyDetailed(trimmed, locale, previousUserMessages, session)?.let { hit ->
@@ -381,22 +430,10 @@ class AletheiaOfflineEngine(
             return fixed(refuse)
         }
 
-        // R25-4 / R44-X4 / R45-Z1: greeting / thanks / app-use after duty confirm, before
-        // manuals — complete fixed reply closes the message (never manuals residue).
-        // R11: soft inventeds / ambiguous abbrevs mixed into app/social stay citable.
-        if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL ||
-            route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP
-        ) {
+        // R25-4 / R44-X4 / R45-Z1: greeting / thanks after duty confirm, before manuals.
+        // R11: soft inventeds on FIXED_SOCIAL stay citable.
+        if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_SOCIAL) {
             closeCompleteNonDutyReply(preserveSoftLetterInventeds = true)
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(safetyHit!!.text)
-        }
-        // Holdover always refuses (never a manuals card). R45-Z1: full wipe + closed reply.
-        if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER) {
-            session.clearDutyData(wipeUnusedAndPending = true)
-            session.clearUnansweredAside()
-            session.markAwaitingFalseAlarmClearance()
-            session.markClosedCompleteNonDutyReply(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
         }

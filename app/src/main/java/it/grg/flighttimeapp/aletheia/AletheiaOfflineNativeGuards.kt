@@ -71,30 +71,73 @@ object AletheiaOfflineNativeGuards {
      */
     fun hasCiteWorthyDigitOrDayResidue(message: String): Boolean {
         val low = normalizedParameterText(message)
-        if (DAY_OR_DATE_WORD.containsMatchIn(low) &&
-            (
-                ANOTHER_SECTOR.containsMatchIn(low) ||
-                    Regex(
-                        """\b(?:sectors?|legs?|settor[ei]|tratt[ae])\b""",
-                        RegexOption.IGNORE_CASE
-                    ).containsMatchIn(low)
-                )
+        if (DAY_OR_DATE_WORD.containsMatchIn(low)) return true
+        // Clocks always cite-worthy (R46-A1: «inizio alle 05:15» without sectors).
+        if (Regex("""\b\d{1,2}[:.]\d{2}\b""").containsMatchIn(low)) return true
+        // R46-A1: aircraft / V-speed labels (A320, V1, VR, FL350) alone are not duty residue.
+        val strippedIds = Regex(
+            """\b(?:v[1r]?|v2|vr|vref|vlo|vmo|mmo|fl\d{2,3}|[a-z]{1,3}\d{1,4}[a-z]?)\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(low, " ")
+        if (!Regex("""\d""").containsMatchIn(strippedIds)) return false
+        val hasSector = Regex(
+            """\b(?:sectors?|legs?|settor[ei]|tratt[ae]|flights?|voli)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(strippedIds)
+        if (hasSector) {
+            val consume = consumeDutyMessage(message)
+            val complete =
+                consume.parsed.regulation != null &&
+                    consume.parsed.startMinutes != null &&
+                    consume.parsed.sectors != null
+            return !complete
+        }
+        // Duty-field-linked quantities (report/inizio/sectors…) without a full plan.
+        return hasDutyFieldLinkedQuantity(strippedIds) ||
+            parseDutyInput(strippedIds).unassignedQuantities.any { q ->
+                !IDENTIFIER_SHAPE.matches(q.trim())
+            }
+    }
+
+    /**
+     * R46-A1 (inverted close rule): a answered non-duty message may fully close ONLY when it
+     * carries no clock/digit duty residue, day word, regulation name, duty-turn vocabulary,
+     * or recognized factor. When in doubt → remain pending and cite (never silent-drop).
+     * Aircraft labels (A320, V1) alone do not keep the message open.
+     */
+    fun messageMustRemainPendingAfterNonDutyReply(message: String): Boolean {
+        if (message.isBlank()) return false
+        if (hasBlockingDutyFactorCue(message)) return true
+        val low = normalizedParameterText(message)
+        if (DAY_OR_DATE_WORD.containsMatchIn(low)) return true
+        if (Regex(
+                """\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl|fdp)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
         ) {
             return true
         }
-        if (!Regex("""\d""").containsMatchIn(low)) return false
-        val hasSector = Regex(
-            """\b(?:sectors?|legs?|settor[ei]|tratt[ae])\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(low)
-        if (!hasSector) return false
-        val consume = consumeDutyMessage(message)
-        val complete =
-            consume.parsed.regulation != null &&
-                consume.parsed.startMinutes != null &&
-                consume.parsed.sectors != null
-        return !complete
+        if (DUTY_TURN_VOCAB_CUE.containsMatchIn(low)) return true
+        if (hasCiteWorthyDigitOrDayResidue(message)) return true
+        if (opaqueInventedOpenClassTokens(message).isNotEmpty()) return true
+        if (AMBIGUOUS_FACTOR_ABBREV_CUE.containsMatchIn(low) &&
+            (hasFtlSchemeOrDutyFields(low) || DUTY_INTENT.containsMatchIn(low) ||
+                isAloneAmbiguousFactorAbbrevs(low))
+        ) {
+            return true
+        }
+        return false
     }
+
+    /** Duty-turn vocabulary that keeps a replied message pending (R46-A1). */
+    private val DUTY_TURN_VOCAB_CUE = Regex(
+        """\b(?:""" +
+            """inizio|report|presentazione|presentation|start|sectors?|legs?|settor[ei]|""" +
+            """tratt[ae]|flights?|voli|duty|servizio|fdp|ftl|""" +
+            """acro|check[\s-]?in|reporting\s+time|ora\s+di\s+inizio""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     private val AMBIGUOUS_FACTOR_ABBREV_TOKENS = setOf("dh", "res", "rst", "wcl")
 
@@ -4561,7 +4604,7 @@ object AletheiaOfflineNativeGuards {
             """riposo\s+(?:spezzat\w*|frazionat\w*|ridott\w*)|duty\s+spezzat\w*|""" +
             """frazionat\w*(?:\s+con\s+pausa)?|reduced\s+rest|poco\s+riposo|""" +
             """wocl|window\s+of\s+circadian\s+low|back\s+of\s+the\s+clock|""" +
-            """positioning|posizionamento|deadhead|dead\s*-?\s*head|trasferiment\w*|""" +
+            """positioning|posizionamento|deadhead(?:ing|ed)?|dead\s*-?\s*head(?:ing|ed)?|trasferiment\w*|""" +
             """(?:time\s*)?zones?|fusi?\s+orar\w*|fusorari|""" +
             """commander(?:'s)?\s+extension|commanders?\s+discretion|""" +
             """estensione\s+del\s+comandante|discrezione\s+del\s+comandante|""" +
@@ -5234,7 +5277,7 @@ object AletheiaOfflineNativeGuards {
             """acclimat\w*|aumentat\w*|augment\w*|spezzat\w*|frazionat\w*|split|""" +
             """estensione|extension|discrezione|discretion|rinforzat\w*|comandante|commander|""" +
             """unknown|tbd|tba|extra|planned|pianificat\w*|sconosciut\w*|""" +
-            """positioning|posizionamento|deadhead|dead\s*-?\s*head|fusi?\s+orar\w*|fusorari|""" +
+            """positioning|posizionamento|deadhead(?:ing|ed)?|dead\s*-?\s*head(?:ing|ed)?|fusi?\s+orar\w*|fusorari|""" +
             """wocl|window\s+of\s+circadian\s+low|back\s+of\s+the\s+clock|reduced\s+rest|poco\s+riposo|""" +
             """reperibilit[aà]|reperibile|on\s+call|""" +
             """relief\s+pilot|pilota\s+di\s+rilievo|terzo\s+pilota|""" +

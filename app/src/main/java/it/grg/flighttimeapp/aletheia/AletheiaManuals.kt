@@ -79,7 +79,11 @@ object AletheiaManuals {
             """.trimIndent()
         ),
         Entry(
-            keywords = listOf("go-around", "go around", "missed approach", "riattaccata"),
+            keywords = listOf(
+                "go-around", "go around", "missed approach", "riattaccata",
+                // R46-A4: balked landing closes like go-around study card.
+                "balked landing", "balked"
+            ),
             title = "Go-around / missed approach",
             titleIt = "Riattaccata / missed approach",
             priority = 8,
