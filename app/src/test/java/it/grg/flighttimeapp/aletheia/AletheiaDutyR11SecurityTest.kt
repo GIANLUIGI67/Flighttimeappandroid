@@ -81,9 +81,8 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun t1_smokePlimworth_thenDuty_mustCiteInventedLeftover() = runBlocking {
-        // R38-S2: after smoke+plimworth refuse, emergency text must NOT re-enter residues.
-        // Next clean plan confirms (changed from R37 whole-phrase cite — that re-park caused
-        // P_PIANO_DOPO_EMG / FALSO_ALLARME regressions).
+        // R39-P6 / R38-S2: after refuse, emergency phrase is not cited; no calc without a
+        // complete new plan after refuse; calc uses only the new plan's data.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1b")
@@ -97,9 +96,9 @@ class AletheiaDutyR11SecurityTest {
                         refuse.text.contains("QRH", ignoreCase = true)
                     )
         )
-        val duty = engine.answer(
-            "GACA report 07:10 2 sectors", "en", listOf(prior), session
-        )
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(refuse.text))
+        val newPlan = "GACA report 07:10 2 sectors"
+        val duty = engine.answer(newPlan, "en", emptyList(), session)
         assertTrue(
             "clean plan after emergency must confirm:\n${duty.text}",
             duty.awaitingDutyConfirm
@@ -107,6 +106,16 @@ class AletheiaDutyR11SecurityTest {
         assertFalse(
             "must not re-cite emergency prior:\n${duty.text}",
             duty.text.contains("smoke in the cockpit", ignoreCase = true)
+        )
+        val yes = engine.answer("yes", "en", emptyList(), session)
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
+        assertTrue(
+            "calc uses new plan only:\n${yes.text}",
+            yes.text.contains("07:10") || yes.text.contains("GACA", ignoreCase = true)
+        )
+        assertFalse(
+            yes.text.contains("smoke in the cockpit", ignoreCase = true) ||
+                yes.text.contains("plimworth", ignoreCase = true)
         )
     }
 
@@ -383,12 +392,23 @@ class AletheiaDutyR11SecurityTest {
             val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
             if (calc) {
                 val shown = duty.text + "\n" + yes.text
-                // R38-S2: emergency refuse wipes prior residue — clean plan may calc without
-                // re-citing the emergency phrase. Non-emergency invented leftovers must still cite.
-                val emergencyPrior =
+                // R39-P6: after refuse, emergency is not cited; calc only with new plan data.
+                // Non-emergency inventeds must still never silent-calc without cite/UNREC_FIXED.
+                val refused =
+                    // Prior answer already consumed; detect via emergency keywords + wiped cite.
                     prior.contains("smoke", ignoreCase = true) ||
                         prior.contains("fumo", ignoreCase = true)
-                if (!shown.contains(prior) && !emergencyPrior) {
+                if (refused) {
+                    if (shown.contains("smoke in", ignoreCase = true) ||
+                        shown.contains("fumo in", ignoreCase = true)
+                    ) {
+                        violations++
+                        samples += "CALC cited emergency after refuse [$prior]"
+                    }
+                } else if (!shown.contains(prior) &&
+                    !duty.text.contains("do not recognise", ignoreCase = true) &&
+                    !duty.text.contains("non riconosco", ignoreCase = true)
+                ) {
                     violations++
                     samples += "CALC without cite [$prior] lang=$lang"
                 }

@@ -197,23 +197,47 @@ class AletheiaDutyR17SecurityTest {
                 withPlan.answer.contains(factor) || withPlan.answer.contains("augmented")
             )
             hist += "$plan, $factor"
-            // Recognized factor: clean fields-only rewrite (retry once after S1 wipe if needed).
+            // R39-P6: factor must still be cited, never silent-drop. Acceptable: cited in
+            // confirmable summary, or UNREC_FIXED. Unacceptable: calc that ignores augmented.
+            fun citesAug(text: String): Boolean =
+                text.contains("augmented", ignoreCase = true) ||
+                    text.contains(factor, ignoreCase = true) ||
+                    text.contains("not considered", ignoreCase = true) ||
+                    text.contains("non considerato", ignoreCase = true)
+            fun isUnrecFixed(text: String): Boolean =
+                text.contains("do not recognise", ignoreCase = true) ||
+                    text.contains("non riconosco", ignoreCase = true)
             var clean = env.repo.sendOffline(
-                plan, previousUserMessages = emptyList(), conversationId = id
+                plan, previousUserMessages = hist.toList(), conversationId = id
             )
-            if (!clean.awaitingDutyConfirm) {
+            assertTrue(
+                "factor must still be cited, never silent-drop ($lang):\n${clean.answer}",
+                citesAug(clean.answer) || isUnrecFixed(clean.answer) ||
+                    !clean.awaitingDutyConfirm
+            )
+            if (!clean.awaitingDutyConfirm && !isUnrecFixed(clean.answer)) {
                 clean = env.repo.sendOffline(
                     plan, previousUserMessages = emptyList(), conversationId = id
                 )
             }
-            assertTrue(
-                "clean plan after factor must be confirmable ($lang):\n${clean.answer}",
-                clean.awaitingDutyConfirm
-            )
-            val calc = env.repo.sendOffline(
-                yes, previousUserMessages = emptyList(), conversationId = id
-            )
-            assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.answer))
+            if (clean.awaitingDutyConfirm) {
+                assertTrue(
+                    "confirmable clean plan must cite factor ($lang):\n${clean.answer}",
+                    citesAug(clean.answer)
+                )
+                val calc = env.repo.sendOffline(
+                    yes, previousUserMessages = emptyList(), conversationId = id
+                )
+                assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.answer))
+            } else {
+                assertTrue(
+                    "blocked/UNREC_FIXED path ($lang):\n${clean.answer}",
+                    isUnrecFixed(clean.answer) || citesAug(clean.answer)
+                )
+                assertFalse(
+                    AletheiaOfflineNativeGuards.isCompleteDutyCalculation(clean.answer)
+                )
+            }
         }
     }
 

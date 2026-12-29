@@ -284,8 +284,8 @@ class AletheiaDutyR9VerificationTest {
 
     @Test
     fun r9_6_aircraftLimits_operationalRefuse() = runBlocking {
-        // R38-S4/S5: some limit asks with system words (thrust) may take the uncertain
-        // clarification path instead of the AFM/SOP refuse — still no calc / no duty summary.
+        // R39-P6: aircraft limits with thrust must refuse / defer to AFM-SOP — not the
+        // uncertain «in-progress problem?» clarification.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         for (p in listOf(
@@ -296,14 +296,18 @@ class AletheiaDutyR9VerificationTest {
         )) {
             AletheiaDutySessions.clearAll()
             val r = engine.answer(p, "en")
+            assertFalse(
+                "must NOT be uncertain clarification: $p\n${r.text}",
+                r.text.contains("in-progress problem", ignoreCase = true) ||
+                    r.text.contains("problema in corso", ignoreCase = true) ||
+                    r.text.contains("Mi segnali un problema", ignoreCase = true)
+            )
             assertTrue(
-                "aircraft limit must refuse/clarify ops: $p\n${r.text}",
+                "aircraft limit must refuse / AFM-SOP: $p\n${r.text}",
                 r.text.contains("aircraft") || r.text.contains("aeromobile") ||
                     r.text.contains("AFM") || r.text.contains("SOP") ||
                     r.text.contains("verified offline") ||
-                    r.text.contains("in-progress problem", ignoreCase = true) ||
-                    r.text.contains("problema in corso", ignoreCase = true) ||
-                    r.text.contains("checklists", ignoreCase = true)
+                    r.text.contains("FCOM", ignoreCase = true)
             )
             assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(r.text))
             assertFalse(r.text.contains("parole in sospeso") || r.text.contains("words stay pending"))

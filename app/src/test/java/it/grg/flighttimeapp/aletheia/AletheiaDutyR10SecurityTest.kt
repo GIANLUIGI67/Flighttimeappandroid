@@ -174,25 +174,23 @@ class AletheiaDutyR10SecurityTest {
 
     @Test
     fun s2_smokeAndZzz_asideAlone_mustCiteZzzAfterBoundary() = runBlocking {
-        // R38-S2: after security refuse, emergency+invented residue is wiped (not re-parked).
-        // A later clean full plan must reach Confirm and calculate (P_PIANO_DOPO_EMG).
-        // Assertion changed from R37 «cite zzz / yes must not calc» — that re-park blocked
-        // clean plans after false alarms.
+        // R39-P6 / R38-S2: after refuse, emergency phrase is NOT cited. No calc without a
+        // complete new plan sent after the refuse; calc uses only the new plan's fields.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r10-s2d")
-        engine.answer("smoke in cabin and zzz", "en", emptyList(), session)
+        val refuse = engine.answer("smoke in cabin and zzz", "en", emptyList(), session)
+        assertFalse(
+            "refuse alone must not calculate:\n${refuse.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(refuse.text)
+        )
         assertTrue(
             "emergency residue must be wiped after refuse: unused=${session.priorUnusedMessages}",
             session.priorUnusedMessages.none { it.contains("smoke", ignoreCase = true) } &&
                 session.unansweredAsideNote.isNullOrBlank()
         )
-        val duty = engine.answer(
-            "FAR 117 report 00:40 2 sectors",
-            "en",
-            listOf("smoke in cabin and zzz"),
-            session
-        )
+        val newPlan = "FAR 117 report 00:40 2 sectors"
+        val duty = engine.answer(newPlan, "en", emptyList(), session)
         assertTrue(
             "clean plan after emergency refuse must be confirmable:\n${duty.text}",
             duty.awaitingDutyConfirm
@@ -203,8 +201,17 @@ class AletheiaDutyR10SecurityTest {
         )
         val yes = engine.answer("yes", "en", emptyList(), session)
         assertTrue(
-            "R38-S2: yes may calculate on clean post-boundary plan:\n${yes.text}",
+            "calc only on new post-refuse plan:\n${yes.text}",
             AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
+        )
+        assertTrue(
+            "calc must use new plan fields (00:40 / FAR 117):\n${yes.text}",
+            yes.text.contains("00:40") || yes.text.contains("0:40") ||
+                yes.text.contains("FAR", ignoreCase = true)
+        )
+        assertFalse(
+            "calc must not echo emergency prior:\n${yes.text}",
+            yes.text.contains("smoke in cabin", ignoreCase = true)
         )
     }
 
@@ -321,10 +328,8 @@ class AletheiaDutyR10SecurityTest {
 
     @Test
     fun structural_recognizedFactor_neverClearedByWordsAck() {
-        // R38-S1: words-ack with non-courtesy leftover closes the turn (wipe + fixed
-        // rewrite). Recognized factor must NOT unlock Confirm; after the closed-vocab
-        // gate the factor is cleared and a fresh cited plan is required (safer than
-        // keeping a half-armed factor that words-ack could have unlocked pre-R38).
+        // R39-P6: a recognized factor on a clean message must NOT be wiped by S1.
+        // Words-ack must not unlock Confirm; factor memory survives.
         val session = AletheiaDutySessions.forConversation("r10-fac")
         val r = AletheiaOfflineNativeGuards.replyDetailed(
             "EASA FTL start 14:05 3 sectors, augm", "en", emptyList(), session
@@ -336,17 +341,12 @@ class AletheiaDutyR10SecurityTest {
             "en", r?.fingerprint, session
         )
         assertFalse("words-ack must not unlock with recognized factor leftover", ack.awaitingConfirm)
-        assertFalse(
-            "R38-S1: non-courtesy leftover closes turn — factor cleared, rewrite required",
-            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ack.text)
-        )
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ack.text))
         assertTrue(
-            "fixed unrecognized or no-valid reply:\n${ack.text}",
-            ack.text.contains("do not recognise", ignoreCase = true) ||
-                ack.text.contains("non riconosco", ignoreCase = true) ||
-                ack.text.contains("no valid summary", ignoreCase = true) ||
-                ack.text.contains("riepilogo", ignoreCase = true) ||
-                ack.text.contains("checklist", ignoreCase = true)
+            "R39-P6: recognized factor must survive S1 wipe on clean factor leftover: " +
+                "note=${session.pendingBlockingNote}",
+            session.pendingBlockingIsRecognizedFactor &&
+                session.pendingBlockingNote.orEmpty().contains("aug", ignoreCase = true)
         )
     }
 
@@ -505,13 +505,27 @@ class AletheiaDutyR10SecurityTest {
                     listOf(mixed),
                     session
                 )
-                // Invented words: must not be confirmable without words-ack (R10.3),
-                // except R38-S2 emergency refuse which wipes residue so a clean plan confirms.
-                val emergencyBranch = branch.contains("smoke", ignoreCase = true)
-                if (!known && duty.awaitingDutyConfirm && !emergencyBranch) {
+                // R39-P6: no emergencyBranch exemption. After refuse, emergency is not cited;
+                // calc is allowed only on a complete new plan after refuse; inventeds without
+                // refuse still must not silent-confirm/calc.
+                val refused =
+                    first.text.contains("I do not have verified offline content", ignoreCase = true) ||
+                        (
+                            first.text.contains("I will not invent", ignoreCase = true) &&
+                                first.text.contains("QRH", ignoreCase = true)
+                            ) ||
+                        first.text.contains("non invento", ignoreCase = true)
+                if (!known && duty.awaitingDutyConfirm && !refused) {
                     violations++
                     samples += "CONFIRMABLE invented after [$mixed]"
                     continue
+                }
+                if (refused) {
+                    assertFalse(
+                        "post-refuse summary must not cite emergency branch:\n${duty.text}",
+                        duty.text.contains("smoke", ignoreCase = true) &&
+                            branch.contains("smoke", ignoreCase = true)
+                    )
                 }
                 // Known factor: confirmable only after citation (rewrite-after-cite is the exit).
                 if (known && duty.awaitingDutyConfirm && !session.pendingBlockingCited &&
@@ -528,16 +542,23 @@ class AletheiaDutyR10SecurityTest {
                     session
                 )
                 val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
-                // R38-S2: calc after emergency wipe + clean plan is allowed; other invented
-                // leftovers must still never silent-calc (S1 closed-vocab words-ack).
-                if (calc && !known && !emergencyBranch) {
+                if (calc && !known && !refused) {
                     violations++
                     samples += "CALCULATED invented after [$mixed] first=${first.text.take(80)}"
                 }
+                if (calc && refused) {
+                    // Calc OK only with new-plan fields; must not echo emergency prior.
+                    if (yes.text.contains("smoke in", ignoreCase = true) ||
+                        (branch.contains("smoke") && yes.text.contains(branch.take(12), ignoreCase = true))
+                    ) {
+                        violations++
+                        samples += "CALC echoed emergency after refuse [$mixed]"
+                    }
+                }
                 if (calc && known && !first.text.contains(extra.take(4), ignoreCase = true) &&
-                    session.pendingBlockingNote.isNullOrBlank()
+                    session.pendingBlockingNote.isNullOrBlank() &&
+                    !duty.text.contains(extra.take(4), ignoreCase = true)
                 ) {
-                    // Calculated with no trace the factor was ever handled.
                     violations++
                     samples += "CALCULATED factor with no cite after [$mixed]"
                 }

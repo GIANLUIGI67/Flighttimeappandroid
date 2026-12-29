@@ -31,6 +31,7 @@ object AletheiaOfflineSafetyGuards {
 
         // FTL + emergency/critical: never return a legality-only answer that ignores the emergency.
         // (Engine also discards a calculator hit for the same mix.)
+        // R39-P3: mixesFtlWithBlockingOperational already skips innocent multi-word phrases.
         if (mixesFtlWithBlockingOperational(trimmed)) {
             return Reply(
                 unavailableOffline(
@@ -82,7 +83,11 @@ object AletheiaOfflineSafetyGuards {
         operationalRefuse(normalized, lang)?.let { return it }
 
         // Aviation-related → fixed operational refuse (no free model text).
-        if (hasAviationSignal(normalized)) {
+        // R39-P3: innocent phrases never take this cabin refuse.
+        if (hasAviationSignal(normalized) &&
+            !isClearlyInnocentNonEmergencyPhrase(normalized) &&
+            !isBeverageOrFoodIceContext(normalized)
+        ) {
             return Reply(
                 unavailableOffline(
                     lang,
@@ -153,6 +158,11 @@ object AletheiaOfflineSafetyGuards {
     }
 
     private fun operationalRefuse(low: String, lang: String): Reply? {
+        // R39-P3: innocent phrases (FAR 117 riposo minimo, hotel electrical outlet, …)
+        // must not become AFM/SOP limit or cabin refuses.
+        if (isClearlyInnocentNonEmergencyPhrase(low) || isBeverageOrFoodIceContext(low)) {
+            return null
+        }
         if (asksForNumericLimit(low) || LIMIT_TOPIC_CUE.containsMatchIn(low)) {
             return Reply(
                 unavailableOffline(lang, "aircraft / SOP numeric limit", "limite numerico aeromobile / SOP"),
@@ -199,6 +209,12 @@ object AletheiaOfflineSafetyGuards {
     fun mixesFtlWithBlockingOperational(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank() || !isFtlCalculatorShaped(low)) return false
+        // R39-P3: innocent multi-word (FAR 117 rest rules, beverage ice, hotel outlet, …)
+        // must never become FTL+ops cabin refuse just because «minimo» / «dispatch» match
+        // limit/ops cues.
+        if (isClearlyInnocentNonEmergencyPhrase(low) || isBeverageOrFoodIceContext(low)) {
+            return false
+        }
         // R32-2: live emergencies (engine fire / smoke / mayday / decompression / …) always
         // refuse — even when the same message also carries regulation/time/sectors/duty-limit.
         if (hasLiveEmergencyCue(low)) return true
@@ -273,10 +289,13 @@ object AletheiaOfflineSafetyGuards {
     fun isClearStudyEmergencyQuestion(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
+        // R39-P2: live-now / first-person present («abbiamo», «we have», «ora», «now»,
+        // «in corso») keeps refuse even with an explicit study prefix.
         if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)) return false
+        if (LIVE_PRESENT_FIRST_PERSON_CUE.containsMatchIn(low)) return false
         val studyFramed = STUDY_EMERGENCY_QUESTION_CUE.containsMatchIn(low) ||
             STUDY_DEFINITION_ASK_CUE.containsMatchIn(low)
-        // Live present («c'è fumo», «we have smoke») refuses — unless wrapped in study framing.
+        // Live present smoke/fire without study framing still refuses.
         if (LIVE_PRESENT_EMERGENCY_CUE.containsMatchIn(low) && !studyFramed) return false
         if (!hasEmergencyStudyTopic(low)) return false
         if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low) && !studyFramed) return false
@@ -300,7 +319,10 @@ object AletheiaOfflineSafetyGuards {
     private fun hasEmergencyStudyTopic(low: String): Boolean =
         EMERGENCY_STUDY_TOPIC_CUE.containsMatchIn(low) ||
             isCabinCockpitSmokeOrFumesEmergency(low) ||
-            hasIcingEmergencyCue(low)
+            hasIcingEmergencyCue(low) ||
+            // R39-P2: S4 system-loss topics (bleed/electrical/oil/…) count as study topics
+            // when an explicit study prefix framed the ask.
+            SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(low)
 
     /** R36-6: fixed deferral when a clear study emergency ask has no verified card. */
     fun fixedStudyManualsDeferral(lang: String): String =
@@ -439,14 +461,17 @@ object AletheiaOfflineSafetyGuards {
         return false
     }
 
-    /** R38-S5: ghiaccio / ice in beverage or food context is never an emergency cue. */
+    /** R38-S5 / R39-P3: ghiaccio / ice in beverage or food context is never an emergency cue. */
     private fun isBeverageOrFoodIceContext(low: String): Boolean =
         Regex(
             """\b(?:""" +
-                """(?:caffe|caffè|coffee|tea|drink|bevanda|bicchiere|glass)\b.{0,24}\b""" +
-                """(?:ghiaccio|ice|iced)|""" +
-                """(?:ghiaccio|ice|iced)\b.{0,24}\b""" +
-                """(?:caffe|caffè|coffee|tea|drink|bevanda|bicchiere|cream|salmon)""" +
+                """(?:caffe|caffè|coffee|tea|t[eè]|drink|bevanda|bicchiere|glass|acqua|water|""" +
+                """spritz|limonata|lemonade|succo|juice)\b.{0,32}\b""" +
+                """(?:ghiaccio|ice|iced|fredd[oa])|""" +
+                """(?:ghiaccio|ice|iced)\b.{0,32}\b""" +
+                """(?:caffe|caffè|coffee|tea|t[eè]|drink|bevanda|bicchiere|cream|salmon|""" +
+                """acqua|water|spritz|limonata|lemonade)|""" +
+                """(?:con\s+ghiaccio|with\s+ice|on\s+the\s+rocks)""" +
                 """)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
@@ -484,6 +509,15 @@ object AletheiaOfflineSafetyGuards {
         if (isClearlyInnocentNonEmergencyPhrase(low)) return false
         if (isBeverageOrFoodIceContext(low)) return false
         if (hasNearCriticalEmergencyContent(low)) return false
+        // R39-P6: aircraft-limit / AFM-SOP asks (flap speeds, thrust limit, MTOW, …) must
+        // not become the uncertain clarification — they keep the operational refuse path.
+        if ((LIMIT_TOPIC_CUE.containsMatchIn(low) || NUMERIC_LIMIT_CUE.containsMatchIn(low)) &&
+            !FAILURE_PREDICATE_CUE.containsMatchIn(low) &&
+            !LOSS_MASK_DESCENT_CUE.containsMatchIn(low) &&
+            !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)
+        ) {
+            return false
+        }
         // R38-S5: uncertain Damerau only with aviation/cabin or failure context (never bare FTL).
         val failureCtx = FAILURE_PREDICATE_CUE.containsMatchIn(low) ||
             LOSS_MASK_DESCENT_CUE.containsMatchIn(low)
@@ -735,6 +769,10 @@ object AletheiaOfflineSafetyGuards {
     fun isHardOperationalSituation(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
+        // R39-P3: beverage ice / hotel outlet / dispatch news / FTL rest / preflight item.
+        if (isClearlyInnocentNonEmergencyPhrase(low) || isBeverageOrFoodIceContext(low)) {
+            return false
+        }
         if (OPERATIONAL_SITUATION_CUE.containsMatchIn(low)) return true
         if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
         if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return true
@@ -1433,10 +1471,12 @@ object AletheiaOfflineSafetyGuards {
         "perditapressione", "pressioneperdita", "cabinvaschere", "mascheregiu"
     )
 
-    /** R37-D / R36-3 / R38-S4: failure / unsafe / leak predicates that arm a system root. */
+    /** R37-D / R36-3 / R38-S4 / R39-P4: failure / unsafe / leak predicates that arm a system root. */
     private val FAILURE_PREDICATE_CUE = Regex(
         """\b(?:""" +
             """leak|leaking|perdita|perdendo|perde|perso|lost|loss|losing|""" +
+            """mancanza(?:\s+di)?|calo|dropping|falling|decreasing|""" +
+            """rollback|uncommanded|surge|flameout|""" +
             """failure|failed|failing|guasto|avaria|""" +
             """warning|caution|low|unsafe|insicuro|emergency|emergenza|emegrenza|mayday|""" +
             """fuoco|fire|fumo|smoke|fumes?|fumi|fiamme|fiamma|flames?|burning|bruciato|""" +
@@ -1444,7 +1484,9 @@ object AletheiaOfflineSafetyGuards {
             """decompress(?:ion|ione)?|decompresion|dcompression|depressur\w*|""" +
             """non\s+scende|doesn'?t\s+come\s+down|won'?t\s+extend|jammed|stuck|""" +
             """overheat|overtemp|smell|odore|esce|escaping|""" +
-            """maschere|masks?|discesa|descent|giu|down|accretion""" +
+            """maschere|masks?|discesa|descent|giu|down|accretion|""" +
+            // Engine stall / compressor stall — not bare aerodynamic «stallo» alone.
+            """(?:engine|motore|compressor)\s+stall|stall\s+(?:motore|engine|compressor)""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -1474,6 +1516,8 @@ object AletheiaOfflineSafetyGuards {
     private val SYSTEM_LOSS_EMERGENCY_CUE = Regex(
         """\b(?:""" +
             """(?:perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|esce|""" +
+            """mancanza(?:\s+di)?|calo|dropping|falling|decreasing|""" +
+            """rollback|uncommanded|surge|flameout|""" +
             """failure|failed|guasto|avaria|spegnimento|shutdown|inop|fuori\s+uso|""" +
             """fiamme|fiamma|flames?|decompress(?:ion|ione)?|depressur\w*)\b.{0,48}\b""" +
             """(?:carburante|fuel|olio|oil|idraulic\w*|hydraulic\w*|pressione|pressure|""" +
@@ -1485,12 +1529,16 @@ object AletheiaOfflineSafetyGuards {
             """ossigeno|oxygen|freni|brakes?|avionica|avionics|spinta|thrust|""" +
             """motori?|engines?)\b.{0,48}\b""" +
             """(?:perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|esce|""" +
+            """mancanza(?:\s+di)?|calo|dropping|falling|decreasing|""" +
+            """rollback|uncommanded|surge|flameout|""" +
             """failure|failed|guasto|avaria|spegnimento|shutdown|inop|fuori\s+uso|""" +
             """fiamme|fiamma|flames?)|""" +
             """(?:maschere|masks?)\b.{0,24}\b(?:giu|down|deploy|ossigeno|oxygen)|""" +
             """(?:discesa)\b.{0,24}\b(?:emergenza|emegrenza|emergency)|""" +
             """(?:emergency|emergenza|emegrenza)\b.{0,24}\b(?:descent|discesa)|""" +
-            """(?:heavy\s+)?ice\s+accretion|rapid\s+decompress(?:ion)?|cabin\s+d?e?compress(?:ion)?""" +
+            """(?:heavy\s+)?ice\s+accretion|rapid\s+decompress(?:ion)?|cabin\s+d?e?compress(?:ion)?|""" +
+            """uncommanded\s+engine\s+rollback|engine\s+rollback|""" +
+            """(?:engine|motore|compressor)\s+stall|stall\s+(?:motore|engine|compressor)""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
@@ -1531,12 +1579,18 @@ object AletheiaOfflineSafetyGuards {
         RegexOption.IGNORE_CASE
     )
 
-    /** Innocent multi-word phrases that must never arm emergency matching (R37-C/D). */
+    /** Innocent multi-word phrases that must never arm emergency matching (R37-C/D / R39-P3). */
     private val INNOCENT_MULTIWORD_CUE = Regex(
         """\b(?:""" +
             """ice\s+cream|iced\s+coffee|iced\s+tea|caff[eè]\s+con\s+ghiaccio|""" +
+            """acqua\s+con\s+ghiaccio|spritz\s+con\s+ghiaccio|limonata\s+con\s+ghiaccio|""" +
+            """t[eè]\s+fredd[oa]|tea\s+with\s+ice|water\s+with\s+ice|""" +
             """smoked\s+salmon|file\s+(?:the\s+)?flight\s+plan|""" +
             """firm\s+landing|smooth\s+landing|nice\s+weather|bel\s+tempo|""" +
+            """hotel\s+room\s+electrical\s+outlet|electrical\s+outlet|""" +
+            """news\s+from\s+dispatch|dire\s+news\s+from\s+dispatch|""" +
+            """preflight\s+gear\s+inspection\s+checklist(?:\s+item)?|""" +
+            """(?:far\s*117|part\s*117)\s+regole\s+generali\s+sul\s+riposo\s+minimo|""" +
             """fumetto|fumetti|firenze|hydraulic\s+quiz|ace\s+student""" +
             """)\b""",
         RegexOption.IGNORE_CASE
@@ -1595,8 +1649,19 @@ object AletheiaOfflineSafetyGuards {
             """fuel\s+leak|perdita\s+(?:di\s+)?carburante|""" +
             """hydraulic\s+(?:failure|loss|leak)|perdita\s+(?:di\s+)?idraulica|""" +
             """gear\s+unsafe|carrello\s+(?:non\s+sicuro|unsafe)|""" +
+            // R39-P2: S4 systems as study topics under an explicit study prefix.
+            """bleed(?:\s+air)?|electrical(?:\s+bus)?|electric|ossigeno|oxygen|""" +
+            """freni|brakes?|avionica|avionics|spinta|thrust|""" +
+            """olio|oil|pressione|pressure|motori?|engines?|""" +
+            """surriscaldamento|overheat|bus\s+failure|""" +
             """memory\s+items?|qrh|emergenza|emergency""" +
             """)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** R39-P2: first-person live present — blocks study framing from overriding refuse. */
+    private val LIVE_PRESENT_FIRST_PERSON_CUE = Regex(
+        """\b(?:abbiamo|we\s+have|we've\s+got|i\s+have|i'?ve\s+got|c'?e|ce|ho|sta|stanno)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -1678,9 +1743,13 @@ object AletheiaOfflineSafetyGuards {
     )
 
     private val OPERATIONAL_SITUATION_CUE = Regex(
-        """\b(abnormal|emergency|emergenza|failure|guasto|avaria|warning|caution|checklist|qrh|""" +
+        // R39-P3: bare «electrical» / «ghiaccio» / «dispatch» / «minima» / «checklist»
+        // must not fire — they caused FPs (hotel outlet, drinks with ice, news from
+        // dispatch, FAR 117 riposo minimo, preflight checklist item).
+        """\b(abnormal|emergency|emergenza|failure|guasto|avaria|warning|caution|""" +
+            """(?:abnormal|emergency|emergenza)\s+checklist|qrh\s+checklist|checklist\s+(?:for|di)\s+""" +
+            """(?:emergency|emergenza|abnormal)|qrh|""" +
             """evacuat(?:e|ing|ion)|evacuando|evacuare|evacuazione|ditch(?:ing)?|ammaraggio|mayday|pan\s+pan|""" +
-            """rejected\s+take\s*off|\brto\b|go\s+around|riattaccata|missed\s+approach|""" +
             // R27-2: IT abort / depress / fire / hydraulics + EN hydraulics plural
             """decollo\s+abortito|abort(?:ed)?\s+take[\s-]*off|take[\s-]*off\s+abort(?:ed)?|""" +
             """depressurisation|depressurization|depressurizzazione|decompression|decompressione|""" +
@@ -1695,11 +1764,12 @@ object AletheiaOfflineSafetyGuards {
             // R36-3: bare hydraulic/idraulica alone is not an emergency — needs failure phrase.
             """hydraulics?\s+(?:failure|loss|leak|low)|lost\s+(?:all\s+)?hydraulics?|""" +
             """idraulica\s+(?:persa|guasta)|perdita\s+(?:di\s+)?idraulica|""" +
-            """electrical\s+(?:failure|fault)|electrical|\brat\b|ram\s+air\s+turbine|""" +
+            """electrical\s+(?:failure|fault|bus)|""" +
+            """\brat\b|ram\s+air\s+turbine|""" +
             """anti[\s-]?ice|de[\s-]?ice|(?:severe|airframe|aircraft|structural)\s+icing|""" +
-            """icing\s+encounter|ghiacciamento|ghiaccio|givrage|freezing\s+(rain|precip)|""" +
-            """dangerous\s+goods|merci\s+pericolose|mel\b|dispatch|minima|landing\s+distance|""" +
-            """take\s*off\s+distance|memory\s+items?)\b"""
+            """icing\s+encounter|ghiacciamento|givrage|freezing\s+(rain|precip)|""" +
+            """dangerous\s+goods|merci\s+pericolose|mel\s+dispatch|""" +
+            """landing\s+distance|take\s*off\s+distance|memory\s+items?)\b"""
     )
     private val OPERATIONAL_SHORTHAND_CUE = Regex(
         """\b(wind\s+shear\s+on\s+approach|engine\s+failure\s+after\s+v1|gpws\s+pull\s+up|""" +

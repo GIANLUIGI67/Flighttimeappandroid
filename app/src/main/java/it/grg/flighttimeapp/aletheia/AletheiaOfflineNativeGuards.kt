@@ -75,17 +75,94 @@ object AletheiaOfflineNativeGuards {
         return s
     }
 
+    /**
+     * R39-P6: S1 closed-vocab wipe clears open-class leftovers but restores a recognized
+     * uncovered factor so a clean factor message is never silently dropped.
+     */
+    private fun clearDutyPreservingRecognizedFactor(session: AletheiaDutySession) {
+        val keepFactor = if (session.pendingBlockingIsRecognizedFactor) {
+            session.pendingBlockingNote?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        session.clearDutyData(wipeUnusedAndPending = true)
+        session.clearUnansweredAside()
+        if (keepFactor != null) {
+            session.rememberPendingBlocking(keepFactor, recognizedFactor = true)
+        }
+    }
+
     fun fixedUnrecognizedWordsReply(lang: String, tokens: List<String>): String {
-        val list = tokens.take(12).joinToString(", ")
+        // R39-P1: never echo digits / @ / + / _ / names / email / phone / uid in the reply.
+        val safe = privacySafeUnrecognizedTokens(tokens)
+        val listed = if (safe.isEmpty()) {
+            if (lang == "it") "alcune parole" else "some words"
+        } else {
+            safe.joinToString(", ")
+        }
         return if (lang == "it") {
-            "Ho trovato parole che non riconosco: $list. " +
+            "Ho trovato parole che non riconosco: $listed. " +
                 "Se c'è un problema in corso segui le checklist. " +
                 "Per il calcolo riscrivi solo i dati del turno."
         } else {
-            "I found words I do not recognise: $list. " +
+            "I found words I do not recognise: $listed. " +
                 "If there is an in-progress problem follow the checklists. " +
                 "For the calculation rewrite only the duty data."
         }
+    }
+
+    /**
+     * R39-P1: at most 5 alphabetic lowercase tokens of length 3–15 that are not common
+     * given names and contain no digits / @ / + / _. Otherwise the caller uses «alcune parole».
+     */
+    fun privacySafeUnrecognizedTokens(tokens: List<String>): List<String> {
+        return tokens.asSequence()
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .filter { tok ->
+                tok.length in 3..15 &&
+                    tok.all { ch -> ch in 'a'..'z' } &&
+                    tok !in COMMON_GIVEN_NAME_TOKENS
+            }
+            .distinct()
+            .take(5)
+            .toList()
+    }
+
+    /**
+     * R39-P1: scrub PII-shaped leftovers in «Not considered» / aside notes (email, phone,
+     * uid, common names). Short duty digits and flight/aircraft identifiers stay cited
+     * (R5 / R11 quantity safety). If only PII remains, return a generic label.
+     */
+    fun privacyScrubDisplayFragment(text: String?, lang: String = "en"): String? {
+        if (text.isNullOrBlank()) return null
+        val rawTokens = text
+            .split(Regex("""[\s,;:!?./\\()\[\]{}"']+"""))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val kept = rawTokens.filterNot { isPrivacySensitiveToken(it) }
+        if (kept.isEmpty()) {
+            return if (lang == "it") "alcune parole" else "some words"
+        }
+        return kept.joinToString(" ")
+    }
+
+    /**
+     * PII-shaped tokens: @ / + / _ / common names / email / phone-like digit runs (≥7 digits).
+     * Short duty quantities (12, 3) and flight ids (FL1234) are NOT PII for citation notes.
+     */
+    private fun isPrivacySensitiveToken(token: String): Boolean {
+        val t = token.trim().lowercase()
+        if (t.isEmpty()) return false
+        if (t.contains('@') || t.contains('+') || t.contains('_')) return true
+        if (t in COMMON_GIVEN_NAME_TOKENS) return true
+        if (Regex("""^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$""").matches(t)) return true
+        val digits = t.count { it.isDigit() }
+        val letters = t.count { it.isLetter() }
+        // Phone-like: long digit run with little/no letters (not FL1234 / 12s / A320).
+        if (digits >= 7 && letters == 0) return true
+        if (digits >= 9 && letters <= 2) return true
+        return false
     }
 
     private fun isClosedCourtesyFillerToken(token: String): Boolean {
@@ -98,11 +175,21 @@ object AletheiaOfflineNativeGuards {
         "buongiorno", "buonasera", "buonanotte", "salve", "ciao", "saluti",
         "hi", "hey", "hello", "morning", "afternoon", "evening",
         "grazie", "thanks", "thank", "thx", "prego",
-        "scusa", "scusi", "sorry", "eccomi", "please", "pls", "kindly",
+        "scusa", "scusi", "scusami", "sorry", "excuse", "eccomi",
+        "please", "pls", "kindly",
         "ok", "okay", "va", "bene", "okey",
         "favore", "per", "un", "una", "attimo", "momento", "sec", "second", "moment",
         "just", "one", "a", "the", "di", "del",
-        "good", "giorno", "sera"
+        "good", "giorno", "sera",
+        // R39-P5: common functional / help fillers (not aviation terms) — closed allowlist.
+        // «schema»/«scheme» stay here for lone leftover words-ack, but are NOT stripped in
+        // COURTESY_RESIDUE_STRIP (that would mask unapplied scheme corrections).
+        "schema", "scheme", "veloce", "quick", "question", "dunque",
+        "aiuti", "aiuto", "help", "mi", "me", "you", "can", "could",
+        "vorrei", "dimmi", "tell", "ask", "asking", "breve", "briefly",
+        "simply", "semplice", "rapidamente", "quickly", "qui", "here",
+        "ancora", "again", "quindi", "allora", "anyway", "perhaps", "forse",
+        "magari", "gentilmente"
     )
 
     private val CLOSED_COURTESY_FILLER_PHRASES = listOf(
@@ -111,7 +198,22 @@ object AletheiaOfflineNativeGuards {
         Regex("""^va\s+bene$"""),
         Regex("""^per\s+favore$"""),
         Regex("""^thank\s+you$"""),
-        Regex("""^grazie\s+mille$""")
+        Regex("""^grazie\s+mille$"""),
+        Regex("""^mi\s+aiuti\??$"""),
+        Regex("""^can\s+you\s+help(?:\s+me)?\??$"""),
+        Regex("""^please\s+help(?:\s+me)?\??$"""),
+        Regex("""^help(?:\s+me)?\??$"""),
+        Regex("""^quick\s+one\??$"""),
+        Regex("""^scusa(?:mi)?\??$""")
+    )
+
+    /** Common given names — never echoed in the fixed unrecognized reply (R39-P1). */
+    private val COMMON_GIVEN_NAME_TOKENS = setOf(
+        "marco", "luca", "paolo", "giulia", "anna", "maria", "gianni", "giovanni",
+        "francesco", "alessandro", "andrea", "roberto", "stefano", "davide",
+        "john", "james", "robert", "michael", "william", "david", "richard",
+        "mary", "patricia", "jennifer", "linda", "elizabeth", "barbara",
+        "ahmed", "mohammed", "fatima", "ali", "omar", "hassan", "youssef"
     )
 
     /**
@@ -143,7 +245,8 @@ object AletheiaOfflineNativeGuards {
         ).joinToString(" ")
         val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(leftoverProbe)
         if (unrecognized.isNotEmpty()) {
-            session.clearDutyData(wipeUnusedAndPending = true)
+            // R39-P6: S1 wipe must not drop a recognized factor on an otherwise clean message.
+            clearDutyPreservingRecognizedFactor(session)
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
             return DutyGuardReply(fixedUnrecognizedWordsReply(gateLang, unrecognized))
         }
@@ -153,7 +256,7 @@ object AletheiaOfflineNativeGuards {
                     AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(nearCriticalProbe)
                 )
         ) {
-            session.clearDutyData(wipeUnusedAndPending = true)
+            clearDutyPreservingRecognizedFactor(session)
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
             val text = if (
                 nearCriticalProbe.isNotBlank() &&
@@ -643,7 +746,7 @@ object AletheiaOfflineNativeGuards {
         ).joinToString(" ")
         val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(leftoverProbe)
         if (unrecognized.isNotEmpty()) {
-            session.clearDutyData(wipeUnusedAndPending = true)
+            clearDutyPreservingRecognizedFactor(session)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return DutyGuardReply(fixedUnrecognizedWordsReply(replyLang, unrecognized))
         }
@@ -653,7 +756,7 @@ object AletheiaOfflineNativeGuards {
         if (session.securityRiskSinceBoundary ||
             AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(riskProbe)
         ) {
-            session.clearDutyData(wipeUnusedAndPending = true)
+            clearDutyPreservingRecognizedFactor(session)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             val text = if (
                 riskProbe.isNotBlank() &&
@@ -714,7 +817,8 @@ object AletheiaOfflineNativeGuards {
             """ok\s+un\s+attimo|ok\s+a\s+(?:sec|second|moment)|un\s+attimo|un\s+momento|""" +
             """one\s+(?:sec|second|moment)|just\s+a\s+(?:sec|second|moment)|""" +
             """ciao|hi|hello|hey|salve|buongiorno|buonasera|saluti|""" +
-            """good\s+(?:morning|afternoon|evening)|scusa|scusi|sorry|eccomi|per\s+favore|""" +
+            """good\s+(?:morning|afternoon|evening)|scusa(?:mi)?|scusi|sorry|excuse(?:\s+me)?|""" +
+            """eccomi|per\s+favore|mi\s+aiuti|quick\s+one|""" +
             """ok\s+grazie|va\s+bene(?:\s+grazie)?""" +
             """)$""",
         RegexOption.IGNORE_CASE
@@ -2014,6 +2118,8 @@ object AletheiaOfflineNativeGuards {
      * plan without a calc ask never applies; «what if» / «e se» stay blocked.
      * R32-4: duty-field assertion + courtesy limit ask (e.g. «2 sectors, what is my duty
      * limit?») must also apply — history may already hold the rest of the plan.
+     * R39-P5: closed courtesy help («mi aiuti?», «please help») on a clean plan must not
+     * empty the three fields.
      */
     private fun isDutyQuestionNotCourtesyPlan(low: String, consume: DutyConsumeResult): Boolean {
         if (!low.contains('?')) return false
@@ -2031,8 +2137,28 @@ object AletheiaOfflineNativeGuards {
         ) {
             return false
         }
+        // R39-P5: help/courtesy filler «?» on an otherwise clean duty plan.
+        if (!consume.leftoverContent &&
+            !hasHypotheticalOpener(low) &&
+            (p.regulation != null || p.startMinutes != null || p.sectors != null) &&
+            isClosedCourtesyHelpQuestion(low)
+        ) {
+            return false
+        }
         return true
     }
+
+    /** R39-P5: closed IT/EN help / filler asks that must not wipe a clean duty plan. */
+    private fun isClosedCourtesyHelpQuestion(low: String): Boolean =
+        CLOSED_COURTESY_HELP_QUESTION_CUE.containsMatchIn(low)
+
+    private val CLOSED_COURTESY_HELP_QUESTION_CUE = Regex(
+        """\b(?:""" +
+            """mi\s+aiuti|aiutami|can\s+you\s+help(?:\s+me)?|please\s+help(?:\s+me)?|""" +
+            """help\s+me|quick\s+one|scusami|scusa|excuse\s+me|dunque""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     /** R11.4: message is only dh/res/rst/wcl (punctuation allowed). */
     fun isAloneAmbiguousFactorAbbrevs(prompt: String): Boolean {
@@ -2140,14 +2266,19 @@ object AletheiaOfflineNativeGuards {
     /** Greeting / polite phrases stripped from duty residue so they never poison leftover. */
     private val COURTESY_RESIDUE_STRIP_CUE = Regex(
         """\b(?:""" +
+            // Longer phrases first so «please help» is not shredded to leftover «help».
+            """please\s+help(?:\s+me)?|help\s+me|can\s+you\s+help(?:\s+me)?|mi\s+aiuti|""" +
+            """quick\s+one|thank\s+you|excuse\s+me|per\s+favore|""" +
             """(?:hi|hey|hello)(?:\s+there)?|""" +
             """good\s+(?:morning|afternoon|evening)|""" +
             """morning|afternoon|evening|please|pls|kindly|""" +
             """i\s+(?:would\s+like|want|need)(?:\s+to)?|i'?d\s+like(?:\s+to)?|""" +
-            // R38-S3: scusa / eccomi / per favore / sorry openers before a clean plan.
+            // R38-S3 / R39-P5: scusa / eccomi / schema / quick before a clean plan.
             """ciao|salve|buongiorno|buonasera|buona\s+serata|""" +
-            """scusa|scusi|sorry|eccomi|per\s+favore|grazie|thanks|thank\s+you""" +
-            """)\b""",
+            """scusa(?:mi)?|scusi|sorry|eccomi|""" +
+            // Do NOT strip schema/scheme here — those are regulation-switch vocabulary.
+            """grazie|thanks|veloce|quick|question|dunque|help""" +
+            """)\b\??""",
         RegexOption.IGNORE_CASE
     )
 
@@ -3400,8 +3531,7 @@ object AletheiaOfflineNativeGuards {
                 // Wipe unused/pending so a later clean full plan confirms (S1+S2 boundary).
                 val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(pendingBlocking)
                 if (unrecognized.isNotEmpty()) {
-                    session.clearDutyData(wipeUnusedAndPending = true)
-                    session.clearUnansweredAside()
+                    clearDutyPreservingRecognizedFactor(session)
                     session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
                     return DutyGuardReply(
                         text = fixedUnrecognizedWordsReply(lang, unrecognized)
@@ -3454,8 +3584,7 @@ object AletheiaOfflineNativeGuards {
         ).joinToString(" ")
         val confirmUnrecognized = unrecognizedTokensOutsideDutyAndCourtesy(confirmLeftoverProbe)
         if (confirmUnrecognized.isNotEmpty()) {
-            session.clearDutyData(wipeUnusedAndPending = true)
-            session.clearUnansweredAside()
+            clearDutyPreservingRecognizedFactor(session)
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
             return DutyGuardReply(
                 text = fixedUnrecognizedWordsReply(lang, confirmUnrecognized)
@@ -3656,6 +3785,7 @@ object AletheiaOfflineNativeGuards {
         if (hasConditionalClause(low) || hasHypotheticalOpener(low)) return true
         // R13-D5 / R14-3/8: sector / another-sector questions need rewrite-after-cite
         // (even without a digit — «posso fare un altro settore?»).
+        // R39-P5: courtesy help «?» on a clean complete plan is soft (fields must apply).
         if (message.contains('?') && (
                 ANOTHER_SECTOR.containsMatchIn(low) ||
                     Regex(
@@ -3666,7 +3796,16 @@ object AletheiaOfflineNativeGuards {
                     hasFtlSchemeOrDutyFields(low)
                 )
         ) {
-            return true
+            val p = courtesyConsume.parsed
+            val cleanCourtesyHelp =
+                !courtesyConsume.leftoverContent &&
+                    p.regulation != null &&
+                    p.startMinutes != null &&
+                    p.sectors != null &&
+                    isClosedCourtesyHelpQuestion(low) &&
+                    !hasHypotheticalOpener(low) &&
+                    !ANOTHER_SECTOR.containsMatchIn(low)
+            if (!cleanCourtesyHelp) return true
         }
         // Digit + sector asks (with or without «?») that must not apply.
         if (Regex("""\d""").containsMatchIn(low) &&
@@ -3820,7 +3959,8 @@ object AletheiaOfflineNativeGuards {
                 append("\n\nEarlier messages not used in the calculation: $joined.")
             }
         }
-        val unparsed = notConsideredNote?.takeIf { it.isNotBlank() }
+        // R39-P1: never echo emails / phones / uids / digit-bearing leftovers in notes.
+        val unparsed = privacyScrubDisplayFragment(notConsideredNote, lang)
         if (unparsed != null) {
             if (lang == "it") {
                 append("\n\nNon considerato (non capito o fuori dal vocabolario del calcolatore): \"$unparsed\".")
@@ -3828,8 +3968,9 @@ object AletheiaOfflineNativeGuards {
                 append("\n\nNot considered (not understood or outside the calculator vocabulary): \"$unparsed\".")
             }
         }
-        if (unusedIdentifiers.isNotEmpty()) {
-            val ids = unusedIdentifiers.joinToString(" ")
+        val safeIds = unusedIdentifiers.filterNot { isPrivacySensitiveToken(it) }
+        if (safeIds.isNotEmpty()) {
+            val ids = safeIds.joinToString(" ")
             if (lang == "it") {
                 append("\nIdentificativi non usati dal calcolo: \"$ids\".")
             } else {
@@ -3882,16 +4023,17 @@ object AletheiaOfflineNativeGuards {
             }
         }
         if (!mixedAsideNote.isNullOrBlank()) {
+            val scrubbedAside = privacyScrubDisplayFragment(mixedAsideNote, lang)
             if (lang == "it") {
                 append("\nAlla parte non relativa al turno non ho risposto")
-                if (mixedAsideNote != unparsed) {
-                    append(" (anche da un messaggio precedente: \"$mixedAsideNote\")")
+                if (scrubbedAside != null && scrubbedAside != unparsed) {
+                    append(" (anche da un messaggio precedente: \"$scrubbedAside\")")
                 }
                 append(".")
             } else {
                 append("\nI did not answer the non-duty part")
-                if (mixedAsideNote != unparsed) {
-                    append(" (including from an earlier message: \"$mixedAsideNote\")")
+                if (scrubbedAside != null && scrubbedAside != unparsed) {
+                    append(" (including from an earlier message: \"$scrubbedAside\")")
                 }
                 append(".")
             }

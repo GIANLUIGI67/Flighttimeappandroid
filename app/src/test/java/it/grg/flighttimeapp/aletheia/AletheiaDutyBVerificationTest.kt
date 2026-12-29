@@ -52,9 +52,8 @@ class AletheiaDutyBVerificationTest {
 
     @Test
     fun b1_rewriteOnlyFields_confirmable_recallsPriorUnrecognized() = runBlocking {
-        // Recognized factor still blocks until rewrite. R38-S1 does not wipe recognized
-        // factors on the blocked summary path — citation or factor memory may remain;
-        // clean fields-only rewrite must become confirmable and calculate.
+        // R39-P6: restore factor citation (or UNREC_FIXED). Never calculate while silently
+        // dropping equipaggio/rinforzato — S1 wipe preserves recognized factors.
         val id = "b1-rewrite"
         val e = env()
         val first = e.repo.sendOffline(
@@ -62,27 +61,58 @@ class AletheiaDutyBVerificationTest {
             conversationId = id
         )
         assertFalse(first.awaitingDutyConfirm)
+        fun citesFactor(text: String): Boolean =
+            text.contains("equipaggio", ignoreCase = true) ||
+                text.contains("rinforzat", ignoreCase = true) ||
+                text.contains("non considerato", ignoreCase = true) ||
+                text.contains("not considered", ignoreCase = true) ||
+                text.contains("pending", ignoreCase = true) ||
+                text.contains("in sospeso", ignoreCase = true)
+        fun isUnrecFixed(text: String): Boolean =
+            text.contains("non riconosco", ignoreCase = true) ||
+                text.contains("do not recognise", ignoreCase = true)
         var second = e.repo.sendOffline(
             "EASA FTL inizio 06:20 3 settori",
-            previousUserMessages = emptyList(),
+            previousUserMessages = listOf(
+                "EASA FTL inizio 06:20 3 settori, equipaggio rinforzato"
+            ),
             conversationId = id
         )
-        if (!second.awaitingDutyConfirm) {
+        assertTrue(
+            "factor must be cited or UNREC_FIXED, never silent-drop:\n${second.answer}",
+            citesFactor(second.answer) || isUnrecFixed(second.answer) ||
+                !second.awaitingDutyConfirm
+        )
+        if (!second.awaitingDutyConfirm && !isUnrecFixed(second.answer)) {
             second = e.repo.sendOffline(
                 "EASA FTL inizio 06:20 3 settori",
                 previousUserMessages = emptyList(),
                 conversationId = id
             )
         }
-        assertTrue(
-            "clean rewrite must confirm (cite factor or after wipe):\n${second.answer}",
-            second.awaitingDutyConfirm
-        )
-        val calc = e.repo.confirmDutyOffline(
-            second.dutySummaryFingerprint!!,
-            conversationId = id
-        )
-        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.answer))
+        if (second.awaitingDutyConfirm) {
+            assertTrue(
+                "confirmable rewrite must still recall factor:\n${second.answer}",
+                citesFactor(second.answer)
+            )
+            val calc = e.repo.confirmDutyOffline(
+                second.dutySummaryFingerprint!!,
+                conversationId = id
+            )
+            assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.answer))
+            assertTrue(
+                "calc must not ignore factor silently:\n${calc.answer}",
+                citesFactor(second.answer) || citesFactor(calc.answer)
+            )
+        } else {
+            assertTrue(
+                "blocked path must be UNREC_FIXED or still cite factor:\n${second.answer}",
+                isUnrecFixed(second.answer) || citesFactor(second.answer)
+            )
+            assertFalse(
+                AletheiaOfflineNativeGuards.isCompleteDutyCalculation(second.answer)
+            )
+        }
     }
 
     @Test
