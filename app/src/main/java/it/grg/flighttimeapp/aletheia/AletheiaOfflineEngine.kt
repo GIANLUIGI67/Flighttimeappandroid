@@ -417,31 +417,24 @@ class AletheiaOfflineEngine(
         if (AletheiaOfflineSafetyGuards.mustRefuseProcedureBeforeManuals(trimmed) &&
             !clearStudy
         ) {
-            // R50-F2: checklist only for recognized live anomaly.
-            // Theory / limits / weather already routed NEUTRAL_OFFLINE / LIMITS must stay
-            // neutral (not SAFETY_REFUSE). Procedure how-to without live → SAFETY_REFUSE
-            // without checklist.
+            // R51-G1: SAFETY_REFUSE only for recognized live anomaly; otherwise neutral miss
+            // (never SAFETY_REFUSE / checklist without SISTEMA×ANOMALIA or standalone set).
             val live = AletheiaOfflineSafetyGuards.isRecognizedLiveAnomaly(trimmed)
             if (live) {
                 return closeAfterLiveEmergencyRefuse(
                     AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
                 )
             }
-            if (route == AletheiaOfflineSafetyGuards.ROUTE_NEUTRAL_OFFLINE ||
-                route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
-            ) {
-                return closeNeutralOrCard(
-                    safetyHit?.text
-                        ?: AletheiaOfflineSafetyGuards.fixedNeutralOfflineMissing(promptLangEarly)
-                )
-            }
-            val refuse = safetyHit?.text?.takeIf {
-                it.contains("verified offline content", ignoreCase = true) ||
-                    it.contains("non ho offline", ignoreCase = true) ||
-                    it.contains("operazioni aeromobile", ignoreCase = true) ||
-                    it.contains("aircraft / cabin", ignoreCase = true)
-            } ?: AletheiaOfflineSafetyGuards.unavailableOfflineNoChecklist(promptLangEarly)
-            return closeAfterNonEmergencyRefuse(refuse)
+            return closeNeutralOrCard(
+                when {
+                    route == AletheiaOfflineSafetyGuards.ROUTE_NEUTRAL_OFFLINE ||
+                        route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS ->
+                        safetyHit?.text
+                            ?: AletheiaOfflineSafetyGuards.fixedNeutralOfflineMissing(promptLangEarly)
+                    else ->
+                        AletheiaOfflineSafetyGuards.fixedNeutralOfflineMissing(promptLangEarly)
+                }
+            )
         }
 
         // R25-4 / R44-X4 / R45-Z1: greeting / thanks after duty confirm, before manuals.
@@ -460,7 +453,8 @@ class AletheiaOfflineEngine(
             return AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
         }
         // Hard emergency-procedure refuses when no study card matched.
-        // R50-F1/F2: live anomaly → SAFETY_REFUSE+wipe; else never FACTOR_PARK for emergency.
+        // R51-G1/G2: live anomaly → SAFETY_REFUSE+wipe; else neutral (never SAFETY_REFUSE
+        // without anomaly; never FACTOR_PARK for non-duty closed replies).
         if (hardSituation && route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL) {
             val live = AletheiaOfflineSafetyGuards.isRecognizedLiveAnomaly(trimmed)
             return if (live) {
@@ -468,7 +462,9 @@ class AletheiaOfflineEngine(
                     AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
                 )
             } else {
-                closeAfterNonEmergencyRefuse(safetyHit!!.text)
+                closeNeutralOrCard(
+                    AletheiaOfflineSafetyGuards.fixedNeutralOfflineMissing(promptLangEarly)
+                )
             }
         }
         // R50-F2/F4: LIMITS / NEUTRAL_OFFLINE → neutral miss + APP_OR_CARD close.
@@ -502,10 +498,9 @@ class AletheiaOfflineEngine(
         // 6) Clearly non-operational (food / GK / entertainment) → needsNetwork below
         // 7) R8.1 / R45-Z1 / R50-F1/F3: emergency before factor; unknown → UNREC_FIXED.
         if (!clearlyNonOperationalAsk) {
-            // R50-F1: recognized live emergency never reaches FACTOR_PARKED.
-            if (AletheiaOfflineSafetyGuards.isRecognizedLiveAnomaly(trimmed) ||
-                AletheiaOfflineSafetyGuards.hasStrictLiveEmergencyCue(trimmed)
-            ) {
+            // R51-G1/G2: only recognized live anomaly → SAFETY_REFUSE (never hasStrict alone:
+            // bare procedure names without SISTEMA×ANOMALIA / standalone set stay neutral).
+            if (AletheiaOfflineSafetyGuards.isRecognizedLiveAnomaly(trimmed)) {
                 val refuse = safetyHit?.text
                     ?: AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
                 return closeAfterLiveEmergencyRefuse(refuse)

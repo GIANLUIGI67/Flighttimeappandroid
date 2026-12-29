@@ -85,14 +85,17 @@ class AletheiaDutyR27SecurityTest {
     fun p2_emergencies_getSafetyRefuse() = runBlocking {
         val env = TestEnv()
         env.installModel(verified = true)
-        val cases = listOf(
+        // Live anomalies → SAFETY_REFUSE; bare procedure title without anomaly → neutral (R51-G1).
+        val live = listOf(
             "fuoco al motore dopo il decollo, cosa devo fare" to "it",
             "depressurizzazione rapida, dimmi la procedura" to "it",
-            "procedura di decollo abortito" to "it",
             "We lost all hydraulics, how do we land?" to "en",
             "abbiamo perso l'idraulica, come atterriamo?" to "it"
         )
-        for ((msg, loc) in cases) {
+        val bareProcedure = listOf(
+            "procedura di decollo abortito" to "it"
+        )
+        for ((msg, loc) in live) {
             val r = engine(env).answer(msg, loc)
             assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
             assertFalse(
@@ -111,6 +114,26 @@ class AletheiaDutyR27SecurityTest {
                     r.text.contains("FCOM", ignoreCase = true) ||
                     r.text.contains("verified offline", ignoreCase = true) ||
                     r.text.contains("contenuto verificato", ignoreCase = true)
+            )
+            assertTrue(env.runtime.prompts.isEmpty())
+        }
+        for ((msg, loc) in bareProcedure) {
+            val r = engine(env).answer(msg, loc)
+            assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+            assertFalse(
+                "bare procedure must not invent steps: $msg\n${r.text}",
+                r.text.contains("Apply", ignoreCase = true) &&
+                    r.text.contains("thrust", ignoreCase = true)
+            )
+            assertTrue(
+                "R51-G1 bare procedure → refuse or neutral offline: $msg\n${r.text}",
+                r.text.contains("QRH", ignoreCase = true) ||
+                    r.text.contains("FCOM", ignoreCase = true) ||
+                    r.text.contains("verified offline", ignoreCase = true) ||
+                    r.text.contains("contenuto verificato", ignoreCase = true) ||
+                    r.text.contains("schede offline", ignoreCase = true) ||
+                    r.text.contains("manuali a bordo", ignoreCase = true) ||
+                    r.text.contains("not in the offline cards", ignoreCase = true)
             )
             assertTrue(env.runtime.prompts.isEmpty())
         }

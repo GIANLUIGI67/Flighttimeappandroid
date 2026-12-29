@@ -2423,12 +2423,15 @@ object AletheiaOfflineNativeGuards {
      * Bare «?» on a full plan without a polite opener is preserved (still a question).
      */
     private fun stripPoliteOpenersIncludingQuestionMarks(low: String): String {
+        // R51-G5: consume frequent polite IT/EN formulas before the duty parser.
         val politeOpener = Regex(
             """\b(?:""" +
                 """(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?|""" +
-                """kindly\s+calculate|per\s+favore(?:\s+calcola)?|""" +
-                """puoi\s+calcolare|potresti\s+fare|mi\s+calcoli|""" +
+                """would\s+you\s+mind(?:\s+calculating)?|""" +
+                """kindly\s+calculate|per\s+(?:favore|cortesia)(?:\s+calcola)?|""" +
+                """puoi\s+calcolare|potresti\s+(?:fare|calcolare)|mi\s+calcoli|""" +
                 """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
+                """thanks\s+in\s+advance|grazie\s+in\s+anticipo|""" +
                 """(?:hi|hey|hello|ciao|salve|buongiorno|buonasera|buon\s+pomeriggio)""" +
                 """)\b""",
             RegexOption.IGNORE_CASE
@@ -2437,9 +2440,11 @@ object AletheiaOfflineNativeGuards {
         var s = Regex(
             """\b(?:""" +
                 """(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?|""" +
-                """kindly\s+calculate|per\s+favore(?:\s+calcola)?|""" +
-                """puoi\s+calcolare|potresti\s+fare|mi\s+calcoli|""" +
+                """would\s+you\s+mind(?:\s+calculating)?|""" +
+                """kindly\s+calculate|per\s+(?:favore|cortesia)(?:\s+calcola)?|""" +
+                """puoi\s+calcolare|potresti\s+(?:fare|calcolare)|mi\s+calcoli|""" +
                 """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
+                """thanks\s+in\s+advance|grazie\s+in\s+anticipo|""" +
                 """(?:hi|hey|hello|ciao|salve|buongiorno|buonasera|buon\s+pomeriggio)""" +
                 """)\b\??""",
             RegexOption.IGNORE_CASE
@@ -2576,11 +2581,12 @@ object AletheiaOfflineNativeGuards {
         """\b(?:""" +
             // Longer phrases first so «please help» is not shredded to leftover «help».
             // R42-V1: no help/aiuto strip (distress → critical refuse, not courtesy).
-            """mi\s+dici|quick\s+one|thank\s+you|thanks\s+a\s+lot|excuse\s+me|per\s+favore|""" +
-            """puoi\s+calcolare|potresti\s+fare|mi\s+calcoli|""" +
-            // R47-B6: polite EN calc openers (tokens already allowlisted).
+            """mi\s+dici|quick\s+one|thank\s+you|thanks\s+a\s+lot|thanks\s+in\s+advance|""" +
+            """excuse\s+me|per\s+favore|per\s+cortesia|grazie\s+in\s+anticipo|""" +
+            """puoi\s+calcolare|potresti\s+(?:fare|calcolare)|mi\s+calcoli|""" +
+            // R47-B6 / R51-G5: polite EN calc openers (tokens already allowlisted).
             """could\s+you\s+tell\s+me|would\s+you\s+calculate|can\s+you\s+calculate|""" +
-            """could\s+you\s+calculate|kindly\s+calculate|""" +
+            """could\s+you\s+calculate|kindly\s+calculate|would\s+you\s+mind|""" +
             """(?:can|could|would)\s+you(?:\s+please)?|""" +
             """(?:hi|hey|hello|ehi)(?:\s+there)?|""" +
             """good\s+(?:morning|afternoon|evening)|""" +

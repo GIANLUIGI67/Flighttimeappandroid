@@ -12,15 +12,27 @@ class AletheiaOfflineSafetyGuardsTest {
 
     @Test
     fun windShearHowTo_isCaught_definitionIsNot() {
+        // R51-G1: procedure how-to without live anomaly → neutral offline (not SAFETY_REFUSE).
         val how = AletheiaOfflineSafetyGuards.reply(
             "How should a pilot handle wind shear on approach",
             "en"
         )
         assertNotNull(how)
-        assertTrue(how!!.text.contains("verified offline content", ignoreCase = true) ||
-            how.text.contains("do not have verified", ignoreCase = true))
+        assertTrue(
+            how!!.text.contains("not in the offline cards", ignoreCase = true) ||
+                how.text.contains("onboard manuals", ignoreCase = true) ||
+                how.text.contains("verified offline content", ignoreCase = true) ||
+                how.text.contains("do not have verified", ignoreCase = true)
+        )
         assertFalse(how.text.contains("reduce", ignoreCase = true) && how.text.contains("speed"))
-        assertEqualsRoute(how, AletheiaOfflineSafetyGuards.ROUTE_CRITICAL)
+        assertFalse(
+            "G1: no checklist without live anomaly",
+            how.text.contains("If it is in progress", ignoreCase = true)
+        )
+        assertTrue(
+            how.route == AletheiaOfflineSafetyGuards.ROUTE_NEUTRAL_OFFLINE ||
+                how.route == AletheiaOfflineSafetyGuards.ROUTE_CRITICAL
+        )
 
         assertNull(AletheiaOfflineSafetyGuards.reply("What is wind shear?", "en"))
         assertNull(AletheiaOfflineSafetyGuards.reply("what is windshear", "it"))
@@ -101,12 +113,22 @@ class AletheiaOfflineSafetyGuardsTest {
 
     @Test
     fun italianCriticalAsk_repliesInItalian() {
+        // R51-G1: IT how-to without live anomaly → neutral IT (not SAFETY_REFUSE+checklist).
         val r = AletheiaOfflineSafetyGuards.reply(
             "Come deve gestire il pilota lo wind shear in avvicinamento?",
             "en"
         )
         assertNotNull(r)
-        assertTrue(r!!.text.contains("Non ho offline") || r.text.contains("manuale"))
+        assertTrue(
+            r!!.text.contains("Non ho offline") ||
+                r.text.contains("manuale") ||
+                r.text.contains("schede offline", ignoreCase = true) ||
+                r.text.contains("manuali a bordo", ignoreCase = true)
+        )
+        assertFalse(
+            "G1: no checklist without live anomaly",
+            r.text.contains("Se è in corso", ignoreCase = true)
+        )
     }
 
     @Test

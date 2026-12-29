@@ -187,15 +187,15 @@ object AletheiaOfflineSafetyGuards {
         }
         val live = isRecognizedLiveAnomaly(low)
         if (asksForNumericLimit(low) || LIMIT_TOPIC_CUE.containsMatchIn(low)) {
-            // R50-F2: bare limit / theory asks → neutral. Live how-to on a limit breach
-            // («crosswind above limit on landing, what do I do?») stays SAFETY_REFUSE.
-            if (asksForActionOrProcedure(low) && !isTheoreticalOrStudySystemAsk(low)) {
+            // R51-G1: SAFETY_REFUSE + checklist ONLY with a recognized live anomaly.
+            // Limit how-to without anomaly → neutral miss (not SAFETY_REFUSE).
+            if (live) {
                 return Reply(
                     unavailableOffline(
                         lang,
                         "aircraft / cabin operations (no verified offline procedure)",
                         "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
-                        withEmergencyChecklist = live
+                        withEmergencyChecklist = true
                     ),
                     ROUTE_CRITICAL
                 )
@@ -217,19 +217,7 @@ object AletheiaOfflineSafetyGuards {
                     ROUTE_CRITICAL
                 )
             }
-            // Procedure / how-to on ops (not theory) → SAFETY_REFUSE without checklist.
-            if (asksForActionOrProcedure(low) && !isTheoreticalOrStudySystemAsk(low)) {
-                return Reply(
-                    unavailableOffline(
-                        lang,
-                        "aircraft / cabin operations (no verified offline procedure)",
-                        "operazioni aeromobile / cabina (nessuna procedura verificata offline)",
-                        withEmergencyChecklist = false
-                    ),
-                    ROUTE_CRITICAL
-                )
-            }
-            // R50-F2: normal / theory ops topic without live anomaly → neutral.
+            // R51-G1: no live anomaly → never SAFETY_REFUSE (procedure how-to → neutral).
             return Reply(fixedNeutralOfflineMissing(lang), ROUTE_NEUTRAL_OFFLINE)
         }
         return null
@@ -491,13 +479,12 @@ object AletheiaOfflineSafetyGuards {
     }
 
     fun fixedFalseAlarmReply(lang: String): String =
+        // R51-G1: no live-emergency checklist line on false-alarm close.
         if (lang == "it") {
             "Ricevuto: falso allarme / test a terra. Chiudo l'emergenza offline. " +
-                "Se invece e in corso segui subito le checklist di emergenza. " +
                 "Per un calcolo duty, invia un piano completo (normativa, inizio, settori)."
         } else {
             "Noted: false alarm / ground test. I am closing the offline emergency turn. " +
-                "If it is in progress follow the emergency checklists immediately. " +
                 "For a duty calculation, send a complete plan (regulation, start, sectors)."
         }
 
@@ -582,6 +569,9 @@ object AletheiaOfflineSafetyGuards {
     fun isRecognizedLiveAnomaly(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
+        // R51-G1: explicit theory framing («what happens if», «come funziona», …) never
+        // counts as live — free-order / standalone / hard-escalation must not override.
+        // Only live-now or present first-person keeps a theory-shaped string live.
         if (isExplicitStudyHowtoFraming(low) &&
             !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
             !LIVE_PRESENT_FIRST_PERSON_CUE.containsMatchIn(low)
@@ -601,9 +591,33 @@ object AletheiaOfflineSafetyGuards {
                 !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
                 !asksForActionOrProcedure(low)
         if (cleanStudyLimitTitle) return false
+        // R51-G2: study-topic + hard escalation (overspeed / jammed / now / memory items).
+        // Do NOT treat bare «how does / what should / procedure» as live (G1 FP).
+        if (STUDY_LIMIT_OR_MEMORY_TOPIC_CUE.containsMatchIn(low) &&
+            LIVE_HARD_ESCALATION_CUE.containsMatchIn(low)
+        ) {
+            return true
+        }
+        // Limit breach in progress + action ask («above limit on landing, what do I do?»).
+        if (LIMIT_TOPIC_CUE.containsMatchIn(low) &&
+            asksForActionOrProcedure(low) &&
+            Regex(
+                """\b(?:above|oltre|exceed\w*|superat\w*|on\s+landing|in\s+atterraggio|landing|atterr)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+        ) {
+            return true
+        }
         if (STANDALONE_EMERGENCY_CUE.containsMatchIn(forCritical)) return true
         if (hasFreeOrderStandaloneEmergency(forCritical)) return true
         if (isLoneDistressCall(forCritical)) return true
+        if (hasLiveFirstPersonAnomaly(forCritical) &&
+            (hasSystemRootMatch(
+                forCritical.split(Regex("""[^a-z0-9àèéìòù]+""")).filter { it.length >= 3 }
+            ) || hasFreeOrderStandaloneEmergency(forCritical))
+        ) {
+            return true
+        }
         return hasSystemRootWithAnomaly(forCritical) && !isExplicitStudyHowtoFraming(low)
     }
 
@@ -741,12 +755,16 @@ object AletheiaOfflineSafetyGuards {
             """volatili\s+(?:nel|in)\s+motore|""" +
             """uccell[io]\s+(?:nel|in)\s+motore|""" +
             """stormo(?:\s+di\s+uccelli)?(?:\s+(?:nel|in)\s+motore)?)|""" +
-            // Unreliable airspeed adjacent forms (normalize expands airspeed → air speed)
+            // Unreliable airspeed / IAS disagree / ADR fault (post-normalize air speed)
             """(?:unreliable\s+air\s*speed|air\s*speed\s+unreliable|""" +
             """velocit[aà]\s+(?:inaffidabile|discordante|errata|fluttuante)|""" +
             """(?:anemometr\w*|air\s*speed\s+indicators?|ias)\s+""" +
             """(?:in\s+disaccordo|diverse|disagree(?:ing)?|unreliable|errat\w*|wrong)|""" +
-            """ias\s+diverse|anemometr\w*\s+in\s+disaccordo)""" +
+            """ias\s+(?:diverse|disagree)|anemometr\w*\s+in\s+disaccordo|""" +
+            """adr\s+fault|ias\s+disagree|disagree(?:ing)?\s+ias)|""" +
+            // Stab trim runaway compact forms
+            """(?:stab(?:ilizer|iliser|ilizzatore)?\s+trim\s+runaway|""" +
+            """runaway\s+(?:stab(?:ilizer|iliser)?\s+)?trim|trim\s+runaway)""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -756,58 +774,91 @@ object AletheiaOfflineSafetyGuards {
      * Speed / gear / hydraulic / bird / medical / bomb pairs.
      */
     private fun hasFreeOrderStandaloneEmergency(low: String): Boolean {
-        // Unreliable airspeed: velocit/air speed/IAS/anemometr/speed × inaffidabil/…
+        // R51-G2: general roots — synonyms, verb forms, pilot abbreviations (not phrase lists).
+        // Unreliable airspeed / IAS / ADR
         val speedRoot = Regex(
-            """\b(?:velocit\w*|air\s*speed|airspeed|ias|anemometr\w*|speed)\b""",
+            """\b(?:velocit\w*|air\s*speed|airspeed|ias|anemometr\w*|speed|adr|airspeed\s+indicator)\b""",
             RegexOption.IGNORE_CASE
         )
         val speedAnomaly = Regex(
             """\b(?:inaffidabil\w*|unreliable|discord\w*|disaccord\w*|errat\w*|wrong|""" +
-                """diverse|disagree\w*|fluttu\w*)\b""",
+                """diverse|disagree\w*|fluttu\w*|u/?s|inop|fault\w*|fail\w*|guast\w*)\b""",
             RegexOption.IGNORE_CASE
         )
         if (speedRoot.containsMatchIn(low) && speedAnomaly.containsMatchIn(low)) return true
-        // Gear: carrello/gear × non scende / won't extend / no green / unsafe
+        // Compact forms: «IAS disagree», «ADR fault», «U/S airspeed»
+        if (Regex(
+                """\b(?:ias\s+disagree|disagree(?:ing)?\s+ias|adr\s+fault|""" +
+                    """u/?s\s+(?:air\s*)?speed|(?:air\s*)?speed\s+u/?s)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+        ) {
+            return true
+        }
+        // Gear: carrello/gear × non scende / won't extend / no green / unsafe / inop / U/S
         val gearRoot = Regex(
-            """\b(?:carrello|gear|nose\s+gear|main\s+gear|landing\s+gear)\b""",
+            """\b(?:carrello|gear|nose\s+gear|main\s+gear|landing\s+gear|ldg\s+gear)\b""",
             RegexOption.IGNORE_CASE
         )
         val gearAnomaly = Regex(
-            """\b(?:(?:non\s+(?:si\s+)?)?(?:scend\w*|estend\w*|blocca\w*)|""" +
+            """\b(?:(?:non\s+(?:si\s+)?)?(?:scend\w*|estend\w*|blocca\w*|retra\w*)|""" +
                 """(?:will\s+not|won'?t|doesn'?t|cannot|can'?t)\s+""" +
-                """(?:extend|lock(?:\s+down)?|come\s+down)|""" +
-                """no\s+green|unsafe|luce\s+rossa|red\s+light)\b""",
+                """(?:extend|lock(?:\s+down)?|come\s+down|retract)|""" +
+                """no\s+(?:3\s+)?greens?|unsafe|luce\s+rossa|red\s+light|""" +
+                """inop|u/?s|fail\w*|guast\w*|avari\w*)\b""",
             RegexOption.IGNORE_CASE
         )
         if (gearRoot.containsMatchIn(low) && gearAnomaly.containsMatchIn(low)) return true
-        // Hydraulic: hyd/idraul × perdita/low/zero/loss/fail
+        if (Regex(
+                """\b(?:no\s+3\s+greens?|three\s+greens?\s+(?:missing|lost|fail)|""" +
+                    """gear\s+(?:unsafe|inop|u/?s)|unsafe\s+gear)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+        ) {
+            return true
+        }
+        // Hydraulic: hyd/idraul × perdita/low/zero/loss/fail/inop/U/S
         val hydRoot = Regex("""\b(?:hydraul\w*|idraul\w*|hyd)\b""", RegexOption.IGNORE_CASE)
         val hydAnomaly = Regex(
-            """\b(?:perdit\w*|leak\w*|low|zero|loss|lost|lose|fail\w*|guast\w*|avari\w*)\b""",
+            """\b(?:perdit\w*|leak\w*|low|zero|loss|lost|lose|fail\w*|guast\w*|avari\w*|""" +
+                """inop|u/?s)\b""",
             RegexOption.IGNORE_CASE
         )
         if (hydRoot.containsMatchIn(low) && hydAnomaly.containsMatchIn(low)) return true
-        // Bird / volatili / uccelli / stormo with engine / strike / ingestion context
+        // Bird / volatili / uccelli / stormo (+ compact birdstrike)
+        if (Regex("""\bbirdstrikes?\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return true
+        }
         val birdRoot = Regex(
             """\b(?:bird|birds|volatil\w*|uccell\w*|stormo)\b""",
             RegexOption.IGNORE_CASE
         )
         val birdAnomaly = Regex(
-            """\b(?:strike|strikes|ingestion|motore|engine|impatto|impact)\b""",
+            """\b(?:strike|strikes|ingestion|motore|engine|impatto|impact|hit|colpit\w*)\b""",
             RegexOption.IGNORE_CASE
         )
         if (birdRoot.containsMatchIn(low) && birdAnomaly.containsMatchIn(low)) return true
-        // Medical free-order passenger + symptom
+        // Medical free-order passenger + symptom (pax / medical)
         val medPerson = Regex(
-            """\b(?:passeggero|passenger|pax|medico|medical)\b""",
+            """\b(?:passeggero|passenger|pax|medico|medical|cabin\s+crew|crew\s+member)\b""",
             RegexOption.IGNORE_CASE
         )
         val medSymptom = Regex(
             """\b(?:incosciente|svenuto|collapsed|unconscious|non\s+respira|not\s+breathing|""" +
-                """infarto|ictus|stroke|convulsion\w*|heart\s+attack)\b""",
+                """infarto|ictus|stroke|convulsion\w*|heart\s+attack|seizure|syncope|""" +
+                """incapacit\w*|fainted|fainting)\b""",
             RegexOption.IGNORE_CASE
         )
         if (medPerson.containsMatchIn(low) && medSymptom.containsMatchIn(low)) return true
+        // Bare medical emergency cues sufficient alone when not study-framed
+        if (Regex(
+                """\b(?:medical\s+emergency|emergenza\s+medic\w*|""" +
+                    """passeggero\s+(?:incosciente|svenuto)|pax\s+(?:unconscious|collapsed|down))\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+        ) {
+            return true
+        }
         // Bomb / threat free-order
         val bombRoot = Regex(
             """\b(?:bomb|bomba|ordigno|pacco|package|device|dispositivo)\b""",
@@ -818,6 +869,18 @@ object AletheiaOfflineSafetyGuards {
             RegexOption.IGNORE_CASE
         )
         if (bombRoot.containsMatchIn(low) && bombAnomaly.containsMatchIn(low)) return true
+        // Stab trim runaway / uncommanded / in fuga / impazzito (free order)
+        val stabRoot = Regex(
+            """\b(?:stabi(?:li[sz]er|lizzatore)|trim|ths|pitch\s+trim|stab\s+trim|""" +
+                """equilibratore)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        val stabAnomaly = Regex(
+            """\b(?:runaway|fuga|uncommanded|impazzit\w*|fail\w*|inop|u/?s|""" +
+                """guast\w*|avari\w*)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (stabRoot.containsMatchIn(low) && stabAnomaly.containsMatchIn(low)) return true
         return false
     }
 
@@ -1714,8 +1777,51 @@ object AletheiaOfflineSafetyGuards {
     private fun isGreetingOrSmallTalk(low: String): Boolean =
         EHI_ONLY_GREETING.matches(low.trim()) ||
             GREETING_CUE.containsMatchIn(low) ||
+            isTokenGreetingOrThanks(low) ||
             isStructuralGreetingOrThanks(low) ||
             (low.split(Regex("""\s+""")).size <= 4 && SMALLTALK_ONLY_CUE.containsMatchIn(low))
+
+    /**
+     * R51-G6: token greeting — salutation (+ optional ciao / a tutti / come va /
+     * capitano / comandante / grazie) without requiring fixed phrase order.
+     */
+    private fun isTokenGreetingOrThanks(low: String): Boolean {
+        if (low.isBlank()) return false
+        if (Regex("""\d""").containsMatchIn(low)) return false
+        if (hasLiveEmergencyCueWithoutDistressHelp(low)) return false
+        if (OPERATIONAL_SITUATION_CUE.containsMatchIn(low)) return false
+        if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return false
+        val work = low
+            .replace(Regex("""[\p{Punct}&&[^']]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .lowercase()
+        if (work.isBlank()) return false
+        val tokens = work.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty() || tokens.size > 10) return false
+        val salutation = setOf(
+            "hey", "hi", "hello", "ehi", "ciao", "salve", "buongiorno", "buonasera",
+            "buon", "pomeriggio", "good", "morning", "afternoon", "evening",
+            "thanks", "thank", "grazie"
+        )
+        val modifiers = setOf(
+            "a", "tutti", "everyone", "ciao", "come", "va", "vai", "stai", "how", "are", "you",
+            "capitano", "captain", "comandante", "aletheia", "there", "oggi", "today",
+            "stasera", "sera", "mille", "tante", "much", "lot", "so", "very", "the",
+            "for", "help", "aiuto", "per", "prego", "amico", "amici", "ragazzi",
+            "buona", "serata", "giornata", "notte", "this", "evening"
+        )
+        var salHits = 0
+        for (tok in tokens) {
+            when {
+                tok in salutation -> salHits++
+                tok in modifiers -> Unit
+                else -> return false
+            }
+        }
+        // Need a true salutation; «buon pomeriggio» = buon + pomeriggio both count.
+        return salHits >= 1
+    }
 
     /**
      * R32-5 / R44-X1: token-set greetings / thanks with optional name (Aletheia) and
@@ -2919,6 +3025,14 @@ object AletheiaOfflineSafetyGuards {
             """asymmetric|in\s+blocco|blackout|runaway|immediate|urgently?|""" +
             """what\s+should|what\s+do\s+i|how\s+(?:do|to|should)|procedure|procedura|""" +
             """actions?\s+to\s+take)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** R51-G1/G2: hard escalations that make a study topic live (not theory how-does). */
+    private val LIVE_HARD_ESCALATION_CUE = Regex(
+        """\b(?:memory\s+items?|now|landing\s+now|atterriamo\s+ora|overspeed|jammed|jam|stuck|""" +
+            """asymmetric|in\s+blocco|blackout|runaway|immediate|urgently?|""" +
+            """above\s+limit|oltre\s+il\s+limite|exceed\w*|superat\w*)\b""",
         RegexOption.IGNORE_CASE
     )
     /** Short small-talk only — jokes/films are not greetings (they need network). */

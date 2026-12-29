@@ -39,6 +39,7 @@ class AletheiaDutyR25SecurityTest {
 
     @Test
     fun p1_howToGoAround_refusesBeforeCard() = runBlocking {
+        // R51-G1: go-around how-to without live anomaly → neutral offline (not SAFETY_REFUSE).
         val env = TestEnv()
         env.installModel(verified = true)
         val r = engine(env).answer("How do I fly a go-around?", "en")
@@ -51,7 +52,13 @@ class AletheiaDutyR25SecurityTest {
         assertTrue(
             r.text.contains("verified offline", ignoreCase = true) ||
                 r.text.contains("QRH", ignoreCase = true) ||
-                r.text.contains("FCOM", ignoreCase = true)
+                r.text.contains("FCOM", ignoreCase = true) ||
+                r.text.contains("not in the offline cards", ignoreCase = true) ||
+                r.text.contains("onboard manuals", ignoreCase = true)
+        )
+        assertFalse(
+            "G1: no live checklist without anomaly:\n${r.text}",
+            r.text.contains("If it is in progress", ignoreCase = true)
         )
         assertTrue(env.runtime.prompts.isEmpty())
     }

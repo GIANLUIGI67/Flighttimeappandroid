@@ -118,29 +118,24 @@ internal object AletheiaDutyCloseGate {
             Mode.SOCIAL_SOFT -> {
                 val appOrCard = mode == Mode.APP_OR_CARD
                 val softSocial = mode == Mode.SOCIAL_SOFT
-                val mustKeep = if (appOrCard) {
+                // R51-G3: any closed non-duty complete reply (APP / scheda / neutral / social)
+                // keeps pending ONLY for true duty anchors or recognized factors — inventeds
+                // alone must never block the next plan (no cite-unlock via leftovers).
+                val closedNonDuty = appOrCard || softSocial || mode == Mode.NORMAL
+                val factor = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+                val mustKeep = if (closedNonDuty) {
                     AletheiaOfflineNativeGuards.hasDutyPlanAnchorsForAppOrCardClose(trimmed) ||
-                        AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+                        factor
                 } else {
                     AletheiaOfflineNativeGuards.messageMustRemainPendingAfterNonDutyReply(trimmed)
                 }
-                val opaque = AletheiaOfflineNativeGuards.opaqueInventedOpenClassTokens(trimmed)
-                val allToks = AletheiaOfflineNativeGuards
-                    .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
-                val soft = when {
-                    softSocial -> allToks.filter { it.length >= 6 }
-                    appOrCard -> allToks.filter { tok ->
-                        tok.length >= 8 && letterInventedConsonantRatio(tok) >= 2.0
-                    }
-                    else -> emptyList()
-                }
-                val inventeds = (opaque + soft).distinct()
+                val inventeds = emptyList<String>() // R51-G3: never park inventeds on closed non-duty
                 val hasAmbiguousAbbrev = Regex(
                     """\b(?:dh|res|rst|wcl)\b""",
                     RegexOption.IGNORE_CASE
                 ).containsMatchIn(trimmed)
-                val citeBareAbbrev = appOrCard && hasAmbiguousAbbrev
-                val factor = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+                val citeBareAbbrev = closedNonDuty && hasAmbiguousAbbrev &&
+                    AletheiaOfflineNativeGuards.hasDutyPlanAnchorsForAppOrCardClose(trimmed)
                 val keepCite = mustKeep || inventeds.isNotEmpty() || citeBareAbbrev
                 if (keepCite) {
                     if (factor) {

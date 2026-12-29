@@ -54,35 +54,36 @@ object AletheiaCommonLexicon {
         "puoi", "potresti",
         "serve", "volo", "voli", "flying", "fly",
         // Wait / hold-on / acknowledgement fillers («hold on» is a phrase below)
-        "aspetta", "wait", "hold"
+        "aspetta", "wait", "hold",
+        // R51-G5: frequent polite IT/EN formulas (declared; closed lexicon only).
+        "cortesia", "mind", "advance", "avanti", "prego", "gentile",
+        "posso", "vorrebbe", "potrebbe", "kindly", "pls"
     )
 
     /** Multi-word leftovers matched as a whole residue / soft-aside phrase. */
     val CLOSED_ALLOWLIST_PHRASES: List<Regex> = listOf(
         Regex("""^good\s+(?:morning|afternoon|evening)$"""),
-        // R48-C6 / R50-F5: Italian afternoon / evening greetings (declared; FIXED_SOCIAL).
-        Regex(
-            """^buon\s+pomeriggio(?:\s+(?:a\s+tutti|ciao|capitano|come\s+va))?\??$"""
-        ),
-        Regex(
-            """^buonasera(?:\s+(?:a\s+tutti|ciao|capitano|come\s+va))?\??$"""
-        ),
-        Regex(
-            """^salve(?:\s+(?:a\s+tutti|ciao|capitano|come\s+va))?\??$"""
-        ),
-        Regex("""^ciao(?:\s+(?:a\s+tutti|buon\s+pomeriggio|buonasera))?\??$"""),
+        // R51-G6: afternoon / evening greetings are token-recognized in SafetyGuards;
+        // keep short canonical phrases here for residue matching.
+        Regex("""^buon\s+pomeriggio\??$"""),
+        Regex("""^buonasera\??$"""),
+        Regex("""^salve\??$"""),
+        Regex("""^ciao\??$"""),
         Regex("""^come\s+va\??$"""),
-        // R48-C5: polite openers with optional trailing ? (declared; parse-gate only).
+        // R48-C5 / R51-G5: polite openers with optional trailing ? (declared; parse-gate).
         Regex("""^(?:hi|hey|hello|ciao|salve|buongiorno|buonasera)\??$"""),
         Regex("""^(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?\??$"""),
+        Regex("""^would\s+you\s+mind(?:\s+calculating)?\??$"""),
         Regex("""^per\s+favore(?:\s+calcola)?\??$"""),
-        Regex("""^calcola(?:\s+per\s+favore)?\??$"""),
+        Regex("""^per\s+cortesia(?:\s+calcola)?\??$"""),
+        Regex("""^calcola(?:\s+per\s+(?:favore|cortesia))?\??$"""),
         Regex("""^ok\s+un\s+attimo$"""),
         Regex("""^va\s+bene$"""),
         Regex("""^per\s+favore$"""),
+        Regex("""^per\s+cortesia$"""),
         Regex("""^thank\s+you$"""),
-        Regex("""^grazie\s+mille$"""),
-        Regex("""^grazie\s+tante$"""),
+        Regex("""^thanks\s+in\s+advance$"""),
+        Regex("""^grazie\s+(?:mille|tante|in\s+anticipo)$"""),
         Regex("""^thanks\s+a\s+lot$"""),
         Regex("""^mi\s+dici\??$"""),
         Regex("""^quick\s+one\??$"""),
@@ -92,16 +93,14 @@ object AletheiaCommonLexicon {
         Regex("""^perfetto(?:\s+grazie)?$"""),
         Regex("""^ok\s+grazie$"""),
         Regex("""^va\s+bene(?:\s+grazie)?$"""),
-        // R42-V1: polite calculator / ask phrases (no help/aiuto distress)
+        // R42-V1 / R51-G5: polite calculator / ask phrases (no help/aiuto distress)
         Regex("""^puoi\s+calcolare\??$"""),
-        Regex("""^potresti\s+fare\??$"""),
+        Regex("""^potresti\s+(?:fare|calcolare)\??$"""),
         Regex("""^mi\s+calcoli\??$"""),
         Regex("""^could\s+you\s+tell\s+me\??$"""),
         Regex("""^would\s+you\s+calculate\??$"""),
-        // R43-W5: hand-written polite calc ask (tokens already allowlisted; phrase for residue).
-        Regex("""^can\s+you\s+calculate\??$"""),
-        // R47-B6: additional polite EN openers (closed lexicon; declared reason — parse gate).
-        Regex("""^could\s+you\s+calculate\??$"""),
+        Regex("""^can\s+you\s+(?:please\s+)?calculate\??$"""),
+        Regex("""^could\s+you\s+(?:please\s+)?calculate\??$"""),
         Regex("""^kindly\s+calculate\??$"""),
         Regex("""^(?:can|could|would)\s+you(?:\s+please)?\??$""")
     )

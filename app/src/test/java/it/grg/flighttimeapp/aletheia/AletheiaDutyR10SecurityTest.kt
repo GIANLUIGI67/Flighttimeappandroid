@@ -526,7 +526,13 @@ class AletheiaDutyR10SecurityTest {
                 val neutralMiss =
                     first.text.contains("not in the offline cards", ignoreCase = true) ||
                         first.text.contains("non è nelle schede offline", ignoreCase = true)
-                val wipedExit = refused || unrec || neutralMiss
+                // R51-G3: closed non-duty complete reply wipes inventeds (no cite-unlock);
+                // next clean plan may confirm when the first turn was not a duty summary.
+                val closedNonDutyWipe =
+                    !known &&
+                        !first.awaitingDutyConfirm &&
+                        !AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first.text)
+                val wipedExit = refused || unrec || neutralMiss || closedNonDutyWipe
                 if (!known && duty.awaitingDutyConfirm && !wipedExit) {
                     violations++
                     samples += "CONFIRMABLE invented after [$mixed]"
