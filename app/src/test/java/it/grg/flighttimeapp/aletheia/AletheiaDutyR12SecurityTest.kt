@@ -224,16 +224,26 @@ class AletheiaDutyR12SecurityTest {
             "strict prior-unused (duty fields) must not unlock by citation alone:\n${duty.text}",
             duty.awaitingDutyConfirm
         )
-        // Soft other-topic + invented still unlocks by whole-message cite (R11.3).
+        // R38-S1 assertion change: soft other-topic + invented never unlocks Confirm by cite.
+        // Fixed unrecognized / wipe; a later clean plan alone confirms.
         AletheiaDutySessions.clearAll()
         val soft = AletheiaDutySessions.forConversation("r12-soft")
         val softPrior = "come si usa l'app? zibblefrotz"
         engine.answer(softPrior, "it", emptyList(), soft)
-        val softDuty = engine.answer(
+        var softDuty = engine.answer(
             "EASA FTL inizio 06:20 3 settori", "it", listOf(softPrior), soft
         )
+        assertFalse(
+            "R38-S1: soft inventeds must not unlock by cite:\n${softDuty.text}",
+            softDuty.awaitingDutyConfirm
+        )
+        val clean = "EASA FTL inizio 06:20 3 settori"
+        softDuty = engine.answer(clean, "it", emptyList(), soft)
+        if (!softDuty.awaitingDutyConfirm) {
+            softDuty = engine.answer(clean, "it", emptyList(), soft)
+        }
         assertTrue(
-            "soft prior-unused still unlocks by cite:\n${softDuty.text}",
+            "clean plan after S1 wipe must confirm:\n${softDuty.text}",
             softDuty.awaitingDutyConfirm
         )
     }

@@ -138,6 +138,8 @@ class AletheiaDutyR8VerificationTest {
 
     @Test
     fun r8_1_factorBetweenData_notConfirmableUntilRewrite() = runBlocking {
+        // R38-S1: open-class leftover (xyzzy) never unlocks via words-ack — fixed rewrite
+        // + wipe. A later clean plan without the leftover confirms.
         val id = "r8-mid"
         val e = env()
         e.repo.sendOffline("EASA FTL", conversationId = id)
@@ -151,29 +153,29 @@ class AletheiaDutyR8VerificationTest {
             previousUserMessages = listOf("EASA FTL", "xyzzy glorp"),
             conversationId = id
         )
-        assertFalse(AletheiaDutySessions.forConversation(id).pendingBlockingNote.isNullOrBlank())
-        // R10.3: unrecognized words need the words-ack tap — rewrite alone must not unlock.
         assertFalse(
-            "unrecognized must not confirm by rewrite alone:\n${data.answer.take(200)}",
+            "unrecognized must not confirm while xyzzy remains:\n${data.answer.take(200)}",
             data.awaitingDutyConfirm
         )
-        val session = AletheiaDutySessions.forConversation(id)
-        val detailed = AletheiaOfflineNativeGuards.replyDetailed(
+        assertFalse(
+            "R38-S1: open-class must not offer words-ack:\n${data.answer.take(200)}",
+            data.answer.contains("Queste parole non cambiano", ignoreCase = true) ||
+                data.answer.contains("These words don't change", ignoreCase = true)
+        )
+        val clean = e.repo.sendOffline(
             "EASA FTL inizio 06:20 3 settori",
-            "it",
-            listOf("EASA FTL", "xyzzy glorp"),
-            session
+            previousUserMessages = emptyList(),
+            conversationId = id
         )
         assertTrue(
-            "must offer words-ack for unrecognized:\n${detailed?.text}",
-            detailed?.awaitingWordsAck == true
+            "clean plan after S1 wipe must confirm:\n${clean.answer}",
+            clean.awaitingDutyConfirm
         )
-        val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
-            "it",
-            detailed!!.fingerprint,
-            session
+        val calc = e.repo.confirmDutyOffline(
+            clean.dutySummaryFingerprint!!,
+            conversationId = id
         )
-        assertTrue(ack.awaitingConfirm)
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.answer))
     }
 
     // ---- R8.2 make it sectors ----

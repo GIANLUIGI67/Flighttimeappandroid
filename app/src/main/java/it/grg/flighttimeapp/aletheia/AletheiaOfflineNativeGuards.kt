@@ -24,6 +24,7 @@ object AletheiaOfflineNativeGuards {
      * Pure eligibility for the words-ack offer (UI-free, testable).
      * Fields must be complete; the only obstacle is unrecognized words — not a recognized
      * uncovered factor, unassigned digit/time, conflict, or missing data.
+     * R38-S1: words-ack that unlocks calc is only for closed courtesy/filler leftovers.
      */
     fun isWordsAckEligible(
         fieldsComplete: Boolean,
@@ -36,10 +37,91 @@ object AletheiaOfflineNativeGuards {
         hasUnrecognizedWords
 
     /**
+     * R38-S1: tokens that are neither duty-parser residue nor closed courtesy/filler.
+     * Any such token blocks words-ack unlock and Confirm/calc.
+     *
+     * Recognized duty-factor prose / abbrevs count as duty terms (S1-a): they have their
+     * own block-until-rewrite path and must not be mistaken for open-class inventeds.
+     */
+    fun unrecognizedTokensOutsideDutyAndCourtesy(text: String?): List<String> {
+        if (text.isNullOrBlank()) return emptyList()
+        val dutyScoped = stripRecognizedDutyFactorLexicon(text)
+        val residue = unparsedResidue(dutyScoped) ?: return emptyList()
+        return residue.split(Regex("""\s+"""))
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .filterNot { isClosedCourtesyFillerToken(it) }
+            .distinct()
+    }
+
+    /** R38-S1: true when every leftover token is in the closed courtesy/filler allowlist. */
+    fun leftoverIsOnlyClosedCourtesy(text: String?): Boolean {
+        if (text.isNullOrBlank()) return true
+        val dutyScoped = stripRecognizedDutyFactorLexicon(text)
+        val residue = unparsedResidue(dutyScoped) ?: return true
+        val toks = residue.split(Regex("""\s+""")).map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        return toks.isNotEmpty() && toks.all { isClosedCourtesyFillerToken(it) }
+    }
+
+    /** Strip recognized uncovered-factor lexicon before the open-class leftover check. */
+    private fun stripRecognizedDutyFactorLexicon(text: String): String {
+        var s = text
+        // Longer multi-word uncovered cues first (e.g. «non sono acclimatato») so stems
+        // in DUTY_FACTOR_PROSE do not leave orphan open-class tokens like «non».
+        s = UNCOVERED_FACTOR_CUE.replace(s, " ")
+        s = DUTY_FACTOR_PROSE.replace(s, " ")
+        s = FACTOR_ABBREV_CUE.replace(s, " ")
+        s = AMBIGUOUS_FACTOR_ABBREV_CUE.replace(s, " ")
+        return s
+    }
+
+    fun fixedUnrecognizedWordsReply(lang: String, tokens: List<String>): String {
+        val list = tokens.take(12).joinToString(", ")
+        return if (lang == "it") {
+            "Ho trovato parole che non riconosco: $list. " +
+                "Se c'è un problema in corso segui le checklist. " +
+                "Per il calcolo riscrivi solo i dati del turno."
+        } else {
+            "I found words I do not recognise: $list. " +
+                "If there is an in-progress problem follow the checklists. " +
+                "For the calculation rewrite only the duty data."
+        }
+    }
+
+    private fun isClosedCourtesyFillerToken(token: String): Boolean {
+        val t = token.lowercase()
+        return t in CLOSED_COURTESY_FILLER_TOKENS ||
+            CLOSED_COURTESY_FILLER_PHRASES.any { it.matches(t) }
+    }
+
+    private val CLOSED_COURTESY_FILLER_TOKENS = setOf(
+        "buongiorno", "buonasera", "buonanotte", "salve", "ciao", "saluti",
+        "hi", "hey", "hello", "morning", "afternoon", "evening",
+        "grazie", "thanks", "thank", "thx", "prego",
+        "scusa", "scusi", "sorry", "eccomi", "please", "pls", "kindly",
+        "ok", "okay", "va", "bene", "okey",
+        "favore", "per", "un", "una", "attimo", "momento", "sec", "second", "moment",
+        "just", "one", "a", "the", "di", "del",
+        "good", "giorno", "sera"
+    )
+
+    private val CLOSED_COURTESY_FILLER_PHRASES = listOf(
+        Regex("""^good\s+(?:morning|afternoon|evening)$"""),
+        Regex("""^ok\s+un\s+attimo$"""),
+        Regex("""^va\s+bene$"""),
+        Regex("""^per\s+favore$"""),
+        Regex("""^thank\s+you$"""),
+        Regex("""^grazie\s+mille$""")
+    )
+
+    /**
      * Tap handler for «these words don't change the duty». Bound to [fingerprint], this
      * conversation session, and the cited word list. Produces a **new** confirmable summary
      * with the same duty fields and word memory — never shows limit numbers alone.
      * Stale / other-chat / superseded fingerprints are no-ops.
+     *
+     * R38-S1: unlocks Confirm **only** when leftover tokens are closed courtesy/filler.
+     * Any other unrecognized token → fixed rewrite message; never calc unlock.
      */
     fun acknowledgeWordsDontChangeDuty(
         lang: String,
@@ -54,6 +136,17 @@ object AletheiaOfflineNativeGuards {
             session.wordsAckSummary?.unparsedNote
         ).joinToString(" ")
         val gateLang = replyLangForConfirmGate(session, lang)
+        // R38-S1: closed-vocab gate — any non-courtesy leftover never unlocks calc.
+        val leftoverProbe = listOfNotNull(
+            session.pendingBlockingNote,
+            session.wordsAckSummary?.unparsedNote
+        ).joinToString(" ")
+        val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(leftoverProbe)
+        if (unrecognized.isNotEmpty()) {
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
+            return DutyGuardReply(fixedUnrecognizedWordsReply(gateLang, unrecognized))
+        }
         if (session.securityRiskSinceBoundary ||
             (
                 nearCriticalProbe.isNotBlank() &&
@@ -543,12 +636,20 @@ object AletheiaOfflineNativeGuards {
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return DutyGuardReply(noValidSummaryToConfirm(replyLang))
         }
-        // R36-1 / R37-B: armed Confirm must not calculate when the turn since the hard
-        // boundary carries near-critical / uncertain / unclassified aviation-risk signals.
-        val riskProbe = listOfNotNull(
+        // R38-S1: Confirm never calculates while non-courtesy unrecognized tokens remain.
+        val leftoverProbe = listOfNotNull(
             session.pendingBlockingNote,
             session.pending?.unparsedNote
         ).joinToString(" ")
+        val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(leftoverProbe)
+        if (unrecognized.isNotEmpty()) {
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return DutyGuardReply(fixedUnrecognizedWordsReply(replyLang, unrecognized))
+        }
+        // R36-1 / R37-B: armed Confirm must not calculate when the turn since the hard
+        // boundary carries near-critical / uncertain / unclassified aviation-risk signals.
+        val riskProbe = leftoverProbe
         if (session.securityRiskSinceBoundary ||
             AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(riskProbe)
         ) {
@@ -613,7 +714,8 @@ object AletheiaOfflineNativeGuards {
             """ok\s+un\s+attimo|ok\s+a\s+(?:sec|second|moment)|un\s+attimo|un\s+momento|""" +
             """one\s+(?:sec|second|moment)|just\s+a\s+(?:sec|second|moment)|""" +
             """ciao|hi|hello|hey|salve|buongiorno|buonasera|saluti|""" +
-            """ok\s+grazie|va\s+bene\s+grazie""" +
+            """good\s+(?:morning|afternoon|evening)|scusa|scusi|sorry|eccomi|per\s+favore|""" +
+            """ok\s+grazie|va\s+bene(?:\s+grazie)?""" +
             """)$""",
         RegexOption.IGNORE_CASE
     )
@@ -2040,9 +2142,11 @@ object AletheiaOfflineNativeGuards {
         """\b(?:""" +
             """(?:hi|hey|hello)(?:\s+there)?|""" +
             """good\s+(?:morning|afternoon|evening)|""" +
-            """morning|afternoon|evening|please|""" +
+            """morning|afternoon|evening|please|pls|kindly|""" +
             """i\s+(?:would\s+like|want|need)(?:\s+to)?|i'?d\s+like(?:\s+to)?|""" +
-            """ciao|salve|buongiorno|buonasera|buona\s+serata""" +
+            // R38-S3: scusa / eccomi / per favore / sorry openers before a clean plan.
+            """ciao|salve|buongiorno|buonasera|buona\s+serata|""" +
+            """scusa|scusi|sorry|eccomi|per\s+favore|grazie|thanks|thank\s+you""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -3291,6 +3395,18 @@ object AletheiaOfflineNativeGuards {
             )
             if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
             if (wordsAckEligible && !pendingBlocking.isNullOrBlank()) {
+                // R38-S1: words-ack unlock only for closed courtesy/filler leftovers.
+                // Any other unrecognized token → fixed rewrite message; never arm unlock.
+                // Wipe unused/pending so a later clean full plan confirms (S1+S2 boundary).
+                val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(pendingBlocking)
+                if (unrecognized.isNotEmpty()) {
+                    session.clearDutyData(wipeUnusedAndPending = true)
+                    session.clearUnansweredAside()
+                    session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
+                    return DutyGuardReply(
+                        text = fixedUnrecognizedWordsReply(lang, unrecognized)
+                    )
+                }
                 val confirmFp = session.fingerprint(
                     regulation = reg!!,
                     startMinutes = state.startMinutes!!,
@@ -3328,6 +3444,23 @@ object AletheiaOfflineNativeGuards {
         session.setLastAskedField(AletheiaDutySession.AskedField.NONE)
         val startMinutes = state.startMinutes!!
         val sectors = state.sectors!!
+        // R38-S1: never arm Confirm while open-class leftover remains in pending / prior
+        // unused / notConsidered — citation must not unlock calc (closed-vocab only).
+        val confirmLeftoverProbe = listOfNotNull(
+            pendingBlocking,
+            notConsidered,
+            citeMessages.joinToString(" ").ifBlank { null },
+            session.priorUnusedMessages.joinToString(" ").ifBlank { null }
+        ).joinToString(" ")
+        val confirmUnrecognized = unrecognizedTokensOutsideDutyAndCourtesy(confirmLeftoverProbe)
+        if (confirmUnrecognized.isNotEmpty()) {
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.clearUnansweredAside()
+            session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
+            return DutyGuardReply(
+                text = fixedUnrecognizedWordsReply(lang, confirmUnrecognized)
+            )
+        }
         val fingerprint = session.fingerprint(
             regulation = reg!!,
             startMinutes = startMinutes,
@@ -4735,6 +4868,8 @@ object AletheiaOfflineNativeGuards {
             // R30-3 / R33-1: harmless conversational openers/fillers around clean duty data
             // (devo / work out stay innocent so greeting+calc openers leave no residue).
             """listen|senti|allora|ciao|hi|hey|hello|salve|please|pls|grazie|thanks|""" +
+            // R38-S3: courtesy openers that must not leftover on a complete plan.
+            """eccomi|scusa|scusi|sorry|""" +
             """devo|work|out|figure|""" +
             // R31-2: remaining-duty question words (how much duty left / remaining)
             """much|left|remaining|have|has|resta|rimane|rimasti|avanza|""" +

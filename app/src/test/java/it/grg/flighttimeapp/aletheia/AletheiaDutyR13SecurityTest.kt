@@ -289,8 +289,12 @@ class AletheiaDutyR13SecurityTest {
             val history = mutableListOf<String>()
             AletheiaOfflineNativeGuards.replyDetailed(prior, lang, emptyList(), session)
             history += prior
-            repeat(midCount) { i ->
-                val mid = "note filler $i hello"
+            // R38-S1: mid fillers must be closed courtesy only. Open-class «filler» tokens
+            // would wipe priorUnused (including digit-bearing priors) and vacate the
+            // citation property this test guards — courtesy mids keep the gap without
+            // disarming calc security.
+            repeat(midCount) {
+                val mid = if (lang == "it") "ciao grazie" else "hello thanks"
                 AletheiaOfflineNativeGuards.replyDetailed(mid, lang, history.toList(), session)
                 history += mid
             }

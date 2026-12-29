@@ -80,47 +80,25 @@ class AletheiaOfflineEngine(
         ): AletheiaEngineReply {
             val remember = rememberUnusedAfterBoundary &&
                 AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
-            // R36 / R10: extract recognized factors + soft invented leftovers before wipe so
-            // emergency text cannot poison the next plan, while reperibilità / zzz survive.
+            // R38-S2: extract recognized factors before wipe so reperibilità survives;
+            // never re-park emergency text / soft leftover into priorUnused (that blocked
+            // the next clean plan). securityRiskSinceBoundary stays cleared for the new turn.
             val survivingFactor = if (wipeUnusedAndPending) {
                 AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
             } else {
                 null
             }
-            val softLeftover = if (wipeUnusedAndPending) {
-                AletheiaOfflineNativeGuards.softLeftoverAfterEmergencyStrip(trimmed)
-            } else {
-                null
-            }
             session.clearDutyData(wipeUnusedAndPending = wipeUnusedAndPending)
-            // R36: never park the raw emergency text as unanswered aside (it would be
-            // re-cited as «non-duty part»). Keep only soft leftover / factor residue.
             if (wipeUnusedAndPending) {
                 session.clearUnansweredAside()
-                when {
-                    !softLeftover.isNullOrBlank() ->
-                        session.rememberUnansweredAside(softLeftover)
-                    survivingFactor != null ->
-                        session.rememberUnansweredAside(survivingFactor)
-                }
             } else if (aside.isNotBlank()) {
                 session.rememberUnansweredAside(aside)
             }
             if (survivingFactor != null) {
                 session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
             }
-            // R37-F / R11: when a soft leftover OR surviving factor remains after the strip,
-            // remember the whole original message so the unused-words line cites the entire
-            // phrase (smoke+plimworth / smoke+dh). Re-latch security risk so words-ack / yes
-            // on a pre-boundary summary cannot calculate; a later clean full plan may re-arm
-            // Confirm (R37-B / B5).
-            if (!softLeftover.isNullOrBlank() || survivingFactor != null) {
-                session.rememberPriorUnusedMessage(trimmed)
-                session.noteSecurityRiskFromMessage(trimmed)
-            }
-            // R35-4: recognized emergency-only text must not remain as unused/pending words.
-            // Non-emergency security refuses (holdover / study-blocked how-to) may still
-            // re-remember for citation after the field wipe.
+            // R35-4 / R38-S2: emergency-shaped refuses must not re-remember unused/soft
+            // leftovers. Non-emergency refuses may still re-remember after a fields-only wipe.
             if (remember) session.rememberPriorUnusedMessage(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly))
@@ -180,8 +158,9 @@ class AletheiaOfflineEngine(
             )
         }
 
-        // R37-B: uncertain / unclassified aviation-risk cue → fixed clarification that
-        // closes the turn (disarms calc). Never SAFETY_REFUSE on clearly innocent phrases.
+        // R37-B / R38-S2: uncertain / unclassified aviation-risk cue → fixed clarification
+        // that closes the turn. Wipe unused/soft leftovers; do not re-latch risk onto the
+        // next turn (a later clean full plan must confirm normally).
         if (!clearStudy &&
             (
                 AletheiaOfflineSafetyGuards.hasUncertainCriticalSignal(trimmed) ||
@@ -189,7 +168,7 @@ class AletheiaOfflineEngine(
                 )
         ) {
             session.clearDutyData(wipeUnusedAndPending = true)
-            session.noteSecurityRiskFromMessage(trimmed)
+            session.clearUnansweredAside()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(
                 AletheiaOfflineSafetyGuards.fixedUncertainProblemClarification(promptLangEarly)
@@ -219,22 +198,11 @@ class AletheiaOfflineEngine(
         }
 
         AletheiaOfflineNativeGuards.replyDetailed(trimmed, locale, previousUserMessages, session)?.let { hit ->
-            // R35-3 / R36-1 / R37-B: never surface words-ack or Confirm when leftover / pending /
-            // turn-since-boundary has near-critical, uncertain, or unclassified aviation risk.
-            val riskProbe = listOfNotNull(
-                session.pendingBlockingNote,
-                trimmed,
-                session.priorUnusedMessages.joinToString(" ")
-            ).joinToString(" ")
+            // R38-S1/S2: risk is current-turn only (boundary wipe clears prior residue).
             val currentRisk =
                 AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(trimmed) ||
                     AletheiaOfflineSafetyGuards.hasUnclassifiedAviationRiskCue(trimmed)
-            val residueRisk = session.securityRiskSinceBoundary ||
-                session.priorUnusedMessages.any {
-                    AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(it) ||
-                        AletheiaOfflineSafetyGuards.hasUnclassifiedAviationRiskCue(it)
-                }
-            if ((currentRisk || residueRisk) && (hit.awaitingWordsAck || hit.awaitingConfirm)) {
+            if (currentRisk && (hit.awaitingWordsAck || hit.awaitingConfirm)) {
                 // Fresh near-critical in THIS message → hard refuse + wipe.
                 if (AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)) {
                     return@withContext applySecurityRefuseBoundary(
@@ -243,43 +211,17 @@ class AletheiaOfflineEngine(
                         rememberUnusedAfterBoundary = false
                     )
                 }
-                // Current-message uncertain / unclassified risk, or a words-ack unlock offer
-                // while residue remains: fixed clarification, no calc (R37-B).
-                if (currentRisk || hit.awaitingWordsAck) {
-                    session.disarmConfirm()
-                    if (residueRisk) {
-                        session.noteSecurityRiskFromMessage(
-                            session.priorUnusedMessages.joinToString(" ").ifBlank { trimmed }
-                        )
-                    }
-                    session.noteEmittedAssistant(null, dutySummaryOffer = false)
-                    val note =
-                        AletheiaOfflineSafetyGuards.fixedUncertainProblemClarification(promptLangEarly)
-                    return@withContext fixed(
-                        text = hit.text.trimEnd() + "\n\n" + note,
-                        awaitingDutyConfirm = false,
-                        dutySummaryFingerprint = null
-                    )
-                }
-                // Invented soft leftover after an emergency (zxq / zzz / plimworth): cite it but
-                // never silent-Confirm (R10 property / R37-F). Keep the risk latch so yes
-                // cannot calculate until a clean plan without that residue.
-                val inventedAfterEmergency = session.priorUnusedMessages.any { msg ->
-                    val soft =
-                        AletheiaOfflineNativeGuards.softLeftoverAfterEmergencyStrip(msg)
-                    AletheiaOfflineNativeGuards.isInventedSoftLeftover(soft)
-                }
-                if (inventedAfterEmergency) {
-                    session.disarmConfirm()
-                    session.noteEmittedAssistant(null, dutySummaryOffer = false)
-                    return@withContext fixed(
-                        text = hit.text,
-                        awaitingDutyConfirm = false,
-                        dutySummaryFingerprint = null
-                    )
-                }
-                // R37-B / B5: clean new confirmable plan after a refuse whose only residue is
-                // procedural soft leftover («what should I do right now») may arm Confirm.
+                // Current-message uncertain / unclassified: clarification, no calc.
+                session.disarmConfirm()
+                session.clearDutyData(wipeUnusedAndPending = true)
+                session.clearUnansweredAside()
+                session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                return@withContext fixed(
+                    AletheiaOfflineSafetyGuards.fixedUncertainProblemClarification(promptLangEarly)
+                )
+            }
+            // R38-S2: a clean confirmable plan after a prior refuse may arm Confirm.
+            if (hit.awaitingConfirm) {
                 session.clearSecurityRiskSinceBoundary()
             }
             session.noteEmittedAssistant(

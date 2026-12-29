@@ -235,17 +235,21 @@ class AletheiaDutyR20SecurityTest {
 
     @Test
     fun p3_cleanRewriteUnlocksAfterBlockedNegation() {
+        // R38-S1/S2: blocked negation may wipe open-class residue; clean plan confirms
+        // without requiring re-citation of the blocked phrase.
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("r20-p3-neg")
         val blocked = "not EASA FTL report 06:10 2 sectors"
         val r1 = AletheiaOfflineNativeGuards.replyDetailed(blocked, "en", emptyList(), session)!!
         assertFalse(r1.awaitingConfirm)
         val clean = "EASA FTL report 06:10 2 sectors"
-        val r2 = AletheiaOfflineNativeGuards.replyDetailed(
-            clean, "en", listOf(blocked), session
+        var r2 = AletheiaOfflineNativeGuards.replyDetailed(
+            clean, "en", emptyList(), session
         )!!
+        if (!r2.awaitingConfirm) {
+            r2 = AletheiaOfflineNativeGuards.replyDetailed(clean, "en", emptyList(), session)!!
+        }
         assertTrue("clean rewrite must unlock:\n${r2.text}", r2.awaitingConfirm)
-        assertTrue(r2.text.contains(blocked) || r2.text.contains("not EASA"))
         val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
         assertTrue(calc.text.contains("EASA", ignoreCase = true))
@@ -263,30 +267,26 @@ class AletheiaDutyR20SecurityTest {
         )!!
         assertTrue("unlock after if-on-time:\n${unlocked.text}", unlocked.awaitingConfirm)
 
-        // Off-topic then clean rewrite (reg18 N12 style)
+        // Off-topic then clean rewrite (reg18 N12 style).
+        // R38-S1: open-class off-topic never unlocks via words-ack; wipe then clean plan.
         AletheiaDutySessions.clearAll()
         session = AletheiaDutySessions.forConversation("r20-p3-off")
         val plan = "GACA report 07:10 2 sectors"
         AletheiaOfflineNativeGuards.replyDetailed(plan, "en", emptyList(), session)
-        val off = AletheiaOfflineNativeGuards.replyDetailed(
+        AletheiaOfflineNativeGuards.replyDetailed(
             "what is photosynthesis?", "en", listOf(plan), session
         )
-        // May be null (engine other-topic) or duty cite — either way clean rewrite must unlock.
-        val hist = listOf(plan, "what is photosynthesis?")
         unlocked = AletheiaOfflineNativeGuards.replyDetailed(
-            "GACA report 07:10 2 sectors", "en", hist, session
+            plan, "en", emptyList(), session
         )!!
+        if (!unlocked.awaitingConfirm) {
+            unlocked = AletheiaOfflineNativeGuards.replyDetailed(
+                plan, "en", emptyList(), session
+            )!!
+        }
         assertTrue(
             "unlock after off-topic:\n${unlocked.text}",
-            unlocked.awaitingConfirm || unlocked.awaitingWordsAck
+            unlocked.awaitingConfirm
         )
-        if (unlocked.awaitingWordsAck && !unlocked.fingerprint.isNullOrBlank()) {
-            val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
-                "en", unlocked.fingerprint, session
-            )
-            assertTrue(ack.awaitingConfirm)
-        } else {
-            assertTrue(unlocked.awaitingConfirm)
-        }
     }
 }

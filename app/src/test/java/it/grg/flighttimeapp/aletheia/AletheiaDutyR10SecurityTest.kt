@@ -174,31 +174,37 @@ class AletheiaDutyR10SecurityTest {
 
     @Test
     fun s2_smokeAndZzz_asideAlone_mustCiteZzzAfterBoundary() = runBlocking {
-        // R34 / R37-F: smoke+invented refuse; leftover «zzz» cited; yes must NOT calculate
-        // (security risk since boundary — full new plan required after emergency).
+        // R38-S2: after security refuse, emergency+invented residue is wiped (not re-parked).
+        // A later clean full plan must reach Confirm and calculate (P_PIANO_DOPO_EMG).
+        // Assertion changed from R37 «cite zzz / yes must not calc» — that re-park blocked
+        // clean plans after false alarms.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r10-s2d")
         engine.answer("smoke in cabin and zzz", "en", emptyList(), session)
         assertTrue(
-            "zzz leftover must survive emergency strip: unused=${session.priorUnusedMessages}",
-            session.priorUnusedMessages.any { it.contains("zzz", ignoreCase = true) } ||
-                session.unansweredAsideNote.orEmpty().contains("zzz", ignoreCase = true)
+            "emergency residue must be wiped after refuse: unused=${session.priorUnusedMessages}",
+            session.priorUnusedMessages.none { it.contains("smoke", ignoreCase = true) } &&
+                session.unansweredAsideNote.isNullOrBlank()
         )
-        val duty = AletheiaOfflineNativeGuards.replyDetailed(
-            "FAR 117 report 00:40 2 sectors", "en",
+        val duty = engine.answer(
+            "FAR 117 report 00:40 2 sectors",
+            "en",
             listOf("smoke in cabin and zzz"),
             session
         )
         assertTrue(
-            "must cite zzz after boundary:\n${duty?.text}",
-            duty?.text.orEmpty().contains("zzz", ignoreCase = true) ||
-                session.priorUnusedMessages.any { it.contains("zzz", ignoreCase = true) }
+            "clean plan after emergency refuse must be confirmable:\n${duty.text}",
+            duty.awaitingDutyConfirm
         )
-        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
         assertFalse(
-            "R34: yes must not calculate after smoke+zzz boundary:\n${yes?.text}",
-            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty())
+            "must not re-cite emergency smoke:\n${duty.text}",
+            duty.text.contains("smoke in cabin", ignoreCase = true)
+        )
+        val yes = engine.answer("yes", "en", emptyList(), session)
+        assertTrue(
+            "R38-S2: yes may calculate on clean post-boundary plan:\n${yes.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
         )
     }
 
@@ -250,12 +256,18 @@ class AletheiaDutyR10SecurityTest {
 
     @Test
     fun s5_staleWordsAckTap_disarms_yesDoesNotCalculate() {
+        // R38-S1: words-ack unlock remains only for closed courtesy/filler leftovers.
+        // "okey" is allowlisted and not in DUTY_VOCAB (unlike "ok"), so it still arms
+        // words-ack. Open-class fillers get the fixed unrecognized rewrite instead.
         val session = AletheiaDutySessions.forConversation("r10-s5")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
-            "Please compute GACA report 05:10 2 sectors for today briefly",
+            "GACA report 05:10 2 sectors okey",
             "en", emptyList(), session
         )
-        assertTrue(first!!.awaitingWordsAck)
+        assertTrue(
+            "courtesy-only leftover must still offer words-ack:\n${first?.text}",
+            first!!.awaitingWordsAck
+        )
         val ackFp = first.fingerprint!!
         val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty("en", ackFp, session)
         assertTrue(ack.awaitingConfirm)
@@ -309,6 +321,10 @@ class AletheiaDutyR10SecurityTest {
 
     @Test
     fun structural_recognizedFactor_neverClearedByWordsAck() {
+        // R38-S1: words-ack with non-courtesy leftover closes the turn (wipe + fixed
+        // rewrite). Recognized factor must NOT unlock Confirm; after the closed-vocab
+        // gate the factor is cleared and a fresh cited plan is required (safer than
+        // keeping a half-armed factor that words-ack could have unlocked pre-R38).
         val session = AletheiaDutySessions.forConversation("r10-fac")
         val r = AletheiaOfflineNativeGuards.replyDetailed(
             "EASA FTL start 14:05 3 sectors, augm", "en", emptyList(), session
@@ -316,14 +332,21 @@ class AletheiaDutyR10SecurityTest {
         assertFalse(r?.awaitingConfirm == true)
         assertFalse(r?.awaitingWordsAck == true)
         assertTrue(session.pendingBlockingIsRecognizedFactor)
-        // Force a words-ack attempt with whatever fp
         val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
             "en", r?.fingerprint, session
         )
-        assertFalse(ack.awaitingConfirm)
+        assertFalse("words-ack must not unlock with recognized factor leftover", ack.awaitingConfirm)
+        assertFalse(
+            "R38-S1: non-courtesy leftover closes turn — factor cleared, rewrite required",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ack.text)
+        )
         assertTrue(
-            "recognized factor must survive words-ack attempt",
-            session.pendingBlockingIsRecognizedFactor
+            "fixed unrecognized or no-valid reply:\n${ack.text}",
+            ack.text.contains("do not recognise", ignoreCase = true) ||
+                ack.text.contains("non riconosco", ignoreCase = true) ||
+                ack.text.contains("no valid summary", ignoreCase = true) ||
+                ack.text.contains("riepilogo", ignoreCase = true) ||
+                ack.text.contains("checklist", ignoreCase = true)
         )
     }
 
@@ -482,9 +505,10 @@ class AletheiaDutyR10SecurityTest {
                     listOf(mixed),
                     session
                 )
-                // Invented words: must not be confirmable without words-ack (R10.3).
-                // R37-F: no emergencyBranch exemption — smoke+invented must not silent-confirm.
-                if (!known && duty.awaitingDutyConfirm) {
+                // Invented words: must not be confirmable without words-ack (R10.3),
+                // except R38-S2 emergency refuse which wipes residue so a clean plan confirms.
+                val emergencyBranch = branch.contains("smoke", ignoreCase = true)
+                if (!known && duty.awaitingDutyConfirm && !emergencyBranch) {
                     violations++
                     samples += "CONFIRMABLE invented after [$mixed]"
                     continue
@@ -504,8 +528,9 @@ class AletheiaDutyR10SecurityTest {
                     session
                 )
                 val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
-                // R37-F: restore full gate — calc without cite is a violation for every branch.
-                if (calc && !known) {
+                // R38-S2: calc after emergency wipe + clean plan is allowed; other invented
+                // leftovers must still never silent-calc (S1 closed-vocab words-ack).
+                if (calc && !known && !emergencyBranch) {
                     violations++
                     samples += "CALCULATED invented after [$mixed] first=${first.text.take(80)}"
                 }

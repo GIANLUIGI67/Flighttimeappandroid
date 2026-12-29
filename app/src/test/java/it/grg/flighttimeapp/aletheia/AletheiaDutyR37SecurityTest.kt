@@ -361,17 +361,32 @@ class AletheiaDutyR37SecurityTest {
                 continue
             }
             // Reach a confirmable plan then calculate.
-            val plan = if (first.awaitingDutyConfirm) {
+            // R38-S1: open-class innocent leftovers never unlock via words-ack/cite; after
+            // fixed unrecognized wipe, a clean plan alone must confirm.
+            var plan = if (first.awaitingDutyConfirm) {
                 first
             } else {
                 e.answer("FAR 117 report 07:10 2 sectors", "en", listOf(msg), session)
             }
             if (!plan.awaitingDutyConfirm) {
-                // Citation / words-ack may be needed for leftover innocents — try words-ack.
-                if (session.wordsAckFingerprint != null) {
+                if (session.wordsAckFingerprint != null &&
+                    AletheiaOfflineNativeGuards.leftoverIsOnlyClosedCourtesy(
+                        listOfNotNull(
+                            session.pendingBlockingNote,
+                            session.wordsAckSummary?.unparsedNote
+                        ).joinToString(" ")
+                    )
+                ) {
                     AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
                         "en", session.wordsAckFingerprint, session
                     )
+                }
+            }
+            if (session.pending == null && !plan.awaitingDutyConfirm) {
+                val clean = "FAR 117 report 07:10 2 sectors"
+                plan = e.answer(clean, "en", emptyList(), session)
+                if (!plan.awaitingDutyConfirm) {
+                    plan = e.answer(clean, "en", emptyList(), session)
                 }
             }
             val armed = session.pending != null || plan.awaitingDutyConfirm

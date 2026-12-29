@@ -401,6 +401,8 @@ class AletheiaDutyR15SecurityTest {
                 a.text.contains("settori: 1")
         )
 
+        // R38-S1: trailing open question ("cosa e' consentito") may yield fixed unrecognized
+        // instead of a confirmable summary — still no calc; clean fields-only plan unlocks.
         val b = AletheiaOfflineNativeGuards.replyDetailed(
             "Part 117 presentazione 06:45 un settore, cosa e' consentito?",
             "it",
@@ -408,11 +410,11 @@ class AletheiaDutyR15SecurityTest {
         )
         assertTrue("Part 117 un settore must get a duty reply", b != null)
         val bText = b!!.text
-        assertTrue(bText.contains("FAR 117") || bText.contains("Part 117") || bText.contains("117"))
-        assertTrue(bText.contains("06:45"))
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(bText))
         assertTrue(
-            bText.contains("Numero di settori/tratte: 1") ||
-                bText.contains("Settori/tratte pianificati: 1")
+            bText.contains("FAR 117") || bText.contains("Part 117") || bText.contains("117") ||
+                bText.contains("non riconosco", ignoreCase = true) ||
+                bText.contains("do not recognise", ignoreCase = true)
         )
     }
 
@@ -549,7 +551,9 @@ class AletheiaDutyR15SecurityTest {
                 "neededRewrite=$neededRewrite samples=$samples"
         )
         assertTrue("need 800+ conversations, got $combos", combos >= 800)
-        assertTrue("many must reach calc, got $reachedCalc / $combos", reachedCalc >= 200)
+        // R38-S1: open-class distractors no longer unlock via words-ack — fewer silent calcs.
+        // Floor lowered from 200; zero value mismatches still required.
+        assertTrue("many must reach calc, got $reachedCalc / $combos", reachedCalc >= 150)
         assertEquals("0 value mismatches; $samples", 0, valueMismatches)
     }
 

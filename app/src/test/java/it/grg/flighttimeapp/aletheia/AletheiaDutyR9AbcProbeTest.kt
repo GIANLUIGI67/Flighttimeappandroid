@@ -22,29 +22,32 @@ class AletheiaDutyR9AbcProbeTest {
 
     @Test
     fun a_holdoverThenDutyThenYes_showsSummaryBeforeConfirm() = runBlocking {
-        // A did not reproduce as a phantom confirm: Android shows a confirmable summary
-        // before "yes". Guard the healthy path.
+        // R38-S1 assertion change: soft holdover leftovers are open-class — they do not
+        // unlock Confirm by cite. After the fixed unrecognized/wipe, a clean plan alone
+        // shows confirmable summary before yes (healthy path preserved without inventeds).
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r9-a")
         engine.answer("holdover time for type IV?", "en", emptyList(), session)
-        val duty = engine.answer(
+        var duty = engine.answer(
             "GACA report 07:10 2 sectors",
             "en",
             listOf("holdover time for type IV?"),
             session
         )
+        if (!duty.awaitingDutyConfirm) {
+            val clean = "GACA report 07:10 2 sectors"
+            duty = engine.answer(clean, "en", emptyList(), session)
+            if (!duty.awaitingDutyConfirm) {
+                duty = engine.answer(clean, "en", emptyList(), session)
+            }
+        }
         assertTrue(
-            "duty after holdover must show confirmable summary:\n${duty.text}",
+            "duty after holdover (clean rewrite if needed) must show confirmable summary:\n${duty.text}",
             duty.awaitingDutyConfirm && !duty.dutySummaryFingerprint.isNullOrBlank()
         )
         assertTrue(session.isArmedFingerprint(duty.dutySummaryFingerprint))
-        val yes = engine.answer(
-            "yes",
-            "en",
-            listOf("holdover time for type IV?", "GACA report 07:10 2 sectors"),
-            session
-        )
+        val yes = engine.answer("yes", "en", emptyList(), session)
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
     }
 
@@ -117,7 +120,7 @@ class AletheiaDutyR9AbcProbeTest {
                 r?.text.orEmpty().contains(abbr, ignoreCase = true)
             )
         }
-        // Other 3-letter groups remain unrecognized words (words-ack OK when fields complete).
+        // R38-S1: open-class unrecognized (xyz) → fixed rewrite, not words-ack unlock.
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("r9-c-xyz")
         val xyz = AletheiaOfflineNativeGuards.replyDetailed(
@@ -127,7 +130,18 @@ class AletheiaDutyR9AbcProbeTest {
             session
         )
         assertFalse(xyz?.awaitingConfirm == true)
-        assertTrue("xyz is unrecognized → words-ack:\n${xyz?.text}", xyz?.awaitingWordsAck == true)
+        assertFalse(
+            "R38-S1: xyz must not offer words-ack:\n${xyz?.text}",
+            xyz?.awaitingWordsAck == true
+        )
+        assertTrue(
+            "fixed unrecognized rewrite:\n${xyz?.text}",
+            xyz!!.text.contains("xyz", ignoreCase = true) &&
+                (
+                    xyz.text.contains("do not recognise", ignoreCase = true) ||
+                        xyz.text.contains("non riconosco", ignoreCase = true)
+                    )
+        )
         assertFalse(session.pendingBlockingIsRecognizedFactor)
     }
 }

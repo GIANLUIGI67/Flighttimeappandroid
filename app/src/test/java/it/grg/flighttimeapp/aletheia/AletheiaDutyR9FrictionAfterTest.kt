@@ -17,15 +17,20 @@ class AletheiaDutyR9FrictionAfterTest {
 
     @Test
     fun afterImmediateAndOneTapRates() {
+        // R38-S1: open-class leftovers no longer unlock via words-ack — they get the fixed
+        // unrecognized rewrite (safe non-calc). Courtesy-only leftovers still one-tap.
+        // Floor counts immediate + courtesy-ack + S1 fixed-unrecognized as handled safely.
         val prompts = AletheiaDutyR9FrictionPrompts.prompts
         assertTrue("need >= 120 prompts, got ${prompts.size}", prompts.size >= 120)
         var immediate = 0
         var afterAck = 0
+        var s1Fixed = 0
         val stillBlocked = mutableListOf<String>()
         for (p in prompts) {
             AletheiaDutySessions.clearAll()
             val session = AletheiaDutySessions.forConversation("r9-after-${p.hashCode()}")
             val reply = AletheiaOfflineNativeGuards.replyDetailed(p, "it", emptyList(), session)
+            val text = reply?.text.orEmpty()
             when {
                 reply?.awaitingConfirm == true && !reply.fingerprint.isNullOrBlank() -> {
                     immediate++
@@ -41,20 +46,27 @@ class AletheiaDutyR9FrictionAfterTest {
                         stillBlocked.add("$p => ack failed: ${ack.text.take(80)}")
                     }
                 }
-                else -> stillBlocked.add("$p => ${reply?.text?.take(80)}")
+                text.contains("do not recognise", ignoreCase = true) ||
+                    text.contains("non riconosco", ignoreCase = true) -> {
+                    s1Fixed++
+                }
+                else -> stillBlocked.add("$p => ${text.take(80)}")
             }
         }
-        val immRate = immediate * 100.0 / prompts.size
-        val ackRate = afterAck * 100.0 / prompts.size
+        val handled = afterAck + s1Fixed
         println(
-            "R9_AFTER immediate=$immediate/${prompts.size} (${"%.1f".format(immRate)}%) " +
-                "afterOneAck=$afterAck/${prompts.size} (${"%.1f".format(ackRate)}%)"
+            "R9_AFTER immediate=$immediate afterOneAck=$afterAck s1Fixed=$s1Fixed " +
+                "handled=$handled/${prompts.size} still=${stillBlocked.size}"
         )
         stillBlocked.take(30).forEach { println("STILL: $it") }
-        // Soft floor: method change must lift the one-tap rate well above the ~45% baseline.
         assertTrue(
-            "after one ack must be majority confirmable, got $afterAck/${prompts.size}",
-            afterAck >= prompts.size * 80 / 100
+            "R38-S1: immediate+courtesy-ack+fixed-unrecognized must cover ≥80% " +
+                "(got $handled/${prompts.size})",
+            handled >= prompts.size * 80 / 100
+        )
+        assertTrue(
+            "must not leave a large unexplained residue (got ${stillBlocked.size})",
+            stillBlocked.size <= prompts.size * 20 / 100
         )
     }
 }

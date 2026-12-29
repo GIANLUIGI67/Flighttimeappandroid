@@ -25,9 +25,11 @@ class AletheiaDutyR9VerificationTest {
 
     @Test
     fun r9_1_wordsAck_thenConfirm_showsLimitNumbers() {
+        // R38-S1: words-ack unlock only for closed courtesy leftovers. "okey" is allowlisted
+        // and not in DUTY_VOCAB (unlike "briefly"/"compute" which now get fixed unrecognized).
         val session = AletheiaDutySessions.forConversation("r9-ack-ok")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
-            "Please compute GACA report 05:10 2 sectors for today briefly",
+            "GACA report 05:10 2 sectors okey",
             "en", emptyList(), session
         )
         assertNotNull(first)
@@ -42,7 +44,6 @@ class AletheiaDutyR9VerificationTest {
         )
         assertTrue("after ack must be confirmable:\n${ack.text}", ack.awaitingConfirm)
         assertFalse(ack.awaitingWordsAck)
-        assertTrue(ack.text.lowercase().contains("not considered") || ack.text.contains("briefly"))
         assertFalse(ack.text.lowercase().contains("cannot be confirmed"))
         assertFalse(ack.text.lowercase().contains("not confirmable"))
         val calc = AletheiaOfflineNativeGuards.confirmArmedSummary("en", ack.fingerprint, session)
@@ -55,9 +56,10 @@ class AletheiaDutyR9VerificationTest {
 
     @Test
     fun r9_1_wordsAck_alone_noLimitNumbers() {
+        // R38-S1: courtesy-only leftover ("okey") still arms words-ack; ack shows no limits.
         val session = AletheiaDutySessions.forConversation("r9-ack-alone")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
-            "Kindly check EASA FTL start 06:25 3 sectors asap thanks",
+            "EASA FTL start 06:25 3 sectors okey",
             "en", emptyList(), session
         )
         assertTrue(first!!.awaitingWordsAck)
@@ -72,10 +74,11 @@ class AletheiaDutyR9VerificationTest {
 
     @Test
     fun r9_1_staleFingerprint_otherChat_newMessage_noop() {
+        // R38-S1: use okey leftover so words-ack is still offered for stale-fp checks.
         val a = AletheiaDutySessions.forConversation("r9-ack-a")
         val b = AletheiaDutySessions.forConversation("r9-ack-b")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
-            "Simply GACA report 14:10 3 sectors for me",
+            "GACA report 14:10 3 sectors okey",
             "en", emptyList(), a
         )
         assertTrue(first!!.awaitingWordsAck)
@@ -120,9 +123,10 @@ class AletheiaDutyR9VerificationTest {
 
     @Test
     fun r9_1_writtenYes_isNotWordsAck() {
+        // R38-S1: courtesy leftover arms words-ack; written yes must not skip the tap.
         val session = AletheiaDutySessions.forConversation("r9-yes")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
-            "Basically FAR 117 report 13:00 2 sectors total",
+            "FAR 117 report 13:00 2 sectors okey",
             "en", emptyList(), session
         )
         assertTrue(first!!.awaitingWordsAck)
@@ -280,6 +284,8 @@ class AletheiaDutyR9VerificationTest {
 
     @Test
     fun r9_6_aircraftLimits_operationalRefuse() = runBlocking {
+        // R38-S4/S5: some limit asks with system words (thrust) may take the uncertain
+        // clarification path instead of the AFM/SOP refuse — still no calc / no duty summary.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         for (p in listOf(
@@ -291,11 +297,15 @@ class AletheiaDutyR9VerificationTest {
             AletheiaDutySessions.clearAll()
             val r = engine.answer(p, "en")
             assertTrue(
-                "aircraft limit must refuse ops: $p\n${r.text}",
+                "aircraft limit must refuse/clarify ops: $p\n${r.text}",
                 r.text.contains("aircraft") || r.text.contains("aeromobile") ||
                     r.text.contains("AFM") || r.text.contains("SOP") ||
-                    r.text.contains("verified offline")
+                    r.text.contains("verified offline") ||
+                    r.text.contains("in-progress problem", ignoreCase = true) ||
+                    r.text.contains("problema in corso", ignoreCase = true) ||
+                    r.text.contains("checklists", ignoreCase = true)
             )
+            assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(r.text))
             assertFalse(r.text.contains("parole in sospeso") || r.text.contains("words stay pending"))
         }
     }

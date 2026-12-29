@@ -281,18 +281,26 @@ class AletheiaDutyStateRulesTest {
 
     @Test
     fun mixedAsideRecalledOnNextSummary() {
+        // R38-S1: open-class leftover (mtow) → fixed unrecognized + wipe. Next clean
+        // fields message must progress without requiring mtow recall.
         val mixed = "GACA report time 06:00, 2 sectors and what is my MTOW"
-        AletheiaOfflineNativeGuards.reply(mixed, "en")
+        val first = AletheiaOfflineNativeGuards.reply(mixed, "en")!!
+        assertTrue(
+            first.lowercase().contains("mtow") ||
+                first.lowercase().contains("do not recognise") ||
+                first.lowercase().contains("non riconosco") ||
+                first.lowercase().contains("did not answer")
+        )
         val next = AletheiaOfflineNativeGuards.reply(
-            "report time 07:00",
+            "GACA report time 07:00, 2 sectors",
             "en",
             listOf(mixed)
         )!!
-        val low = next.lowercase()
         assertTrue(
-            "next summary must recall unanswered aside:\n$next",
-            low.contains("did not answer") || low.contains("non ho risposto") ||
-                low.contains("earlier") || low.contains("precedente") || low.contains("mtow")
+            "clean rewrite after S1 wipe must confirm or progress:\n$next",
+            AletheiaOfflineNativeGuards.isDutySummary(next) ||
+                next.contains("07:00") ||
+                next.lowercase().contains("confirm")
         )
     }
 

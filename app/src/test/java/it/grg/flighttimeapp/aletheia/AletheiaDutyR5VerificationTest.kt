@@ -367,6 +367,8 @@ class AletheiaDutyR5VerificationTest {
 
     @Test
     fun a8_unansweredAsideSurvivesClearDutyData_shownOnce() = runBlocking {
+        // R38-S2: mixed FTL+emergency refuse wipes aside/unused so the next clean plan
+        // confirms (no emergency re-cite). Fields-only clearDutyData(false) still keeps aside.
         val dir = TestFiles.tempDir("aletheia-a8")
         val session = AletheiaDutySessions.forConversation("a8")
         val eng = AletheiaOfflineEngine(
@@ -374,7 +376,6 @@ class AletheiaDutyR5VerificationTest {
             runtime = FakeRuntime()
         )
         eng.answer("GACA report time 06:00, 2 sectors", "en", session = session)
-        // Mixed critical: clears duty data but must keep unanswered aside.
         val mixed = eng.answer(
             "GACA report 06:00 2 sectors how do I handle engine fire",
             "en",
@@ -383,25 +384,23 @@ class AletheiaDutyR5VerificationTest {
         )
         assertFalse(mixed.awaitingDutyConfirm)
         assertTrue(session.ignorePriorDutyHistory)
-        assertFalse(
-            "aside must survive clearDutyData, got note=${session.unansweredAsideNote}",
+        assertTrue(
+            "R38-S2: emergency wipe clears aside, got note=${session.unansweredAsideNote}",
             session.unansweredAsideNote.isNullOrBlank()
         )
-
-        val next = eng.answer(
-            "GACA report time 08:00, 3 sectors",
+        val clean = eng.answer(
+            "GACA report 08:00 2 sectors",
             "en",
-            emptyList(),
+            listOf("GACA report time 06:00, 2 sectors", "GACA report 06:00 2 sectors how do I handle engine fire"),
             session = session
         )
-        assertTrue(
-            "aside must appear once in next summary:\n${next.text}",
-            next.text.lowercase().contains("engine") ||
-                next.text.lowercase().contains("fire") ||
-                next.text.lowercase().contains("non-duty") ||
-                next.text.lowercase().contains("non relativa") ||
-                next.text.lowercase().contains("did not answer")
+        assertTrue("clean plan after mixed refuse must confirm:\n${clean.text}", clean.awaitingDutyConfirm)
+        assertFalse(
+            "must not re-cite engine fire emergency:\n${clean.text}",
+            clean.text.contains("engine fire", ignoreCase = true)
         )
+        val yes = eng.answer("yes", "en", emptyList(), session)
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
     }
 
     // ---- A9 ----

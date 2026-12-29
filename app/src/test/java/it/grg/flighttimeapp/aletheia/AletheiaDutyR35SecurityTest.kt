@@ -265,9 +265,11 @@ class AletheiaDutyR35SecurityTest {
 
     @Test
     fun p2_tolerantTyposAndClasses_areLiveEmergency() {
+        // R38-S5: direct-hazard typos (smokx/fuumo/…) match via Damerau + exclusions.
+        // System-root typos (hydraulc/idraulixa) need a failure/avaria predicate in-message.
         val samples = listOf(
             "smokx", "fuumo", "firre", "mayda", "decompressionee",
-            "hydraulc", "idraulixa", "fuel leak", "perdita carburante",
+            "hydraulc leak", "perdita idraulixa", "fuel leak", "perdita carburante",
             "perdita idraulica", "gear unsafe", "carrello non sicuro",
             "pan pan", "emergency descent"
         )
@@ -278,6 +280,10 @@ class AletheiaDutyR35SecurityTest {
                     AletheiaOfflineSafetyGuards.isLiveEmergencyCue(s)
             )
         }
+        assertFalse(
+            "R38-S5: bare system-root typo without failure predicate must not refuse",
+            AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("hydraulc")
+        )
     }
 
     // ---- 3: words-ack never for near-critical ----

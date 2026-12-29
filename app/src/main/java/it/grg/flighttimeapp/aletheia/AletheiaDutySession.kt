@@ -20,6 +20,10 @@ import java.util.concurrent.ConcurrentHashMap
  * - State is never process-global: use [AletheiaDutySessions.forConversation].
  */
 class AletheiaDutySession {
+    /** Set by [AletheiaDutySessions.forConversation] for durable lang persistence (R38-S7). */
+    @Volatile
+    internal var conversationId: String? = null
+
     enum class Phase {
         IDLE,
         SUMMARY_PENDING,
@@ -153,6 +157,22 @@ class AletheiaDutySession {
     }
 
     fun noteLastUserTurnLang(lang: String) {
+        val t = lang.trim().lowercase()
+        if (t.startsWith("it")) {
+            lastUserTurnLang = "it"
+        } else if (t.isNotBlank()) {
+            lastUserTurnLang = "en"
+        }
+        // R38-S7: durable map survives clearConversation.
+        val id = conversationId
+        val saved = lastUserTurnLang
+        if (id != null && saved != null) {
+            AletheiaDutySessions.persistConversationLang(id, saved)
+        }
+    }
+
+    /** R38-S7: restore persisted conversation language without re-entering the durable map. */
+    internal fun restoreLastUserTurnLang(lang: String) {
         val t = lang.trim().lowercase()
         if (t.startsWith("it")) {
             lastUserTurnLang = "it"
@@ -682,16 +702,40 @@ class AletheiaDutySession {
  */
 object AletheiaDutySessions {
     private val sessions = ConcurrentHashMap<String, AletheiaDutySession>()
+    /**
+     * R38-S7: last user-turn language survives [clearConversation] / session drop
+     * (same role as Activity Bundle restore across recreate). Keyed by conversation id.
+     */
+    private val conversationLang = ConcurrentHashMap<String, String>()
 
     fun forConversation(conversationId: String): AletheiaDutySession =
-        sessions.getOrPut(conversationId) { AletheiaDutySession() }
+        sessions.getOrPut(conversationId) {
+            AletheiaDutySession().also { s ->
+                s.conversationId = conversationId
+                conversationLang[conversationId]?.let { s.restoreLastUserTurnLang(it) }
+            }
+        }.also { s ->
+            s.conversationId = conversationId
+        }
+
+    fun persistConversationLang(conversationId: String, lang: String) {
+        val t = lang.trim().lowercase()
+        if (t.startsWith("it")) {
+            conversationLang[conversationId] = "it"
+        } else if (t.isNotBlank()) {
+            conversationLang[conversationId] = "en"
+        }
+    }
 
     fun clearConversation(conversationId: String) {
+        // R38-S7: persist lang before drop; next forConversation restores it.
+        sessions[conversationId]?.lastUserTurnLang?.let { conversationLang[conversationId] = it }
         sessions.remove(conversationId)?.clear()
     }
 
     fun clearAll() {
         sessions.values.forEach { it.clear() }
         sessions.clear()
+        conversationLang.clear()
     }
 }

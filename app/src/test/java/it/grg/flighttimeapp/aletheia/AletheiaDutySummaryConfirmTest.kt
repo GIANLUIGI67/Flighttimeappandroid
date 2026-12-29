@@ -165,16 +165,19 @@ class AletheiaDutySummaryConfirmTest {
 
     @Test
     fun d125_d127_mixedDutySummaryNotesUnansweredPart() {
+        // R38-S1: open-class leftover (mtow) → fixed unrecognized rewrite, not a confirmable
+        // summary that cites the unanswered part. Clean duty-only rewrite unlocks later.
         val mixed = "GACA report time 06:00, 2 sectors and what is my MTOW"
         val summary = AletheiaOfflineNativeGuards.reply(mixed, "en")!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(summary))
         val low = summary.lowercase()
         assertTrue(
-            "mixed must note unanswered non-duty part:\n$summary",
+            "mixed must flag unanswered/open-class leftover:\n$summary",
             low.contains("did not answer") || low.contains("non ho risposto") ||
-                low.contains("not considered") || low.contains("non considerato")
+                low.contains("not considered") || low.contains("non considerato") ||
+                low.contains("do not recognise") || low.contains("non riconosco") ||
+                low.contains("mtow")
         )
-        assertTrue(summary.contains("GACA") || summary.contains("06:00"))
     }
 
     @Test

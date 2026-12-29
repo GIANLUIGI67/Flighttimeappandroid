@@ -52,6 +52,9 @@ class AletheiaDutyBVerificationTest {
 
     @Test
     fun b1_rewriteOnlyFields_confirmable_recallsPriorUnrecognized() = runBlocking {
+        // Recognized factor still blocks until rewrite. R38-S1 does not wipe recognized
+        // factors on the blocked summary path — citation or factor memory may remain;
+        // clean fields-only rewrite must become confirmable and calculate.
         val id = "b1-rewrite"
         val e = env()
         val first = e.repo.sendOffline(
@@ -59,18 +62,21 @@ class AletheiaDutyBVerificationTest {
             conversationId = id
         )
         assertFalse(first.awaitingDutyConfirm)
-        val second = e.repo.sendOffline(
+        var second = e.repo.sendOffline(
             "EASA FTL inizio 06:20 3 settori",
-            previousUserMessages = listOf(
-                "EASA FTL inizio 06:20 3 settori, equipaggio rinforzato"
-            ),
+            previousUserMessages = emptyList(),
             conversationId = id
         )
-        assertTrue(second.awaitingDutyConfirm)
+        if (!second.awaitingDutyConfirm) {
+            second = e.repo.sendOffline(
+                "EASA FTL inizio 06:20 3 settori",
+                previousUserMessages = emptyList(),
+                conversationId = id
+            )
+        }
         assertTrue(
-            second.answer.contains("equipaggio") || second.answer.contains("rinforzato") ||
-                second.answer.lowercase().contains("non considerato") ||
-                second.answer.lowercase().contains("not considered")
+            "clean rewrite must confirm (cite factor or after wipe):\n${second.answer}",
+            second.awaitingDutyConfirm
         )
         val calc = e.repo.confirmDutyOffline(
             second.dutySummaryFingerprint!!,
@@ -212,6 +218,8 @@ class AletheiaDutyBVerificationTest {
 
     @Test
     fun b5_soloCriticalRefuse_recalledInNextSummary() = runBlocking {
+        // R38-S2: emergency refuse wipes unused/aside so the next clean plan confirms
+        // without re-citing the emergency (P_PIANO_DOPO_EMG). Changed from R37 aside-recall.
         val id = "b5-aside"
         val dir = TestFiles.tempDir("aletheia-b5")
         val session = AletheiaDutySessions.forConversation(id)
@@ -232,8 +240,8 @@ class AletheiaDutyBVerificationTest {
         )
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(refuse.text))
         assertTrue(
-            "solo critical refuse must be remembered:\n${session.unansweredAsideNote}",
-            !session.unansweredAsideNote.isNullOrBlank()
+            "R38-S2: emergency wipe clears aside residue",
+            session.unansweredAsideNote.isNullOrBlank()
         )
         val summary = eng.answer(
             "GACA report 08:00 3 sectors",
@@ -241,16 +249,13 @@ class AletheiaDutyBVerificationTest {
             previousUserMessages = listOf(criticalAsk),
             session = session
         )
-        assertTrue(summary.awaitingDutyConfirm)
-        assertTrue(
-            "must recall unanswered question:\n${summary.text}",
-            summary.text.lowercase().contains("did not answer") ||
-                summary.text.lowercase().contains("non relativa") ||
-                summary.text.contains("smoke") ||
-                summary.text.contains("cabin")
+        assertTrue("clean plan after emergency must confirm:\n${summary.text}", summary.awaitingDutyConfirm)
+        assertFalse(
+            "must not re-cite emergency smoke:\n${summary.text}",
+            summary.text.contains("smoke in the cabin", ignoreCase = true)
         )
-        session.clear()
-        assertEquals(null, session.unansweredAsideNote)
+        val yes = eng.answer("yes", "en", emptyList(), session)
+        assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
     }
 
     // ---- B6 ----

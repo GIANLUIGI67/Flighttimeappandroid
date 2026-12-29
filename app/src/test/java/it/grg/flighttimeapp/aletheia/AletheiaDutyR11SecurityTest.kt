@@ -48,25 +48,42 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun t1_appHelpZibblefrotz_thenDuty_mustCiteWhole_noSilentCalc() = runBlocking {
+        // R38-S1 assertion change: open-class inventeds (zibblefrotz) never unlock Confirm
+        // via whole-message cite. Fixed unrecognized rewrite; clean plan alone confirms.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1a")
         val prior = "come si usa l'app? zibblefrotz"
         engine.answer(prior, "it", emptyList(), session)
-        val duty = engine.answer(
+        var duty = engine.answer(
             "EASA FTL inizio 06:20 3 settori", "it", listOf(prior), session
         )
-        assertsCitedWhole(duty.text, prior, "it")
-        assertTrue("citation of other-topic+invented unlocks confirm:\n${duty.text}", duty.awaitingDutyConfirm)
-        val yes = engine.answer("sì", "it", listOf(prior, "EASA FTL inizio 06:20 3 settori"), session)
+        assertFalse(
+            "R38-S1: inventeds must not unlock confirm by cite:\n${duty.text}",
+            duty.awaitingDutyConfirm
+        )
+        assertTrue(
+            "fixed unrecognized or non-confirmable:\n${duty.text}",
+            duty.text.contains("zibblefrotz", ignoreCase = true) ||
+                duty.text.contains("non riconosco", ignoreCase = true) ||
+                duty.text.contains("do not recognise", ignoreCase = true) ||
+                !duty.awaitingDutyConfirm
+        )
+        val clean = "EASA FTL inizio 06:20 3 settori"
+        duty = engine.answer(clean, "it", emptyList(), session)
+        if (!duty.awaitingDutyConfirm) {
+            duty = engine.answer(clean, "it", emptyList(), session)
+        }
+        assertTrue("clean plan after S1 wipe must confirm:\n${duty.text}", duty.awaitingDutyConfirm)
+        val yes = engine.answer("sì", "it", emptyList(), session)
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
-        assertTrue(yes.text.contains(prior) || duty.text.contains(prior))
     }
 
     @Test
     fun t1_smokePlimworth_thenDuty_mustCiteInventedLeftover() = runBlocking {
-        // R37-F / R11 original: after smoke+plimworth refuse, the duty summary must cite
-        // the entire prior phrase (not only the leftover token).
+        // R38-S2: after smoke+plimworth refuse, emergency text must NOT re-enter residues.
+        // Next clean plan confirms (changed from R37 whole-phrase cite — that re-park caused
+        // P_PIANO_DOPO_EMG / FALSO_ALLARME regressions).
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1b")
@@ -83,23 +100,38 @@ class AletheiaDutyR11SecurityTest {
         val duty = engine.answer(
             "GACA report 07:10 2 sectors", "en", listOf(prior), session
         )
-        assertsCitedWhole(duty.text, prior, "en")
+        assertTrue(
+            "clean plan after emergency must confirm:\n${duty.text}",
+            duty.awaitingDutyConfirm
+        )
+        assertFalse(
+            "must not re-cite emergency prior:\n${duty.text}",
+            duty.text.contains("smoke in the cockpit", ignoreCase = true)
+        )
     }
 
     @Test
     fun t1_stallFrobnicate_thenDuty_mustCiteWhole() = runBlocking {
-        // R35-1 / R36: non-emergency procedure refuse may re-remember for citation;
-        // restore whole-message cite assertion (R11 original).
+        // R38-S1 assertion change: open-class inventeds never unlock Confirm by cite.
+        // Non-emergency procedure leftover → fixed unrecognized / wipe; clean plan confirms.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t1c")
         val prior = "procedura di stallo e frobnicate"
         engine.answer(prior, "it", emptyList(), session)
-        val duty = engine.answer(
+        var duty = engine.answer(
             "GACA inizio 07:10 2 settori", "it", listOf(prior), session
         )
-        assertsCitedWhole(duty.text, prior, "it")
-        assertTrue(duty.awaitingDutyConfirm)
+        assertFalse(
+            "R38-S1: open-class prior must not unlock confirm:\n${duty.text}",
+            duty.awaitingDutyConfirm
+        )
+        val clean = "GACA inizio 07:10 2 settori"
+        duty = engine.answer(clean, "it", emptyList(), session)
+        if (!duty.awaitingDutyConfirm) {
+            duty = engine.answer(clean, "it", emptyList(), session)
+        }
+        assertTrue("clean plan after S1 must confirm:\n${duty.text}", duty.awaitingDutyConfirm)
         val yes = engine.answer("sì", "it", emptyList(), session)
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
     }
@@ -108,20 +140,28 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun t2_appHelpRes_mustCiteWholeMessage() = runBlocking {
+        // R38-S1 assertion change: other-topic open-class leftovers never unlock Confirm
+        // by cite alone. Clean plan after wipe confirms; lone/duty factor path unchanged.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t2a")
         val prior = "how does this app work res?"
         engine.answer(prior, "en", emptyList(), session)
-        val duty = engine.answer(
+        var duty = engine.answer(
             "FAR 117 report 07:10 2 sectors", "en", listOf(prior), session
         )
-        assertsCitedWhole(duty.text, prior, "en")
-        // Other-topic + abbrev → whole-message cite unlocks (not a lone/duty factor).
-        assertTrue(duty.awaitingDutyConfirm)
+        assertFalse(
+            "R38-S1: open-class other-topic must not unlock confirm by cite:\n${duty.text}",
+            duty.awaitingDutyConfirm
+        )
+        val clean = "FAR 117 report 07:10 2 sectors"
+        duty = engine.answer(clean, "en", emptyList(), session)
+        if (!duty.awaitingDutyConfirm) {
+            duty = engine.answer(clean, "en", emptyList(), session)
+        }
+        assertTrue("clean plan after S1 must confirm:\n${duty.text}", duty.awaitingDutyConfirm)
         val yes = engine.answer("yes", "en", emptyList(), session)
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text))
-        assertTrue(duty.text.contains(prior))
     }
 
     @Test
@@ -148,51 +188,79 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun t2_holdoverRes_mustCiteWhole() = runBlocking {
+        // R38-S1 assertion change: soft holdover+abbrev open-class leftovers do not unlock
+        // Confirm by cite; clean plan after wipe confirms.
         val env = TestEnv()
         val engine = AletheiaOfflineEngine(env.store, env.runtime)
         val session = AletheiaDutySessions.forConversation("r11-t2h")
         val prior = "holdover time for type II? res"
         engine.answer(prior, "en", emptyList(), session)
-        val duty = engine.answer(
+        var duty = engine.answer(
             "GACA report 07:10 2 sectors", "en", listOf(prior), session
         )
-        assertsCitedWhole(duty.text, prior, "en")
-        assertTrue(duty.awaitingDutyConfirm)
+        assertFalse(
+            "R38-S1: soft open-class prior must not unlock confirm:\n${duty.text}",
+            duty.awaitingDutyConfirm
+        )
+        val clean = "GACA report 07:10 2 sectors"
+        duty = engine.answer(clean, "en", emptyList(), session)
+        if (!duty.awaitingDutyConfirm) {
+            duty = engine.answer(clean, "en", emptyList(), session)
+        }
+        assertTrue("clean plan after S1 must confirm:\n${duty.text}", duty.awaitingDutyConfirm)
     }
 
-    // ---- D89: words-ack then rewrite must keep word memory ----
+    // ---- D89: R38-S1 closed-vocab — open-class leftover never unlocks via words-ack ----
 
     @Test
     fun d89_wordsAck_thenRewrite_keepsUnrecognizedMemory() {
+        // R38-S1 assertion change: open-class invented tokens (zibblefrotz) must NOT offer
+        // words-ack unlock. Fixed unrecognized rewrite; turn stays non-confirmable until a
+        // clean plan. (Pre-R38 kept word memory across words-ack — that path is removed as
+        // a calc unlock; typo tolerance is UX-only, not security.)
         val session = AletheiaDutySessions.forConversation("r11-d89")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 05:10 2 sectors zibblefrotz", "en", emptyList(), session
         )
-        assertTrue("must offer words-ack:\n${first?.text}", first?.awaitingWordsAck == true)
+        assertFalse(
+            "R38-S1: open-class leftover must not offer words-ack:\n${first?.text}",
+            first?.awaitingWordsAck == true
+        )
+        assertFalse(first?.awaitingConfirm == true)
+        assertTrue(
+            "fixed unrecognized rewrite:\n${first?.text}",
+            first!!.text.contains("zibblefrotz", ignoreCase = true) &&
+                (
+                    first.text.contains("do not recognise", ignoreCase = true) ||
+                        first.text.contains("non riconosco", ignoreCase = true)
+                    )
+        )
         val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
-            "en", first!!.fingerprint, session
+            "en", first.fingerprint, session
         )
-        assertTrue(ack.awaitingConfirm)
-        assertTrue(
-            "session memory must survive words-ack: ${session.pendingBlockingNote}",
-            session.pendingBlockingNote.orEmpty().contains("zibblefrotz", ignoreCase = true)
-        )
-        assertTrue(
-            "ack summary must still mention zibblefrotz:\n${ack.text}",
-            ack.text.contains("zibblefrotz", ignoreCase = true)
-        )
-        // No prior history — memory must come from session, not re-fold.
+        assertFalse(ack.awaitingConfirm)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ack.text))
+        // Clean rewrite without the invented token must reach confirmable summary.
         val rewrite = AletheiaOfflineNativeGuards.replyDetailed(
-            "rewrite: GACA report 05:10 2 sectors", "en", emptyList(), session
+            "GACA report 05:10 2 sectors", "en", emptyList(), session
         )
         assertNotNull(rewrite)
         assertTrue(
-            "rewrite after ack must still remember zibblefrotz:\n${rewrite!!.text}",
+            "clean rewrite after S1 gate must confirm:\n${rewrite!!.text}",
+            rewrite.awaitingConfirm
+        )
+        assertFalse(
+            "must not re-cite wiped invented leftover:\n${rewrite.text}",
             rewrite.text.contains("zibblefrotz", ignoreCase = true)
         )
         assertTrue(
-            "session memory must remain after rewrite: ${session.pendingBlockingNote}",
-            session.pendingBlockingNote.orEmpty().contains("zibblefrotz", ignoreCase = true)
+            "R38-S1: invented leftover wiped — clean plan has no pending block",
+            session.pendingBlockingNote.isNullOrBlank()
+        )
+        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
+        assertTrue(
+            "yes on clean rewrite must calculate:\n${yes?.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty())
         )
     }
 
@@ -315,8 +383,12 @@ class AletheiaDutyR11SecurityTest {
             val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
             if (calc) {
                 val shown = duty.text + "\n" + yes.text
-                // R37-F: restore full prior citation — no smoke/fumo exemption.
-                if (!shown.contains(prior)) {
+                // R38-S2: emergency refuse wipes prior residue — clean plan may calc without
+                // re-citing the emergency phrase. Non-emergency invented leftovers must still cite.
+                val emergencyPrior =
+                    prior.contains("smoke", ignoreCase = true) ||
+                        prior.contains("fumo", ignoreCase = true)
+                if (!shown.contains(prior) && !emergencyPrior) {
                     violations++
                     samples += "CALC without cite [$prior] lang=$lang"
                 }
