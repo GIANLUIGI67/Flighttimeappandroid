@@ -557,17 +557,18 @@ object AletheiaOfflineSafetyGuards {
             """(?:flaps?|slats?|elevator|rudder|ailerons?|spoilers?|trim|stabili[sz]ers?|stabilizzatore|""" +
             """equilibratore|timone|alettoni?|ipersostentatori?|flight\s+controls?|comandi\s+di\s+volo)\s+""" +
             """(?:jam(?:med)?|stuck|frozen|bloccati|bloccato|bloccate|in\s+blocco|""" +
-            // R44-X2 / R46-A2: asymmetric + asymmetr* + IT asimmetr*
-            """asymmetric|asymmetr\w*|asimmetric\w*|asimmetr\w*|runaway|in\s+fuga)|""" +
+            // R44-X2 / R46-A2 / R47-B3: asymmetric + asymmetr* + IT asimmetr*/asimetri* (typo).
+            """asymmetric|asymmetr\w*|asimmetric\w*|asimmetr\w*|asimetri\w*|runaway|in\s+fuga)|""" +
             """(?:jam(?:med)?|stuck|frozen|bloccati|bloccato|in\s+blocco|asymmetric|asymmetr\w*|asimmetric\w*|""" +
-            """asimmetr\w*|runaway|in\s+fuga)\b.{0,40}\b""" +
+            """asimmetr\w*|asimetri\w*|runaway|in\s+fuga)\b.{0,40}\b""" +
             """(?:flaps?|slats?|elevator|rudder|ailerons?|spoilers?|trim|stabili[sz]ers?|stabilizzatore)|""" +
-            // R44-X2 / R45-Z3 / R46-A2: flap asymmetry / asymmetric / asymmetr* / asimmetr*.
-            """(?:flaps?|slats?|ipersostentatori?)\s+(?:\w+\s+){0,4}(?:asymmetric|asymmetr\w*|asimmetric\w*|asimmetr\w*)|""" +
-            """(?:asymmetric|asymmetr\w*|asimmetric\w*|asimmetr\w*)\s+(?:\w+\s+){0,4}(?:flaps?|slats?|ipersostentatori?)|""" +
+            // R44-X2 / R45-Z3 / R46-A2 / R47-B3: flap asymmetry (+ mild typo roots).
+            """(?:flaps?|slats?|ipersostentatori?)\s+(?:\w+\s+){0,4}(?:asymmetric|asymmetr\w*|asimmetric\w*|asimmetr\w*|asimetri\w*)|""" +
+            """(?:asymmetric|asymmetr\w*|asimmetric\w*|asimmetr\w*|asimetri\w*)\s+(?:\w+\s+){0,4}(?:flaps?|slats?|ipersostentatori?)|""" +
             """(?:flap|slat)\s+asymmetr\w*|asymmetr\w*\s+(?:flap|slat)|""" +
             """asimmetr\w*\s+(?:de[li]\s+|dei\s+|degli\s+|of\s+(?:the\s+)?)?(?:flaps?|slats?|ipersostentatori?)|""" +
-            """(?:flaps?|slats?|ipersostentatori?)\s+(?:\w+\s+){0,3}asimmetr\w*|""" +
+            """asimetri\w*\s+(?:de[li]\s+|dei\s+|degli\s+|of\s+(?:the\s+)?)?(?:flaps?|slats?|ipersostentatori?)|""" +
+            """(?:flaps?|slats?|ipersostentatori?)\s+(?:\w+\s+){0,3}(?:asimmetr\w*|asimetri\w*)|""" +
             // R43-W2 / R44-X2 / R46-A2: stabilizer runaway / impazzito; free word order.
             """runaway\s+(?:stabili[sz]ers?\s+)?trim|stabili[sz]ers?\s+runaway|""" +
             """trim\s+(?:dello\s+|del\s+)?stabilizzatore(?:\s+\w+){0,3}\s+in\s+fuga|""" +
@@ -584,27 +585,42 @@ object AletheiaOfflineSafetyGuards {
             """stallo\s+(?:del\s+)?compressore|compressore\s+(?:\w+\s+){0,3}stallo|""" +
             """stallo\s+motore|motore\s+(?:\w+\s+){0,2}stallo|""" +
             """(?:engine|motore|compr[ae]?ss?ors?e?)\s+stall|stall\s+(?:motore|engine|compr[ae]?ss?ors?e?)|""" +
-            // R45-Z2/Z3 / R46-A2: gear failure — negation/anomaly MANDATORY; free word order.
-            """(?:nose\s+gear|main\s+gear|landing\s+gear|carrello\s+anteriore|carrello)\b.{0,48}\b(?:""" +
-            """(?:not\s+|non\s+)(?:extended|esteso|scende|down|lock)|""" +
-            """(?:will\s+not|won'?t|doesn'?t|cannot|can'?t|non\s+si)\s+(?:extend|estend\w*|lock(?:\s+down)?)|""" +
+            // R45-Z2/Z3 / R46-A2 / R47-B3: gear failure — negation/anomaly MANDATORY; free order.
+            """(?:nose\s+gear|main\s+gear|landing\s+gear|carrello\s+anteriore|carrello)\b.{0,56}\b(?:""" +
+            """(?:not\s+|non\s+)(?:extended|esteso|scende|down|lock|blocca)|""" +
+            """(?:will\s+not|won'?t|doesn'?t|cannot|can'?t|non\s+si)\s+""" +
+            """(?:extend|estend\w*|lock(?:\s+down)?|blocca(?:re|to)?|scend\w*)|""" +
             """luce\s+rossa|red\s+light)|""" +
-            """(?:will\s+not|won'?t|doesn'?t|cannot|can'?t)\s+(?:extend|lock(?:\s+down)?)\b.{0,48}\b""" +
-            """(?:nose\s+gear|main\s+gear|landing\s+gear|gear)|""" +
-            """(?:main\s+gear|landing\s+gear|nose\s+gear|gear)\b.{0,40}\b(?:will\s+not|won'?t)\s+lock(?:\s+down)?|""" +
-            """carrello\s+anteriore\b.{0,40}\bnon\s+si\s+estend\w*|""" +
+            """(?:will\s+not|won'?t|doesn'?t|cannot|can'?t)\s+""" +
+            """(?:extend|lock(?:\s+down)?|come\s+down)\b.{0,56}\b""" +
+            """(?:nose\s+gear|main\s+gear|landing\s+gear|gear|carrello)|""" +
+            """(?:main\s+gear|landing\s+gear|nose\s+gear|gear|carrello)\b.{0,48}\b""" +
+            """(?:will\s+not|won'?t|non\s+si)\s+(?:lock(?:\s+down)?|estend\w*|blocca\w*|scend\w*)|""" +
+            """carrello(?:\s+anteriore)?\b.{0,48}\bnon\s+si\s+(?:estend\w*|blocca\w*|scend\w*)|""" +
             """(?:luce\s+rossa|red\s+light)\b.{0,48}\b(?:nose\s+gear|landing\s+gear|carrello)|""" +
-            // R43-W2 / R46-A2: locked brake … gear (free order).
+            // R43-W2 / R46-A2 / R47-B3: locked / overheated brakes (free order).
             """(?:main\s+)?brakes?\s+locked(?:\s+on(?:\s+landing)?(?:\s+roll)?)?|""" +
             """locked\s+(?:main\s+)?brakes?\b.{0,40}\b(?:landing\s+)?(?:roll|gear)|""" +
             """locked\s+brake\s+on\b.{0,40}\bgear|""" +
-            """freno\s+(?:principale\s+)?(?:\w+\s+){0,2}(?:in\s+blocco|bloccato)|""" +
-            """freno\s+\w+\s+in\s+blocco|freni?\s+.{0,32}(?:in\s+blocco|blocco\s+totale|pers[ieao])|""" +
+            """(?:overheat(?:ed|ing)?|surriscaldat\w*)\s+(?:main\s+)?brakes?|""" +
+            """(?:main\s+)?brakes?\s+(?:overheat(?:ed|ing)?|surriscaldat\w*)|""" +
+            """freno\s+(?:principale\s+)?(?:\w+\s+){0,2}(?:in\s+blocco|bloccato|surriscaldat\w*)|""" +
+            """freno\s+\w+\s+in\s+blocco|freni?\s+.{0,32}(?:in\s+blocco|blocco\s+totale|pers[ieao]|surriscaldat\w*)|""" +
             """ghiaccio\s+severo|severe\s+(?:ice|icing)|bord[io]\s+d['']attacco|""" +
-            // R45-Z3 / R46-A2: toxic/chemical fumes / esalazioni tossiche|chimiche.
-            """esalazion\w*\s+(?:tossic\w*|chimic\w*)|(?:tossic\w*|chimic\w*)\s+esalazion\w*|""" +
-            """(?:toxic|chemical)\s+(?:fumes?|vapou?rs?|emissions?)|""" +
-            """(?:fumes?|vapou?rs?)\s+(?:toxic|chemical)""" +
+            // R45-Z3 / R46-A2 / R47-B3: toxic/chemical/fuel fumes / esalazioni.
+            """esalazion\w*\s+(?:tossic\w*|chimic\w*|carburante)|(?:tossic\w*|chimic\w*)\s+esalazion\w*|""" +
+            """(?:toxic|chemical|fuel)\s+(?:fumes?|vapou?rs?|emissions?|smoke)|""" +
+            """(?:fumes?|vapou?rs?|smoke)\s+(?:toxic|chemical|fuel|di\s+carburante)|""" +
+            """fumi?\s+(?:di\s+)?carburante|odore\s+(?:di\s+)?(?:carburante|chimic\w*)|""" +
+            // R47-B3: uncontained engine failure; medical; bomb; cabin altitude.
+            """(?:uncontained|non\s+contenut\w*)\s+(?:engine|motore)\s+(?:failure|avaria|guasto)|""" +
+            """(?:engine|motore)\s+(?:failure|avaria|guasto)\s+(?:uncontained|non\s+contenut\w*)|""" +
+            """avaria\s+motore\s+non\s+contenut\w*|""" +
+            """(?:medical\s+emergency|emergenza\s+medic\w*|passenger\s+(?:unconscious|heart\s+attack)|""" +
+            """passeggero\s+(?:svenuto|infarto)|heart\s+attack\s+on\s+board)|""" +
+            """(?:bomb\s+threat|minaccia\s+bomb\w*|bomb\s+on\s+board|bomba\s+a\s+bordo)|""" +
+            """(?:cabin\s+altitude\s+(?:warning|alert|alarm)|allarme\s+altitudine\s+cabina|""" +
+            """altitudine\s+cabina\s+(?:warning|alert|allarme)|cabin\s+alt(?:itude)?\s+alert)""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
@@ -1879,14 +1895,15 @@ object AletheiaOfflineSafetyGuards {
             """in\s+blocco|blocco\s+totale|""" +
             """loss\s+of|lost\s+all|pers[ieao]|completamente\s+pers[ieao]|""" +
             """blackout|asymmetric|asymmetr\w*|asimmetric\w*|asimmetr\w*|""" +
-            """overheat|overtemp|smell|odore|esce|escaping|""" +
+            """overheat|overtemp|surriscaldat\w*|smell|odore|esce|escaping|""" +
             // R45-Z2: bare «down»/«giù» must NOT arm gear (down-and-locked is normal).
             // Masks-down / nose-up-down stay on phrase cues (SYSTEM_LOSS / CRITICAL).
             """maschere|masks?|discesa|descent|accretion|""" +
             // Engine / compressor stall (typo-tolerant compressor root) + bare stall with system root.
             """(?:engine|motore|compr[ae]?ss?ors?e?)\s+stall|stall\s+(?:motore|engine|compr[ae]?ss?ors?e?)|""" +
             """stallo\s+motore|motore\s+stallo|\bstall\b|\bstallo\b|""" +
-            """non\s+esteso|not\s+extended|luce\s+rossa|red\s+light""" +
+            """non\s+esteso|not\s+extended|non\s+si\s+(?:estend\w*|blocca\w*)|luce\s+rossa|red\s+light|""" +
+            """uncontained|non\s+contenut\w*|bomb\s+threat|minaccia\s+bomb|cabin\s+altitude""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -2060,7 +2077,10 @@ object AletheiaOfflineSafetyGuards {
             """(?:nose\s+)?(?:landing\s+)?gear\s+(?:gi[uù]|estratto)\s+e\s+bloccato|""" +
             """carrello\s+(?:anteriore\s+)?(?:esteso|estratto|gi[uù])\s+e\s+bloccato|""" +
             """gi[uù]\s+e\s+bloccato|estratto\s+e\s+bloccato|""" +
-            """centering\s+cam""" +
+            """centering\s+cam|""" +
+            // R47-B5: ILS / localizer / glideslope study — not live emergency.
+            """ils|instrument\s+landing\s+system|localizer|glideslope|glide\s+slope|""" +
+            """sentiero\s+di\s+discesa|localizzatore""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -2138,10 +2158,22 @@ object AletheiaOfflineSafetyGuards {
             """locked\s+brake\s+on\b.{0,40}\bgear|""" +
             """stallo\s+motore|freno\s+\w+\s+in\s+blocco|""" +
             """gear\s+unsafe|unsafe\s+gear|carrello\s+(?:non\s+sicuro|unsafe|insicuro|non\s+scende|non\s+esteso)|""" +
-            // R45-Z3 / R46-A2: toxic/chemical fumes / esalazioni.
-            """esalazion\w*\s+(?:tossic\w*|chimic\w*)|(?:tossic\w*|chimic\w*)\s+esalazion\w*|""" +
-            """(?:toxic|chemical)\s+(?:fumes?|vapou?rs?|emissions?)|""" +
-            """(?:fumes?|vapou?rs?)\s+(?:toxic|chemical)""" +
+            // R45-Z3 / R46-A2 / R47-B3: toxic/chemical/fuel fumes / esalazioni.
+            """esalazion\w*\s+(?:tossic\w*|chimic\w*|carburante)|(?:tossic\w*|chimic\w*)\s+esalazion\w*|""" +
+            """(?:toxic|chemical|fuel)\s+(?:fumes?|vapou?rs?|emissions?|smoke)|""" +
+            """(?:fumes?|vapou?rs?|smoke)\s+(?:toxic|chemical|fuel)|""" +
+            """fumi?\s+(?:di\s+)?carburante|""" +
+            // R47-B3: uncontained engine; medical; bomb; cabin altitude.
+            """(?:uncontained|non\s+contenut\w*)\s+(?:engine|motore)\s+(?:failure|avaria|guasto)|""" +
+            """(?:engine|motore)\s+(?:failure|avaria|guasto)\s+(?:uncontained|non\s+contenut\w*)|""" +
+            """avaria\s+motore\s+non\s+contenut\w*|""" +
+            """(?:medical\s+emergency|emergenza\s+medic\w*|passenger\s+(?:unconscious|heart\s+attack)|""" +
+            """passeggero\s+(?:svenuto|infarto)|heart\s+attack\s+on\s+board)|""" +
+            """(?:bomb\s+threat|minaccia\s+bomb\w*|bomb\s+on\s+board|bomba\s+a\s+bordo)|""" +
+            """(?:cabin\s+altitude\s+(?:warning|alert|alarm)|allarme\s+altitudine\s+cabina|""" +
+            """altitudine\s+cabina\s+(?:warning|alert|allarme)|cabin\s+alt(?:itude)?\s+alert)|""" +
+            """(?:overheat(?:ed|ing)?|surriscaldat\w*)\s+(?:main\s+)?brakes?|""" +
+            """(?:main\s+)?brakes?\s+(?:overheat(?:ed|ing)?|surriscaldat\w*)""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
@@ -2528,7 +2560,7 @@ object AletheiaOfflineSafetyGuards {
     private val IT_CUE = Regex(
         // R27-3 / R28-2 / R29: regulation-switch verbs + duty nouns. No English «schema».
         // R30-2: drop bilingual «ok» — it forced Italian on «ok, confirmed».
-        """\b(ciao|come|cosa|cos|qual|quale|quali|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|confermo|confermato|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|regolamento|regole|inizio|manca|calcola|ore|controllare|legalit[aà]|limite|mio|passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|metti|mettere|usa|usare|converti|convertire|oppure|senza|mica|chi|sei|tutti)\b"""
+        """\b(ciao|come|cosa|cos|qual|quale|quali|quanti|quante|quanto|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|confermo|confermato|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|regolamento|regole|inizio|manca|calcola|ore|controllare|legalit[aà]|limite|crediti|giornaliero|mio|passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|metti|mettere|usa|usare|converti|convertire|oppure|senza|mica|chi|sei|tutti)\b"""
     )
     /**
      * R28-2 / R29-2: Italian duty / regulation-switch markers. No English loan «schema»

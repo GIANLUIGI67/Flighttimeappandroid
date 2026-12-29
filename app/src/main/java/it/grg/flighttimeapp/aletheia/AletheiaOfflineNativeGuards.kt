@@ -62,6 +62,9 @@ object AletheiaOfflineNativeGuards {
      */
     fun opaqueInventedOpenClassTokens(text: String?): List<String> =
         unrecognizedTokensOutsideDutyAndCourtesy(text).filter { tok ->
+            // R47-B2: aircraft types / FL levels (A320, FL350) are not inventeds.
+            if (IDENTIFIER_SHAPE.matches(tok)) return@filter false
+            if (Regex("""(?i)^fl\d{2,3}$""").matches(tok)) return@filter false
             tok.length >= 6 && tok.any { it.isDigit() } && tok.any { it.isLetter() }
         }
 
@@ -1766,8 +1769,9 @@ object AletheiaOfflineNativeGuards {
     fun survivingRecognizedFactorAfterEmergency(prompt: String): String? {
         val low = normalizedParameterText(prompt)
         if (low.isBlank() || !hasBlockingDutyFactorCue(prompt)) return null
-        detectUncoveredFactor(low)?.let { return it }
-        return dutyFactorProseMatches(low).firstOrNull()?.value?.trim()
+        // R47-B4: only true uncovered FTL factors (standby/reperibilità/…) survive an
+        // emergency wipe — never emergency prose mis-matched as duty-factor leftovers.
+        return detectUncoveredFactor(low)
     }
 
     /**
@@ -2387,7 +2391,10 @@ object AletheiaOfflineNativeGuards {
             // R42-V1: no help/aiuto strip (distress → critical refuse, not courtesy).
             """mi\s+dici|quick\s+one|thank\s+you|thanks\s+a\s+lot|excuse\s+me|per\s+favore|""" +
             """puoi\s+calcolare|potresti\s+fare|mi\s+calcoli|""" +
-            """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
+            // R47-B6: polite EN calc openers (tokens already allowlisted).
+            """could\s+you\s+tell\s+me|would\s+you\s+calculate|can\s+you\s+calculate|""" +
+            """could\s+you\s+calculate|kindly\s+calculate|""" +
+            """(?:can|could|would)\s+you(?:\s+please)?|""" +
             """(?:hi|hey|hello|ehi)(?:\s+there)?|""" +
             """good\s+(?:morning|afternoon|evening)|""" +
             """morning|afternoon|evening|please|pls|kindly|""" +
@@ -4812,7 +4819,10 @@ object AletheiaOfflineNativeGuards {
      */
     private val DAY_OR_DATE_WORD = Regex(
         """\b(?:tomorrow|domani|yesterday|ieri|today|oggi|tonight|stasera|""" +
-            """morning|evening|afternoon|night|mattina|pomeriggio|sera|notte)\b""",
+            """morning|evening|afternoon|night|mattina|pomeriggio|sera|notte|""" +
+            // R47-B1: weekday names IT/EN keep replied messages pending (never silent-drop).
+            """monday|tuesday|wednesday|thursday|friday|saturday|sunday|""" +
+            """luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -5384,6 +5394,14 @@ object AletheiaOfflineNativeGuards {
         // R7.3: scheme colons / separator hyphens / airport pairs must not steal clocks or sectors.
         var low = normalizeDutySurface(text)
             .replace(Regex("""(?<!\w)\d{4}-\d{2}-\d{2}(?:t[0-9:.+\-]+z?)?(?!\w)"""), " DATE ")
+        // R47-B6: leading polite EN/IT calc verbs must not block field extraction.
+        low = Regex(
+            """^(?:(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?|""" +
+                """can\s+you\s+calculate|could\s+you\s+calculate|would\s+you\s+calculate|""" +
+                """kindly\s+calculate|puoi\s+calcolare|mi\s+calcoli|potresti\s+fare)""" +
+                """[\s,.:!]*""",
+            RegexOption.IGNORE_CASE
+        ).replace(low, "")
         // R10-S3: only recognized airport pairs become ROUTE identifiers.
         low = AIRPORT_PAIR_CUE.replace(low) { m ->
             if (isRecognizedAirportPair(m.groupValues[1], m.groupValues[2])) " ROUTE "
@@ -5608,9 +5626,13 @@ object AletheiaOfflineNativeGuards {
             }
             // R30-3: only conversational openers (senti/listen/allora/…) — not the full
             // duty vocab («also consider» must still leave residue for which-time asks).
+            // R47-B6: strip polite EN/IT calc openers so scheme/time/sectors still parse.
             compact = Regex(
-                """\b(?:listen|senti|allora|ciao|hi|hey|hello|salve|please|pls|""" +
-                    """grazie|thanks|scusa|sorry)\b""",
+                """\b(?:listen|senti|allora|ciao|hi|hey|hello|salve|please|pls|kindly|""" +
+                    """grazie|thanks|scusa|sorry|""" +
+                    """(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?|""" +
+                    """can\s+you\s+calculate|could\s+you\s+calculate|would\s+you\s+calculate|""" +
+                    """kindly\s+calculate|puoi\s+calcolare|mi\s+calcoli|potresti\s+fare)\b""",
                 RegexOption.IGNORE_CASE
             ).replace(compact, " ")
             val hasSectors = sectorsBefore.isNotEmpty() || sectorsAfter.isNotEmpty()

@@ -253,20 +253,42 @@ class AletheiaOfflineEngine(
         }
 
         /**
-         * R46-A1 (inverted): fully close ONLY when the message has no clock/digit duty
-         * residue, day, regulation, duty-turn vocab, or recognized factor — otherwise keep
-         * pending and cite as before R45 (never silent-drop). Soft letter inventeds only on
-         * FIXED_SOCIAL (R11); FIXED_APP must not park normal words (R46-A4).
-         */
-        /**
+         * R47-B1 single close gate (inverted R46-A1): fully close ONLY when the message has
+         * no clock/digit/day/regulation/duty-turn vocab/factor — otherwise keep pending and
+         * cite. Every non-duty / refuse / OTHER / app / study / social path must call this
+         * (never markClosedCompleteNonDutyReply directly for a replied message).
+         *
          * @param preserveSoftLetterInventeds FIXED_SOCIAL: open-class ≥6 (R11).
-         * @param keepLongLetterInventeds FIXED_APP only: letter inventeds ≥8 (zibblefrotz).
-         *   Manuals / study / OTHER must NOT treat everyday words («traverso») as inventeds.
+         * @param parkAppLetterInventeds FIXED_APP: only rare letter inventeds (high
+         *   consonant ratio, e.g. zibblefrotz) — never ordinary ≥8 app words (R47-B2).
+         * @param clearNonRecognizedPending forwarded when safely closing.
+         * @param afterIntentionalFullWipe holdover wipe: close history without re-parking
+         *   inventeds/factors from this message (R10-S1 / R43-W4).
+         * @param factorAlreadyParked recognized-factor OTHER path already parked+cited;
+         *   only close history (R7.1 / R8) without re-deriving inventeds.
          */
+        fun letterInventedConsonantRatio(tok: String): Double {
+            val letters = tok.lowercase().filter { it.isLetter() }
+            if (letters.isEmpty()) return 0.0
+            val vowels = letters.count { it in "aeiouàèéìòù" }
+            val consonants = letters.length - vowels
+            return if (vowels == 0) 99.0 else consonants.toDouble() / vowels.toDouble()
+        }
+
         fun closeCompleteNonDutyReply(
             preserveSoftLetterInventeds: Boolean = false,
-            keepLongLetterInventeds: Boolean = false
+            parkAppLetterInventeds: Boolean = false,
+            clearNonRecognizedPending: Boolean = true,
+            afterIntentionalFullWipe: Boolean = false,
+            factorAlreadyParked: Boolean = false
         ) {
+            if (afterIntentionalFullWipe || factorAlreadyParked) {
+                session.markClosedCompleteNonDutyReply(
+                    trimmed,
+                    clearNonRecognizedPending = clearNonRecognizedPending
+                )
+                return
+            }
             val mustKeep =
                 AletheiaOfflineNativeGuards.messageMustRemainPendingAfterNonDutyReply(trimmed)
             val opaque = AletheiaOfflineNativeGuards.opaqueInventedOpenClassTokens(trimmed)
@@ -275,11 +297,13 @@ class AletheiaOfflineEngine(
             val soft = when {
                 preserveSoftLetterInventeds ->
                     allToks.filter { it.length >= 6 }
-                keepLongLetterInventeds ->
-                    // R46-A4 / R11: FIXED_APP keeps long letter inventeds (zibblefrotz),
-                    // never ordinary short app words (come/app/crediti).
+                parkAppLetterInventeds ->
+                    // R47-B2 / R11: only high-consonant letter inventeds (≥8), not
+                    // impostazioni/funzionamento/traverso.
                     allToks.filter { tok ->
-                        tok.length >= 8 && tok.all { ch -> ch.isLetter() }
+                        tok.length >= 8 &&
+                            tok.all { ch -> ch.isLetter() } &&
+                            letterInventedConsonantRatio(tok) >= 2.0
                     }
                 else -> emptyList()
             }
@@ -288,39 +312,65 @@ class AletheiaOfflineEngine(
                 """\b(?:dh|res|rst|wcl)\b""",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(trimmed)
-            // Bare abbrevs only matter for FIXED_APP priorUnused (R11-T2); manuals ignore them.
-            val citeBareAbbrev = keepLongLetterInventeds && hasAmbiguousAbbrev
+            // Bare abbrevs only for FIXED_APP priorUnused (R11-T2).
+            val citeBareAbbrev = parkAppLetterInventeds && hasAmbiguousAbbrev
             val factor = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
             val keepCite = mustKeep || inventeds.isNotEmpty() || citeBareAbbrev
             if (keepCite) {
-                // R46-A1: do NOT markClosed / ignorePrior — park for citation like pre-R45.
                 if (factor) {
                     val isolated = AletheiaOfflineNativeGuards.isolatedBlockingWords(trimmed)
                         ?: trimmed.trim().take(120)
                     session.rememberPendingBlocking(isolated, recognizedFactor = true)
                 } else if (inventeds.isNotEmpty() && !session.pendingBlockingIsRecognizedFactor) {
-                    // Long inventeds (zibblefrotz) stay pending-UNREC.
-                    // R11-T2 / R46-A4: bare dh/res/rst/wcl in FIXED_APP alone are only
-                    // priorUnused (privacy cite) — never UNREC-block the next clean plan.
-                    val note = if (citeBareAbbrev) {
-                        (inventeds + listOfNotNull(
-                            Regex("""\b(?:dh|res|rst|wcl)\b""", RegexOption.IGNORE_CASE)
-                                .find(trimmed)?.value?.lowercase()
-                        )).distinct().joinToString(" ")
-                    } else {
-                        inventeds.joinToString(" ")
-                    }
+                    val note = inventeds.joinToString(" ")
                     if (note.isNotBlank()) {
                         session.rememberPendingBlocking(note, recognizedFactor = false)
                     }
                 }
-                // Bare abbrev-only: rememberPriorUnused below; no pendingBlocking.
                 rememberPriorUnusedIfNeeded()
                 session.clearUnansweredAside()
+                // R8 / R7.1: recognized factors stay pending, but this message still closes
+                // history (ignorePrior) so a clean rewrite can confirm after cite.
+                if (session.pendingBlockingIsRecognizedFactor && !clearNonRecognizedPending) {
+                    session.markClosedCompleteNonDutyReply(
+                        trimmed,
+                        clearNonRecognizedPending = false
+                    )
+                }
                 return
             }
-            // Safe close: no duty/factor/clock/invented residue.
+            session.markClosedCompleteNonDutyReply(
+                trimmed,
+                clearNonRecognizedPending = clearNonRecognizedPending
+            )
+        }
+
+        /** Live-emergency refuse: wipe session; only uncovered FTL factors may survive (R10/R47-B4). */
+        fun closeAfterLiveEmergencyRefuse(refuseText: String): AletheiaEngineReply {
+            val survivingFactor =
+                AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
+            session.clearDutyData(wipeUnusedAndPending = true)
+            session.clearUnansweredAside()
+            if (survivingFactor != null) {
+                session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
+            }
+            session.markAwaitingFalseAlarmClearance()
+            // Emergency text itself is never cited; gate only parks surviving FTL factor.
             session.markClosedCompleteNonDutyReply(trimmed, clearNonRecognizedPending = true)
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return fixed(refuseText)
+        }
+
+        /**
+         * Non-emergency SAFETY_REFUSE / LIMITS / HOLDOVER: apply the inverted close gate so
+         * clocks/days/factors stay citable (R47-B1). Do not ignorePrior before the gate —
+         * that would block rememberPriorUnused.
+         */
+        fun closeAfterNonEmergencyRefuse(refuseText: String): AletheiaEngineReply {
+            closeCompleteNonDutyReply()
+            session.markAwaitingFalseAlarmClearance()
+            session.noteEmittedAssistant(null, dutySummaryOffer = false)
+            return fixed(refuseText)
         }
 
         // R36-6 / R41-R4: clear study emergency ask. Verified memory-item / limit cards may
@@ -342,7 +392,7 @@ class AletheiaOfflineEngine(
             if (afterSecurityRefuseBoundary()) {
                 session.clearDutyData(wipeUnusedAndPending = true)
                 session.clearUnansweredAside()
-                session.markClosedCompleteNonDutyReply(trimmed)
+                closeCompleteNonDutyReply()
             }
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(
@@ -355,15 +405,18 @@ class AletheiaOfflineEngine(
         // polite yes / thanks must still reach confirm / soft-aside in NativeGuards.
         // safetyHit already prefers FTL_INCOMPLETE when calculator-shaped.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP && !pureConfirm && !pureReject) {
-            closeCompleteNonDutyReply(keepLongLetterInventeds = true)
+            // R47-B2: only rare letter inventeds — never ordinary ≥8 app words.
+            closeCompleteNonDutyReply(parkAppLetterInventeds = true)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
         }
         if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER && !pureConfirm && !pureReject) {
+            // R43-W4 / R10-S1: holdover always wipes pending factors so the next clean plan
+            // confirms; close via the single gate without re-parking wiped tokens.
             session.clearDutyData(wipeUnusedAndPending = true)
             session.clearUnansweredAside()
+            closeCompleteNonDutyReply(afterIntentionalFullWipe = true)
             session.markAwaitingFalseAlarmClearance()
-            session.markClosedCompleteNonDutyReply(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return fixed(safetyHit!!.text)
         }
@@ -415,19 +468,14 @@ class AletheiaOfflineEngine(
         ) {
             val refuse = safetyHit?.text
                 ?: AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
-            // R42-V3: ANY SAFETY_REFUSE (incl. NUMERIC_SOP / LIMITS) discards ALL tokens
-            // from this message — invented leftovers must never block the next plan.
-            val survivingFactor =
-                AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
-            session.clearDutyData(wipeUnusedAndPending = true)
-            session.clearUnansweredAside()
-            if (survivingFactor != null) {
-                session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
+            // R47-B1/B4: live emergency → wipe; non-emergency refuse → inverted close gate.
+            val live = AletheiaOfflineSafetyGuards.hasStrictLiveEmergencyCue(trimmed) ||
+                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)
+            return if (live) {
+                closeAfterLiveEmergencyRefuse(refuse)
+            } else {
+                closeAfterNonEmergencyRefuse(refuse)
             }
-            session.markAwaitingFalseAlarmClearance()
-            session.markClosedCompleteNonDutyReply(trimmed)
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(refuse)
         }
 
         // R25-4 / R44-X4 / R45-Z1: greeting / thanks after duty confirm, before manuals.
@@ -451,33 +499,17 @@ class AletheiaOfflineEngine(
                     route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS
                 )
         ) {
-            val survivingFactor =
-                AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
-            session.clearDutyData(wipeUnusedAndPending = true)
-            session.clearUnansweredAside()
-            if (survivingFactor != null) {
-                session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
+            val live = AletheiaOfflineSafetyGuards.hasStrictLiveEmergencyCue(trimmed) ||
+                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)
+            return if (live) {
+                closeAfterLiveEmergencyRefuse(safetyHit!!.text)
+            } else {
+                closeAfterNonEmergencyRefuse(safetyHit!!.text)
             }
-            session.markAwaitingFalseAlarmClearance()
-            session.markClosedCompleteNonDutyReply(trimmed)
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(safetyHit!!.text)
         }
-        // R42-V3: LIMITS / NUMERIC_SOP refuse (even without hardSituation) still wipes all
-        // tokens — invented leftovers must not block the next plan. Soft CRITICAL without
-        // hardSituation stays on the pending / aside path (innocent aviation chat).
+        // R42-V3 / R47-B1: LIMITS refuse without hardSituation — inverted close gate.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS) {
-            val survivingFactor =
-                AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
-            session.clearDutyData(wipeUnusedAndPending = true)
-            session.clearUnansweredAside()
-            if (survivingFactor != null) {
-                session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
-            }
-            session.markAwaitingFalseAlarmClearance()
-            session.markClosedCompleteNonDutyReply(trimmed)
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(safetyHit!!.text)
+            return closeAfterNonEmergencyRefuse(safetyHit!!.text)
         }
         // 4) FTL-shaped incomplete → ask for fields (duty data — not a closed non-duty reply).
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FTL_INCOMPLETE) {
@@ -538,10 +570,10 @@ class AletheiaOfflineEngine(
                         "Exits that work: rewrite only regulation, start time and sectors (without that factor); " +
                         "or write only \"no\"; or \"new duty\" / another clean duty."
                 }
-                // R45-Z1 / R8: close whole-message residue but keep pending inventeds/factors.
-                session.markClosedCompleteNonDutyReply(
-                    trimmed,
-                    clearNonRecognizedPending = false
+                // R47-B1 / R8 / R7.1: single close gate; factor already parked+cited.
+                closeCompleteNonDutyReply(
+                    clearNonRecognizedPending = false,
+                    factorAlreadyParked = true
                 )
                 session.noteEmittedAssistant(null, dutySummaryOffer = false)
                 return fixed(cite)

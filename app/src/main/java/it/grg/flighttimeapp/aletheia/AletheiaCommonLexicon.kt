@@ -80,7 +80,11 @@ object AletheiaCommonLexicon {
         Regex("""^could\s+you\s+tell\s+me\??$"""),
         Regex("""^would\s+you\s+calculate\??$"""),
         // R43-W5: hand-written polite calc ask (tokens already allowlisted; phrase for residue).
-        Regex("""^can\s+you\s+calculate\??$""")
+        Regex("""^can\s+you\s+calculate\??$"""),
+        // R47-B6: additional polite EN openers (closed lexicon; declared reason — parse gate).
+        Regex("""^could\s+you\s+calculate\??$"""),
+        Regex("""^kindly\s+calculate\??$"""),
+        Regex("""^(?:can|could|would)\s+you(?:\s+please)?\??$""")
     )
 
     /**
