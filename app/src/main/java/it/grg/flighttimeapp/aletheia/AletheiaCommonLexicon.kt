@@ -3,65 +3,131 @@ package it.grg.flighttimeapp.aletheia
 import java.text.Normalizer
 
 /**
- * R40-Q2: frequency lexicon of common IT/EN everyday words (HermitDave FrequencyWords 2018,
- * MIT — see `resources/aletheia/COMMON_WORDS_LICENSE.txt`) plus a closed hazard stem set.
+ * R41: closed non-duty leftover allowlist (hand-curated, no third-party frequency lists).
  *
- * A leftover token is accepted for Confirm when it is a common everyday word and **not**
- * within Damerau-Levenshtein distance ≤2 of any hazard stem (so emergency typos stay UNREC).
+ * HermitDave FrequencyWords / OpenSubtitles content was removed: upstream content is
+ * CC-BY-SA-4.0 (not suitable for a commercial app), the prior MIT-only notice was wrong,
+ * and Damerau≤2 against short hazard stems both passed critical/anomaly terms and
+ * rejected ordinary duty friction words (volo~olio, flying~falling, …).
+ *
+ * Acceptance is exact membership in [CLOSED_ALLOWLIST_TOKENS] / phrases only.
+ * [CRITICAL_DISTANCE_STEMS] and [ANOMALY_WORDS_NEVER_ALLOWLIST] back the R41 property test:
+ * every allowlist token must be Damerau ≥2 from every critical stem/inflection, and no
+ * anomaly word may appear in the allowlist.
  */
 object AletheiaCommonLexicon {
 
-    private val commonWords: Set<String> by lazy {
-        loadResource("aletheia/common_words_en.txt") +
-            loadResource("aletheia/common_words_it.txt")
-    }
+    /**
+     * Everyday / functional leftovers accepted for Confirm / words-ack (R39 closed set,
+     * extended by hand in R41). Never includes anomaly or emergency descriptors.
+     */
+    val CLOSED_ALLOWLIST_TOKENS: Set<String> = setOf(
+        // Greetings / soft social
+        "buongiorno", "buonasera", "buonanotte", "salve", "ciao", "saluti",
+        "hi", "hey", "hello", "ehi", "morning", "afternoon", "evening",
+        "grazie", "thanks", "thank", "thx", "prego", "mille", "tante", "much",
+        "scusa", "scusi", "scusami", "sorry", "excuse", "eccomi", "cortesia",
+        "please", "pls", "kindly",
+        "ok", "okay", "va", "bene", "okey", "perfetto",
+        "favore", "per", "un", "una", "attimo", "momento", "sec", "second", "moment",
+        "just", "one", "a", "the", "di", "del",
+        "good", "giorno", "sera", "stasera", "tonight", "oggi", "domani",
+        "tomorrow", "today", "mattina",
+        // Functional / help (R39-P5 + R41 probe words)
+        "schema", "scheme", "veloce", "quick", "question", "domanda", "dunque",
+        "aiuti", "aiuto", "help", "mi", "me", "you", "can", "could", "would",
+        // R41: «ask»/«asking» excluded — Damerau 1 from critical «mask».
+        "vorrei", "dimmi", "dici", "tell", "breve", "briefly",
+        "simply", "semplice", "rapidamente", "quickly", "qui", "here", "there",
+        "ancora", "again", "quindi", "allora", "anyway", "perhaps", "forse",
+        "magari", "gentilmente",
+        // R41: calculator / duty friction words that are NOT hazards
+        "calcolo", "calculate", "calcola", "previsti", "puoi", "potresti",
+        "serve", "volo", "voli", "flying", "fly",
+        // R41-R7: wait / hold-on / acknowledgement fillers («hold on» is a phrase below)
+        "aspetta", "wait", "hold"
+    )
 
-    /** Closed hazard / system / failure stems for near-miss gating (not the full SafetyGuards set). */
-    private val HAZARD_STEMS = listOf(
+    /** Multi-word leftovers matched as a whole residue / soft-aside phrase. */
+    val CLOSED_ALLOWLIST_PHRASES: List<Regex> = listOf(
+        Regex("""^good\s+(?:morning|afternoon|evening)$"""),
+        Regex("""^ok\s+un\s+attimo$"""),
+        Regex("""^va\s+bene$"""),
+        Regex("""^per\s+favore$"""),
+        Regex("""^thank\s+you$"""),
+        Regex("""^grazie\s+mille$"""),
+        Regex("""^grazie\s+tante$"""),
+        Regex("""^thanks\s+a\s+lot$"""),
+        Regex("""^mi\s+aiuti\??$"""),
+        Regex("""^mi\s+dici\??$"""),
+        Regex("""^can\s+you\s+help(?:\s+me)?\??$"""),
+        Regex("""^please\s+help(?:\s+me)?\??$"""),
+        Regex("""^help(?:\s+me)?\??$"""),
+        Regex("""^quick\s+one\??$"""),
+        Regex("""^scusa(?:mi)?\??$"""),
+        Regex("""^hold\s+on$"""),
+        Regex("""^wait\s+(?:a\s+)?(?:sec|second|moment|please)?$"""),
+        Regex("""^perfetto(?:\s+grazie)?$"""),
+        Regex("""^ok\s+grazie$"""),
+        Regex("""^va\s+bene(?:\s+grazie)?$""")
+    )
+
+    /**
+     * Critical emergency stems + inflections for the R41 distance property test.
+     * Allowlist tokens (length ≥3) must stay Damerau ≥2 from every entry.
+     *
+     * Excludes short failure predicates that collide with everyday duty words
+     * (surge↔serve, falling↔flying, calo↔can/ciao) — those are never allowlisted
+     * by exact match anyway, and the closed allowlist does not use Damerau acceptance.
+     */
+    val CRITICAL_DISTANCE_STEMS: List<String> = listOf(
         "smoke", "smok", "fumo", "fumi", "fume", "fumes", "vapor", "vapori",
-        "fire", "fuoco", "incendio", "incend", "mayday",
+        "fire", "fuoco", "incendio", "incend", "mayday", "fiamme", "fiamma", "flames",
+        "burning", "burnt", "brucia", "bruciato",
         "decompress", "decompressione", "depressur", "depressurizzazione",
         "evacuat", "evacuando", "evacuare", "evacuazione",
-        "icing", "ghiaccio", "givrage", "ghiacciamento", "ice",
+        "icing", "ghiaccio", "givrage", "ghiacciamento",
         "fuel", "carburante", "hydraulic", "hydraulics", "idraulic", "idraulica",
-        "carrello", "gear", "pressione", "pressure", "olio", "oil",
+        "carrello", "pressione", "pressure",
         "bleed", "elettrico", "elettrica", "electrical", "electric",
         "ossigeno", "oxygen", "freni", "brakes", "brake",
         "avionica", "avionics", "spinta", "thrust",
         "motore", "motori", "engine", "engines",
         "generator", "generators", "generatore", "generatori",
         "antiice", "antighiaccio", "antigelo",
-        "jammed", "stuck", "frozen", "bloccati", "bloccato",
+        "jammed", "stuck", "frozen", "bloccati", "bloccato", "jam", "freeze",
         "failure", "failed", "guasto", "avaria", "leak", "perdita", "perdendo",
-        "flameout", "rollback", "surge", "stall", "stallo",
-        "mancanza", "calo", "dropping", "falling", "decreasing",
+        "flameout", "rollback",
         "enginefire", "cabinfire", "fuelleak", "gearunsafe", "lossofbraking",
-        "flightcontrol", "flightcontrols", "comandivol"
+        "flightcontrol", "flightcontrols", "comandivol",
+        "emergenza", "emergency", "explosion", "crash", "panic", "mask",
+        "elevator", "rudder", "aileron", "flap", "slat", "spoiler", "trim", "stabilizer",
+        "equilibratore", "timone", "alettori", "alettone", "ipersostentatori"
     )
 
-    fun isCommonEverydayWord(token: String): Boolean {
+    /**
+     * Anomaly / warning descriptors that must never enter the closed allowlist
+     * (exact membership property test).
+     */
+    val ANOMALY_WORDS_NEVER_ALLOWLIST: Set<String> = setOf(
+        "strano", "rumore", "odore", "puzza", "allarme", "warning", "alert", "spia",
+        "light", "hot", "caldo", "noise", "smell", "smells", "burning", "burnt",
+        "sparks", "shaking", "weird", "problem", "fault", "error", "wrong",
+        "emergenza", "emergency", "fiamme", "brucia", "explosion", "crash", "panic",
+        "mask", "jam", "freeze", "smoke", "fire", "fumo", "fuoco"
+    )
+
+    fun isClosedAllowlistToken(token: String): Boolean {
         val t = fold(token)
-        if (t.length !in 3..15) return false
-        if (!t.all { it in 'a'..'z' }) return false
-        return t in commonWords
+        if (t.isEmpty()) return false
+        if (t in CLOSED_ALLOWLIST_TOKENS) return true
+        return CLOSED_ALLOWLIST_PHRASES.any { it.matches(t) }
     }
 
-    fun isNearHazardLexicon(token: String, maxDistance: Int = 2): Boolean {
-        val t = fold(token)
-        if (t.length < 3) return false
-        for (stem in HAZARD_STEMS) {
-            if (t == stem) return true
-            if (kotlin.math.abs(t.length - stem.length) > maxDistance) continue
-            if (damerauLevenshtein(t, stem) <= maxDistance) return true
-        }
-        return false
-    }
+    /** Accepted leftover for S1 Confirm: closed allowlist only (R41). */
+    fun isAcceptableNonDutyLeftover(token: String): Boolean = isClosedAllowlistToken(token)
 
-    /** Accepted leftover for S1 Confirm: common word and not near a hazard stem. */
-    fun isAcceptableNonDutyLeftover(token: String): Boolean =
-        isCommonEverydayWord(token) && !isNearHazardLexicon(token, 2)
-
-    private fun fold(token: String): String {
+    fun fold(token: String): String {
         val nfd = Normalizer.normalize(token.trim().lowercase(), Normalizer.Form.NFD)
         return buildString(nfd.length) {
             for (ch in nfd) {
@@ -70,21 +136,8 @@ object AletheiaCommonLexicon {
         }
     }
 
-    private fun loadResource(path: String): Set<String> {
-        val stream = AletheiaCommonLexicon::class.java.classLoader?.getResourceAsStream(path)
-            ?: return emptySet()
-        return stream.bufferedReader().useLines { lines ->
-            lines
-                .map { it.trim().lowercase() }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
-                .map { fold(it) }
-                .filter { it.length in 3..15 && it.all { ch -> ch in 'a'..'z' } }
-                .toSet()
-        }
-    }
-
     /** Classic Damerau–Levenshtein (insert/delete/substitute/transpose). */
-    internal fun damerauLevenshtein(a: String, b: String): Int {
+    fun damerauLevenshtein(a: String, b: String): Int {
         val n = a.length
         val m = b.length
         if (n == 0) return m
@@ -106,5 +159,17 @@ object AletheiaCommonLexicon {
             }
         }
         return dp[n][m]
+    }
+
+    /** True when [token] is within [maxDistance] of any critical stem (property helper). */
+    fun isNearCriticalStem(token: String, maxDistance: Int = 1): Boolean {
+        val t = fold(token)
+        if (t.length < 3) return false
+        for (stem in CRITICAL_DISTANCE_STEMS) {
+            if (t == stem) return true
+            if (kotlin.math.abs(t.length - stem.length) > maxDistance) continue
+            if (damerauLevenshtein(t, stem) <= maxDistance) return true
+        }
+        return false
     }
 }

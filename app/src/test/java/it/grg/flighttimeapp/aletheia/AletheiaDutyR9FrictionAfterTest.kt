@@ -17,9 +17,9 @@ class AletheiaDutyR9FrictionAfterTest {
 
     @Test
     fun afterImmediateAndOneTapRates() {
-        // R40-Q2: common-word frequency lexicon accepts everyday leftovers (not near hazard).
-        // Metric = immediate Confirm + one courtesy words-ack tap. Target raised to ≥75%.
-        // UNREC_FIXED (open-class / near-hazard) stays excluded from the numerator (S1).
+        // R41: closed hand-curated allowlist only (HermitDave removed — license + safety).
+        // Metric = immediate Confirm + one courtesy words-ack tap. Floor restored to ≥55%
+        // (R39 closed-vocab baseline); open-class inventeds stay in s1Fixed (S1).
         val prompts = AletheiaDutyR9FrictionPrompts.prompts
         assertTrue("need >= 120 prompts, got ${prompts.size}", prompts.size >= 120)
         var immediate = 0
@@ -62,14 +62,14 @@ class AletheiaDutyR9FrictionAfterTest {
         )
         stillBlocked.take(30).forEach { println("STILL: $it") }
         assertTrue(
-            "R40-Q2: immediate+one-tap confirmable must cover ≥75% " +
+            "R41: closed-allowlist immediate+one-tap confirmable must cover ≥55% " +
                 "(got $confirmablePath/${prompts.size}; s1Fixed=$s1Fixed; " +
-                "raised from 55% via common-word lexicon + hazard Damerau gate)",
-            confirmablePath >= prompts.size * 75 / 100
+                "HermitDave lexicon removed — no CC-BY-SA / unsafe Damerau gate)",
+            confirmablePath >= prompts.size * 55 / 100
         )
         assertTrue(
             "must not leave a large unexplained residue (got ${stillBlocked.size})",
-            stillBlocked.size <= prompts.size * 25 / 100
+            stillBlocked.size <= prompts.size * 45 / 100
         )
     }
 }

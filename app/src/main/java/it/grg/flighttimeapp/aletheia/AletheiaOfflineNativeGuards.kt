@@ -51,25 +51,24 @@ object AletheiaOfflineNativeGuards {
             .map { it.trim().lowercase() }
             .filter { it.isNotEmpty() }
             .filterNot { isClosedCourtesyFillerToken(it) }
-            // Ambiguous factor abbrevs never count as “everyday” leftovers (R11/R40).
+            // Ambiguous factor abbrevs never count as “everyday” leftovers (R11/R41).
             .filterNot { it in AMBIGUOUS_FACTOR_ABBREV_TOKENS }
-            // R40-Q2: common everyday IT/EN words (frequency lexicon) that are not near
-            // the hazard lexicon (Damerau ≤2) are accepted leftovers — not open-class UNREC.
-            .filterNot { AletheiaCommonLexicon.isAcceptableNonDutyLeftover(it) }
             .distinct()
     }
 
     private val AMBIGUOUS_FACTOR_ABBREV_TOKENS = setOf("dh", "res", "rst", "wcl")
 
-    /** R38-S1 / R40-Q2: leftover is only courtesy or accepted common non-hazard words. */
+    /**
+     * R38-S1 / R41: leftover is only the closed hand-curated allowlist (no third-party
+     * frequency lexicon). Any other token blocks words-ack unlock and Confirm/calc.
+     */
     fun leftoverIsOnlyClosedCourtesy(text: String?): Boolean {
         if (text.isNullOrBlank()) return true
         val dutyScoped = stripRecognizedDutyFactorLexicon(text)
         val residue = unparsedResidue(dutyScoped) ?: return true
         val toks = residue.split(Regex("""\s+""")).map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         return toks.isNotEmpty() && toks.all {
-            it !in AMBIGUOUS_FACTOR_ABBREV_TOKENS &&
-                (isClosedCourtesyFillerToken(it) || AletheiaCommonLexicon.isAcceptableNonDutyLeftover(it))
+            it !in AMBIGUOUS_FACTOR_ABBREV_TOKENS && isClosedCourtesyFillerToken(it)
         }
     }
 
@@ -201,47 +200,13 @@ object AletheiaOfflineNativeGuards {
         }
     }
 
-    private fun isClosedCourtesyFillerToken(token: String): Boolean {
-        val t = token.lowercase()
-        return t in CLOSED_COURTESY_FILLER_TOKENS ||
-            CLOSED_COURTESY_FILLER_PHRASES.any { it.matches(t) }
-    }
-
-    private val CLOSED_COURTESY_FILLER_TOKENS = setOf(
-        "buongiorno", "buonasera", "buonanotte", "salve", "ciao", "saluti",
-        "hi", "hey", "hello", "morning", "afternoon", "evening",
-        "grazie", "thanks", "thank", "thx", "prego",
-        "scusa", "scusi", "scusami", "sorry", "excuse", "eccomi",
-        "please", "pls", "kindly",
-        "ok", "okay", "va", "bene", "okey",
-        "favore", "per", "un", "una", "attimo", "momento", "sec", "second", "moment",
-        "just", "one", "a", "the", "di", "del",
-        "good", "giorno", "sera",
-        // R39-P5: common functional / help fillers (not aviation terms) — closed allowlist.
-        // «schema»/«scheme» stay here for lone leftover words-ack, but are NOT stripped in
-        // COURTESY_RESIDUE_STRIP (that would mask unapplied scheme corrections).
-        "schema", "scheme", "veloce", "quick", "question", "dunque",
-        "aiuti", "aiuto", "help", "mi", "me", "you", "can", "could",
-        "vorrei", "dimmi", "tell", "ask", "asking", "breve", "briefly",
-        "simply", "semplice", "rapidamente", "quickly", "qui", "here",
-        "ancora", "again", "quindi", "allora", "anyway", "perhaps", "forse",
-        "magari", "gentilmente"
-    )
-
-    private val CLOSED_COURTESY_FILLER_PHRASES = listOf(
-        Regex("""^good\s+(?:morning|afternoon|evening)$"""),
-        Regex("""^ok\s+un\s+attimo$"""),
-        Regex("""^va\s+bene$"""),
-        Regex("""^per\s+favore$"""),
-        Regex("""^thank\s+you$"""),
-        Regex("""^grazie\s+mille$"""),
-        Regex("""^mi\s+aiuti\??$"""),
-        Regex("""^can\s+you\s+help(?:\s+me)?\??$"""),
-        Regex("""^please\s+help(?:\s+me)?\??$"""),
-        Regex("""^help(?:\s+me)?\??$"""),
-        Regex("""^quick\s+one\??$"""),
-        Regex("""^scusa(?:mi)?\??$""")
-    )
+    /**
+     * R41: closed allowlist only ([AletheiaCommonLexicon]) — no HermitDave / frequency lists.
+     * «schema»/«scheme» stay allowlisted for lone leftover words-ack, but are NOT stripped in
+     * COURTESY_RESIDUE_STRIP (that would mask unapplied scheme corrections).
+     */
+    private fun isClosedCourtesyFillerToken(token: String): Boolean =
+        AletheiaCommonLexicon.isClosedAllowlistToken(token)
 
     /** Common given names — never echoed in the fixed unrecognized reply (R39-P1). */
     private val COMMON_GIVEN_NAME_TOKENS = setOf(
@@ -847,14 +812,17 @@ object AletheiaOfflineNativeGuards {
         """^[\p{So}\p{Cn}\s.!?…👍👌🙂😊🙏❤️]+$"""
     )
 
+    /** R37-A / R41-R7: wait / hold on / aspetta / perfetto grazie keep Confirm armed. */
     private val CLOSED_SOFT_ASIDE_ALLOWLIST = Regex(
         """^(?:""" +
-            """grazie(?:\s+mille)?|thanks(?:\s+a\s+lot)?|thank\s+you|""" +
+            """grazie(?:\s+(?:mille|tante))?|thanks(?:\s+a\s+lot)?|thank\s+you|""" +
             """ok\s+un\s+attimo|ok\s+a\s+(?:sec|second|moment)|un\s+attimo|un\s+momento|""" +
             """one\s+(?:sec|second|moment)|just\s+a\s+(?:sec|second|moment)|""" +
-            """ciao|hi|hello|hey|salve|buongiorno|buonasera|saluti|""" +
+            """ciao|hi|hello|hey|ehi|salve|buongiorno|buonasera|saluti|""" +
             """good\s+(?:morning|afternoon|evening)|scusa(?:mi)?|scusi|sorry|excuse(?:\s+me)?|""" +
             """eccomi|per\s+favore|mi\s+aiuti|quick\s+one|""" +
+            """aspetta|wait(?:\s+(?:a\s+)?(?:sec|second|moment|please))?|hold\s+on|""" +
+            """perfetto(?:\s+grazie)?|""" +
             """ok\s+grazie|va\s+bene(?:\s+grazie)?""" +
             """)$""",
         RegexOption.IGNORE_CASE
@@ -1712,7 +1680,11 @@ object AletheiaOfflineNativeGuards {
                 // R37: strip loss/failure predicates so «perdita idraulica» leaves no soft leftover.
                 """perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|failure|failed|""" +
                 """guasto|avaria|maschere|masks?|discesa|descent|emegrenza|emergenza|emergency|""" +
-                """esce|escaping)\b""",
+                """esce|escaping|""" +
+                // R41-R5/R6: flight-control surfaces + jam predicates leave no soft leftover.
+                """elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|""" +
+                """equilibratore|timone|alettoni?|ipersostentatori?|""" +
+                """jammed|stuck|frozen|bloccati|bloccato|bloccate|nose|cruise)\b""",
             RegexOption.IGNORE_CASE
         ).replace(stripped, " ")
         stripped = UNCOVERED_FACTOR_CUE.replace(stripped, " ")
@@ -2304,16 +2276,23 @@ object AletheiaOfflineNativeGuards {
         """\b(?:""" +
             // Longer phrases first so «please help» is not shredded to leftover «help».
             """please\s+help(?:\s+me)?|help\s+me|can\s+you\s+help(?:\s+me)?|mi\s+aiuti|""" +
-            """quick\s+one|thank\s+you|excuse\s+me|per\s+favore|""" +
-            """(?:hi|hey|hello)(?:\s+there)?|""" +
+            """mi\s+dici|quick\s+one|thank\s+you|excuse\s+me|per\s+favore|""" +
+            """(?:hi|hey|hello|ehi)(?:\s+there)?|""" +
             """good\s+(?:morning|afternoon|evening)|""" +
             """morning|afternoon|evening|please|pls|kindly|""" +
             """i\s+(?:would\s+like|want|need)(?:\s+to)?|i'?d\s+like(?:\s+to)?|""" +
-            // R38-S3 / R39-P5: scusa / eccomi / schema / quick before a clean plan.
+            // R38-S3 / R39-P5 / R41: scusa / eccomi / wait / hold on before a clean plan.
             """ciao|salve|buongiorno|buonasera|buona\s+serata|""" +
             """scusa(?:mi)?|scusi|sorry|eccomi|""" +
+            """hold\s+on|wait(?:\s+(?:a\s+)?(?:sec|second|moment|please))?|aspetta|""" +
+            """perfetto(?:\s+grazie)?|""" +
             // Do NOT strip schema/scheme here — those are regulation-switch vocabulary.
-            """grazie|thanks|veloce|quick|question|dunque|help""" +
+            """grazie(?:\s+(?:mille|tante))?|thanks|thx|veloce|quick|question|domanda|""" +
+            """dunque|quindi|allora|help|calcolo|calculate|calcola|previsti|""" +
+            """puoi|potresti|dici|today|tomorrow|tonight|""" +
+            """oggi|domani|stasera|mattina|cortesia|there|much""" +
+            // Do NOT strip can/could/would/serve/volo/fly — those appear in sector asks
+            // and duty nouns; they stay allowlisted for leftover acceptance only.
             """)\b\??""",
         RegexOption.IGNORE_CASE
     )

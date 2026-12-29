@@ -199,14 +199,21 @@ class AletheiaOfflineEngine(
             }
         }
 
-        // R36-6: clear study emergency ask with a verified card → card; without → manuals deferral.
+        // R36-6 / R41-R4: clear study emergency ask. Verified memory-item / limit cards may
+        // still open; emergency how-tos («cosa fare in caso di fumo…») always get the
+        // manuals deferral with the mandatory live-checklist line — never a limits card.
         if (clearStudy) {
-            manualsHit?.let { (text, source) ->
-                rememberPriorUnusedIfNeeded()
-                session.rememberUnansweredAside(trimmed)
-                session.noteEmittedAssistant(null, dutySummaryOffer = false)
-                return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+            val emergencyHowtoDeferral =
+                AletheiaOfflineSafetyGuards.isEmergencyStudyHowtoDeferral(trimmed)
+            if (!emergencyHowtoDeferral) {
+                manualsHit?.let { (text, source) ->
+                    rememberPriorUnusedIfNeeded()
+                    session.rememberUnansweredAside(trimmed)
+                    session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                    return@withContext AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+                }
             }
+            session.clearUnansweredAside()
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return@withContext fixed(
                 AletheiaOfflineSafetyGuards.fixedStudyManualsDeferral(promptLangEarly)
@@ -261,9 +268,22 @@ class AletheiaOfflineEngine(
                 ?: AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
             val emergencyShaped =
                 AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)
-            val remember = !emergencyShaped &&
-                AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
-            session.clearDutyData(wipeUnusedAndPending = emergencyShaped)
+            // R41-R6: after an emergency refuse discard ALL tokens from that message
+            // (invented leftovers must not block the next clean plan). Only a recognized
+            // uncovered factor may survive the wipe.
+            if (emergencyShaped) {
+                val survivingFactor =
+                    AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
+                session.clearDutyData(wipeUnusedAndPending = true)
+                session.clearUnansweredAside()
+                if (survivingFactor != null) {
+                    session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
+                }
+                session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                return@withContext fixed(refuse)
+            }
+            val remember = AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
+            session.clearDutyData(wipeUnusedAndPending = false)
             session.rememberUnansweredAside(trimmed)
             if (remember) session.rememberPriorUnusedMessage(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
@@ -303,9 +323,20 @@ class AletheiaOfflineEngine(
         ) {
             val emergencyShaped =
                 AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(trimmed)
-            val remember = !emergencyShaped &&
-                AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
-            session.clearDutyData(wipeUnusedAndPending = emergencyShaped)
+            // R41-R6: wipe all emergency-message tokens; never re-park them as aside.
+            if (emergencyShaped) {
+                val survivingFactor =
+                    AletheiaOfflineNativeGuards.survivingRecognizedFactorAfterEmergency(trimmed)
+                session.clearDutyData(wipeUnusedAndPending = true)
+                session.clearUnansweredAside()
+                if (survivingFactor != null) {
+                    session.rememberPendingBlocking(survivingFactor, recognizedFactor = true)
+                }
+                session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                return@withContext fixed(safetyHit!!.text)
+            }
+            val remember = AletheiaOfflineNativeGuards.shouldRememberPriorUnused(trimmed)
+            session.clearDutyData(wipeUnusedAndPending = false)
             session.rememberUnansweredAside(trimmed)
             if (remember) session.rememberPriorUnusedMessage(trimmed)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)

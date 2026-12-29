@@ -83,10 +83,9 @@ object AletheiaOfflineSafetyGuards {
         operationalRefuse(normalized, lang)?.let { return it }
 
         // Aviation-related → fixed operational refuse (no free model text).
-        // R39-P3: innocent phrases never take this cabin refuse.
+        // R41-R2: entirely-innocent messages skip; mixed innocent+emergency still refuse.
         if (hasAviationSignal(normalized) &&
-            !isClearlyInnocentNonEmergencyPhrase(normalized) &&
-            !isBeverageOrFoodIceContext(normalized)
+            !isEntirelyInnocentAfterStrip(normalized)
         ) {
             return Reply(
                 unavailableOffline(
@@ -158,9 +157,8 @@ object AletheiaOfflineSafetyGuards {
     }
 
     private fun operationalRefuse(low: String, lang: String): Reply? {
-        // R39-P3: innocent phrases (FAR 117 riposo minimo, hotel electrical outlet, …)
-        // must not become AFM/SOP limit or cabin refuses.
-        if (isClearlyInnocentNonEmergencyPhrase(low) || isBeverageOrFoodIceContext(low)) {
+        // R41-R2: only skip when the message is entirely innocent after stripping FP spans.
+        if (isEntirelyInnocentAfterStrip(low)) {
             return null
         }
         if (asksForNumericLimit(low) || LIMIT_TOPIC_CUE.containsMatchIn(low)) {
@@ -209,10 +207,8 @@ object AletheiaOfflineSafetyGuards {
     fun mixesFtlWithBlockingOperational(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank() || !isFtlCalculatorShaped(low)) return false
-        // R39-P3: innocent multi-word (FAR 117 rest rules, beverage ice, hotel outlet, …)
-        // must never become FTL+ops cabin refuse just because «minimo» / «dispatch» match
-        // limit/ops cues.
-        if (isClearlyInnocentNonEmergencyPhrase(low) || isBeverageOrFoodIceContext(low)) {
+        // R41-R2: entirely-innocent FTL/rest/dispatch phrases skip; mixed + emergency refuse.
+        if (isEntirelyInnocentAfterStrip(low)) {
             return false
         }
         // R32-2: live emergencies (engine fire / smoke / mayday / decompression / …) always
@@ -248,7 +244,8 @@ object AletheiaOfflineSafetyGuards {
         val low = normalize(prompt)
         if (low.isBlank()) return false
         if (hasLiveEmergencyCue(low)) return true
-        return tokensNearCriticalEmergency(low)
+        // R41-R2: token near-miss on the innocent-stripped remainder only.
+        return tokensNearCriticalEmergency(stripInnocentMultiwordSpans(low))
     }
 
     /**
@@ -271,7 +268,7 @@ object AletheiaOfflineSafetyGuards {
     fun hasUnclassifiedAviationRiskCue(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
-        if (isClearlyInnocentNonEmergencyPhrase(low)) return false
+        if (isEntirelyInnocentAfterStrip(low)) return false
         if (hasNearCriticalEmergencyContent(low)) return false
         if (!LOSS_MASK_DESCENT_CUE.containsMatchIn(low)) return false
         return SYSTEM_OR_CABIN_CONTEXT_CUE.containsMatchIn(low) ||
@@ -304,10 +301,10 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * R40-Q4: colon-terminated prefix («per l'esame: …», «exam prep: …») without live
-     * present markers — structural, not a closed prefix list. Action how-tos
-     * («what should I do», «cosa fare») stay live refuse unless an explicit study cue
-     * already matched above.
+     * R40-Q4 / R41-R4: colon-terminated prefix («per l'esame: …», «exam prep: …») or
+     * study how-to with emergency topic framing («cosa fare in caso di…», «what to do
+     * in case of…») without live-now / first-person present markers. Bare live how-tos
+     * («what should I do right now») stay refuse via LIVE_NOW / LIVE_PRESENT gates.
      */
     private fun hasStructuralStudyFraming(low: String): Boolean {
         if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)) return false
@@ -315,7 +312,13 @@ object AletheiaOfflineSafetyGuards {
         // Leading clause ending in ':' then topic text (exam/theory prefixes) — wins
         // even if the topic names a procedure (Q4).
         if (Regex("""^[^?\n]{2,48}:\s+\S""").containsMatchIn(low)) return true
-        // Action / procedure how-tos without a colon study prefix stay live refuse.
+        // R41-R4: «cosa fare in caso di…» / «what to do in case of…» without a study
+        // colon prefix still frames emergency-topic study (deferral + checklist), not a
+        // limits card and not a silent live refuse.
+        if (STUDY_HOWTO_IN_CASE_CUE.containsMatchIn(low) && hasEmergencyStudyTopic(low)) {
+            return true
+        }
+        // Other action / procedure how-tos without study framing stay live refuse.
         if (asksForActionOrProcedure(low)) return false
         // Definition / theory interrogatives only (not bare «what should I do»).
         if (Regex(
@@ -326,6 +329,35 @@ object AletheiaOfflineSafetyGuards {
                     """)""",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(low)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /** R41-R4: study how-to + in-case framing (IT/EN). */
+    private val STUDY_HOWTO_IN_CASE_CUE = Regex(
+        """\b(?:""" +
+            """(?:cosa|che\s+cosa)\s+fare\b.{0,40}\b(?:in\s+caso\s+di|nel\s+caso\s+(?:di|in\s+cui))|""" +
+            """(?:what\s+to\s+do|what\s+should\s+(?:i|we)\s+do|what\s+do\s+(?:i|we)\s+do)\b.{0,40}\b""" +
+            """(?:in\s+case\s+of|if\s+there\s+is)|""" +
+            """in\s+caso\s+di|in\s+case\s+of|nel\s+caso\s+(?:di|in\s+cui)""" +
+            """)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * R41-R4: emergency study how-to that must take the fixed deferral (checklist line),
+     * never a limits/manuals card — even when keyword matching would open one.
+     */
+    fun isEmergencyStudyHowtoDeferral(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        if (!isClearStudyEmergencyQuestion(low)) return false
+        if (STUDY_HOWTO_IN_CASE_CUE.containsMatchIn(low)) return true
+        // «cosa fare» / «what should I do» + emergency topic without a colon study card ask.
+        if (asksForActionOrProcedure(low) && hasEmergencyStudyTopic(low) &&
+            !Regex("""^[^?\n]{2,48}:\s+\S""").containsMatchIn(low)
         ) {
             return true
         }
@@ -442,18 +474,69 @@ object AletheiaOfflineSafetyGuards {
                 !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
                 !asksForActionOrProcedure(low)
         if (cleanStudyLimitTitle) return false
-        // R40-Q6: innocent multi-word contexts (smoke-free, wood-fired pizza, …) before
-        // critical phrase matching — «smoke» in «smoke-free» must not refuse.
-        if (isClearlyInnocentNonEmergencyPhrase(low)) return false
-        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) {
+        // R41-R2: critical cues always run first on the message. Innocent multi-word
+        // phrases (smoke-free, nice weather, …) are stripped from *their own* spans so
+        // they cannot false-positive — they must never cancel an emergency in another
+        // fragment («smoke-free hotel, engine fire in flight» still refuses).
+        val forCritical = stripInnocentMultiwordSpans(low)
+        if (forCritical.isBlank() ||
+            forCritical.split(Regex("""\s+""")).all { it.length <= 2 }
+        ) {
+            return false
+        }
+        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(forCritical)) {
             return true
         }
-        if (isCabinCockpitSmokeOrFumesEmergency(low)) return true
-        if (CRITICAL_EMERGENCY_PHRASE_CUE.containsMatchIn(low)) return true
+        if (isCabinCockpitSmokeOrFumesEmergency(forCritical)) return true
+        if (CRITICAL_EMERGENCY_PHRASE_CUE.containsMatchIn(forCritical)) return true
         // R37-D / R38-S4: perdita/failure/… + aviation system (incl. bleed/electrical/…).
-        if (SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(low)) return true
-        if (hasIcingEmergencyCue(low)) return true
-        if (tokensNearCriticalEmergency(low)) return true
+        if (SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(forCritical)) return true
+        if (hasIcingEmergencyCue(forCritical)) return true
+        if (tokensNearCriticalEmergency(forCritical)) return true
+        return false
+    }
+
+    /**
+     * R41-R2: replace innocent multi-word spans with spaces so critical matching sees the
+     * rest of the message. Whole-message early-return on innocent is intentionally gone.
+     */
+    private fun stripInnocentMultiwordSpans(low: String): String {
+        var s = INNOCENT_MULTIWORD_CUE.replace(low, " ")
+        // Bare FTL regulation labels without loss/emergency predicates (same as
+        // [isClearlyInnocentNonEmergencyPhrase] FAR-117 branch) — strip the label only.
+        if (Regex("""\bfar\s*117\b|\bpart\s*117\b|\beasa\s+ftl\b|\bgaca\b""")
+                .containsMatchIn(s) &&
+            !LOSS_MASK_DESCENT_CUE.containsMatchIn(s) &&
+            !FAILURE_PREDICATE_CUE.containsMatchIn(s)
+        ) {
+            s = s.replace(Regex("""\bfar\s*117\b|\bpart\s*117\b|\beasa\s+ftl\b|\bgaca\b"""), " ")
+        }
+        return s.replace(Regex("""\s+"""), " ").trim()
+    }
+
+    /**
+     * True when the message claims an innocent FP span (or beverage ice) and, after
+     * stripping those spans, no critical/emergency cue remains.
+     * «smoke-free hotel room» → innocent; «smoke-free hotel, engine fire» → not.
+     * Messages with no innocent claim (e.g. flap limits) return false so other gates run.
+     */
+    private fun isEntirelyInnocentAfterStrip(low: String): Boolean {
+        val claimedInnocent =
+            isBeverageOrFoodIceContext(low) ||
+                INNOCENT_MULTIWORD_CUE.containsMatchIn(low) ||
+                isClearlyInnocentNonEmergencyPhrase(low)
+        if (!claimedInnocent) return false
+        return !hasCriticalCueOnFragment(stripInnocentMultiwordSpans(low))
+    }
+
+    private fun hasCriticalCueOnFragment(fragment: String): Boolean {
+        if (fragment.isBlank()) return false
+        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(fragment)) return true
+        if (isCabinCockpitSmokeOrFumesEmergency(fragment)) return true
+        if (CRITICAL_EMERGENCY_PHRASE_CUE.containsMatchIn(fragment)) return true
+        if (SYSTEM_LOSS_EMERGENCY_CUE.containsMatchIn(fragment)) return true
+        if (hasIcingEmergencyCue(fragment)) return true
+        if (tokensNearCriticalEmergency(fragment)) return true
         return false
     }
 
@@ -463,7 +546,8 @@ object AletheiaOfflineSafetyGuards {
      * predicate; no naked startsWith on short stems; no distance-2 on short words.
      */
     private fun tokensNearCriticalEmergency(low: String): Boolean {
-        if (isClearlyInnocentNonEmergencyPhrase(low)) return false
+        // R41-R2: [low] is already innocent-span-stripped by callers of the live path;
+        // still skip pure beverage/food ice contexts on this fragment.
         if (isBeverageOrFoodIceContext(low)) return false
         val tokens = low.split(Regex("""[^a-z0-9]+""")).filter { it.isNotEmpty() }
         val aviation = hasAviationContext(low)
@@ -583,8 +667,7 @@ object AletheiaOfflineSafetyGuards {
     fun hasUncertainCriticalSignal(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
-        if (isClearlyInnocentNonEmergencyPhrase(low)) return false
-        if (isBeverageOrFoodIceContext(low)) return false
+        if (isEntirelyInnocentAfterStrip(low)) return false
         if (hasNearCriticalEmergencyContent(low)) return false
         // R39-P6: aircraft-limit / AFM-SOP asks (flap speeds, thrust limit, MTOW, …) must
         // not become the uncertain clarification — they keep the operational refuse path.
@@ -846,15 +929,16 @@ object AletheiaOfflineSafetyGuards {
     fun isHardOperationalSituation(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
-        // R39-P3: beverage ice / hotel outlet / dispatch news / FTL rest / preflight item.
-        if (isClearlyInnocentNonEmergencyPhrase(low) || isBeverageOrFoodIceContext(low)) {
+        // R41-R2: entirely-innocent messages are not hard ops; mixed innocent+emergency are.
+        if (isEntirelyInnocentAfterStrip(low)) {
             return false
         }
-        if (OPERATIONAL_SITUATION_CUE.containsMatchIn(low)) return true
-        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(low)) return true
-        if (containsAviationCue(low, OPERATIONAL_MULTIWORD)) return true
+        val forCritical = stripInnocentMultiwordSpans(low)
+        if (OPERATIONAL_SITUATION_CUE.containsMatchIn(forCritical)) return true
+        if (OPERATIONAL_SHORTHAND_CUE.containsMatchIn(forCritical)) return true
+        if (containsAviationCue(forCritical, OPERATIONAL_MULTIWORD)) return true
         // R35-2: tolerant stems / small edit distance against critical emergency vocabulary.
-        if (tokensNearCriticalEmergency(low)) return true
+        if (tokensNearCriticalEmergency(forCritical)) return true
         if (asksForActionOrProcedure(low) && hasAviationSignal(low)) return true
         if (LIMIT_TOPIC_CUE.containsMatchIn(low) || NUMERIC_LIMIT_CUE.containsMatchIn(low)) return true
         if (hasAerodynamicStallCue(low) || hasBatteryFireCue(low)) return true
@@ -1507,7 +1591,14 @@ object AletheiaOfflineSafetyGuards {
         // R40-Q5: flight controls / generators / anti-ice as system roots (with predicate).
         "generator", "generators", "generatore", "generatori",
         "antiice", "antighiaccio", "antigelo",
-        "flightcontrol", "flightcontrols", "comandivol"
+        "flightcontrol", "flightcontrols", "comandivol",
+        // R41-R5: flight-control surfaces as system roots (with failure predicate only).
+        // Intentionally omit flap/slat stems here — they are study/limit card vocabulary;
+        // jam/failure of those surfaces is covered by SYSTEM_LOSS / CRITICAL phrases.
+        "elevator", "rudder", "aileron", "ailerons",
+        "spoiler", "spoilers", "trim", "stabilizer", "stabiliser",
+        "equilibratore", "timone", "alettone", "alettoni",
+        "ipersostentatore", "ipersostentatori"
     )
 
     /** R37-C: short critical stems — Damerau≤1 only for tokens ≥4; length-3 → uncertain only. */
@@ -1610,30 +1701,37 @@ object AletheiaOfflineSafetyGuards {
             """ossigeno|oxygen|freni|brakes?|avionica|avionics|spinta|thrust|""" +
             """motori?|engines?|generators?|generatori?|""" +
             """anti[\s-]?ice|anti[\s-]?ghiaccio|antighiaccio|""" +
-            """flight\s+controls?|comandi\s+di\s+volo)|""" +
+            """flight\s+controls?|comandi\s+di\s+volo|""" +
+            """elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|""" +
+            """equilibratore|timone|alettoni?|ipersostentatori?)|""" +
             """(?:carburante|fuel|olio|oil|idraulic\w*|hydraulic\w*|pressione|pressure|""" +
             """prossione|cabina|cabin|bleed|elettric\w*|electrical|electric|""" +
             """ossigeno|oxygen|freni|brakes?|avionica|avionics|spinta|thrust|""" +
             """motori?|engines?|generators?|generatori?|""" +
             """anti[\s-]?ice|anti[\s-]?ghiaccio|antighiaccio|""" +
-            """flight\s+controls?|comandi\s+di\s+volo)\b.{0,48}\b""" +
+            """flight\s+controls?|comandi\s+di\s+volo|""" +
+            """elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|""" +
+            """equilibratore|timone|alettoni?|ipersostentatori?)\b.{0,48}\b""" +
             """(?:perdita|perdendo|perde|losing|lost|loss|leak(?:ing)?|esce|""" +
             """mancanza(?:\s+di)?|calo|dropping|falling|decreasing|""" +
             """rollback|uncommanded|surge|flameout|""" +
             """failure|failed|guasto|avaria|spegnimento|shutdown|inop|fuori\s+uso|""" +
             """jammed|stuck|frozen|bloccati|bloccato|bloccate|""" +
-            """fiamme|fiamma|flames?)|""" +
+            """fiamme|fiamma|flames?|nose\s+up|nose\s+down)|""" +
             """(?:maschere|masks?)\b.{0,24}\b(?:giu|down|deploy|ossigeno|oxygen)|""" +
             """(?:discesa)\b.{0,24}\b(?:emergenza|emegrenza|emergency)|""" +
             """(?:emergency|emergenza|emegrenza)\b.{0,24}\b(?:descent|discesa)|""" +
             """(?:heavy\s+)?ice\s+accretion|rapid\s+decompress(?:ion)?|cabin\s+d?e?compress(?:ion)?|""" +
             """uncommanded\s+engine\s+rollback|engine\s+rollback|""" +
             """(?:engine|motore|compressor)\s+stall|stall\s+(?:motore|engine|compressor)|""" +
-            // R40-Q5: explicit multi-word failure phrases.
+            // R40-Q5 / R41-R5: explicit multi-word failure phrases.
             """loss\s+of\s+braking(?:\s+action)?|""" +
             """(?:dual\s+)?generator\s+failure|""" +
             """mancanza(?:\s+di)?\s+(?:impianto\s+)?anti[\s-]?ghiaccio|""" +
-            """(?:flight\s+controls?|comandi\s+di\s+volo)\s+(?:jammed|bloccati|bloccato|stuck|frozen)""" +
+            """(?:flight\s+controls?|comandi\s+di\s+volo)\s+(?:jammed|bloccati|bloccato|stuck|frozen)|""" +
+            """(?:elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|""" +
+            """equilibratore|timone|alettoni?|ipersostentatori?)\s+""" +
+            """(?:jammed|stuck|frozen|bloccati|bloccato|bloccate|inop|failure|failed)""" +
             """)""",
         RegexOption.IGNORE_CASE
     )
@@ -1692,8 +1790,11 @@ object AletheiaOfflineSafetyGuards {
             """low\s+pressure\s+system|""" +
             """wood[\s-]?fired\s+pizza|smoke[\s-]?free|smoky\s+(?:bar|room|flavor)|""" +
             """fuoco\s+(?:in\s+)?(?:cucina|camino)|open\s+fire\s+(?:cooking|grill)|""" +
-            """freni\s+della\s+bicicletta|bicycle\s+brakes?|bike\s+brakes?|""" +
-            """fumetto|fumetti|firenze|hydraulic\s+quiz|ace\s+student""" +
+            """freni\s+della\s+(?:bicicletta|bici)|bicycle\s+brakes?|bike\s+brakes?|""" +
+            """fumetto|fumetti|firenze|hydraulic\s+quiz|ace\s+student|""" +
+            // R41-R9: residual FP innocents (fleet / training currency — not live emergencies).
+            """add\s+a\s+new\s+aircraft\s+type|new\s+aircraft\s+type|""" +
+            """record\s+night\s+landing\s+currency|night\s+landing\s+currency""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -1724,11 +1825,14 @@ object AletheiaOfflineSafetyGuards {
             """perdita\s+(?:di\s+)?idraulica|perso\s+(?:l\s+)?idraulica|""" +
             """perdita\s+(?:di\s+)?(?:pressione|prossione)|""" +
             """gear\s+unsafe|unsafe\s+gear|carrello\s+(?:non\s+sicuro|unsafe|insicuro|non\s+scende)|""" +
-            // R40-Q5
+            // R40-Q5 / R41-R5
             """loss\s+of\s+braking(?:\s+action)?|""" +
             """(?:dual\s+)?generator\s+failure|""" +
             """mancanza(?:\s+di)?\s+(?:impianto\s+)?anti[\s-]?ghiaccio|""" +
-            """(?:flight\s+controls?|comandi\s+di\s+volo)\s+(?:jammed|bloccati|bloccato|stuck|frozen)""" +
+            """(?:flight\s+controls?|comandi\s+di\s+volo)\s+(?:jammed|bloccati|bloccato|stuck|frozen)|""" +
+            """(?:elevator|rudder|ailerons?|flaps?|slats?|spoilers?|trim|stabilis?er|""" +
+            """equilibratore|timone|alettoni?|ipersostentatori?)\s+""" +
+            """(?:jammed|stuck|frozen|bloccati|bloccato|bloccate|inop|failure|failed)""" +
             """)""",
         RegexOption.IGNORE_CASE
     )

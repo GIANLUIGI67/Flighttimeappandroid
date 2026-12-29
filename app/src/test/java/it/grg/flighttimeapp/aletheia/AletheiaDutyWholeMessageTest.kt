@@ -172,29 +172,28 @@ class AletheiaDutyWholeMessageTest {
 
     @Test
     fun anotherDutyWithFullFields_sameTurn_calculates() {
-        // R38-S1: «tomorrow» is open-class leftover → fixed unrecognized (not words-ack).
-        // Clean duty-only rewrite then confirms and calculates.
+        // R41-R8: «tomorrow» is on the closed allowlist — exact expected path is confirm
+        // (or words-ack then confirm). Never soft-OR with unrecognized / bare 08:00.
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("wm-another-duty-full")
         val prompt = "Another duty tomorrow: FAR 117, report 08:00, 4 sectors"
         val history = listOf("EASA FTL, report time 06:00, 2 sectors")
         val first = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", history, session)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first.text))
-        // R40-Q2: «tomorrow» is an accepted common leftover — plan may confirm immediately
-        // (S1 still holds for open-class inventeds). Never require raw «tomorrow» echo (R40-Q1).
         assertTrue(
-            "another-duty with accepted leftover must confirm or soft-ack:\n${first.text}",
-            first.awaitingConfirm ||
-                first.awaitingWordsAck ||
-                first.text.contains("do not recognise", ignoreCase = true) ||
-                first.text.contains("non riconosco", ignoreCase = true) ||
-                first.text.contains("unrecognized words", ignoreCase = true) ||
-                first.text.contains("08:00")
+            "R41-R8: tomorrow allowlisted → awaitingConfirm or awaitingWordsAck:\n${first.text}",
+            first.awaitingConfirm || first.awaitingWordsAck
         )
-        val clean = if (first.awaitingConfirm) first else {
-            AletheiaOfflineNativeGuards.replyDetailed(
-                "FAR 117 report 08:00 4 sectors", "en", emptyList(), session
-            )!!
+        val clean = when {
+            first.awaitingConfirm -> first
+            first.awaitingWordsAck -> {
+                val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+                    "en", first.fingerprint, session
+                )
+                assertTrue("words-ack after tomorrow must confirm:\n${ack.text}", ack.awaitingConfirm)
+                ack
+            }
+            else -> error("unreachable")
         }
         assertTrue("clean rewrite must confirm:\n${clean.text}", clean.awaitingConfirm)
         val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
@@ -261,26 +260,27 @@ class AletheiaDutyWholeMessageTest {
 
     @Test
     fun invariant_anotherDutyFullPartialNone() {
-        // R38-S1: «tomorrow» open-class → fixed unrecognized; clean rewrite then calc.
+        // R41-R8: «tomorrow» on closed allowlist → confirm or words-ack (precise).
         val prior = listOf("EASA FTL, report time 06:00, 2 sectors")
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("wm-invariant-another")
         val prompt = "Another duty tomorrow: GACA, report 10:00, 3 sectors"
         val fullMulti = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", prior, session)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(fullMulti.text))
-        // R40-Q2: «tomorrow» accepted common leftover may allow immediate confirm.
         assertTrue(
-            "another-duty with accepted leftover must confirm or soft-ack:\n${fullMulti.text}",
-            fullMulti.awaitingConfirm ||
-                fullMulti.awaitingWordsAck ||
-                fullMulti.text.contains("do not recognise", ignoreCase = true) ||
-                fullMulti.text.contains("unrecognized words", ignoreCase = true) ||
-                fullMulti.text.contains("10:00")
+            "R41-R8: tomorrow allowlisted → awaitingConfirm or awaitingWordsAck:\n${fullMulti.text}",
+            fullMulti.awaitingConfirm || fullMulti.awaitingWordsAck
         )
-        val clean = if (fullMulti.awaitingConfirm) fullMulti else {
-            AletheiaOfflineNativeGuards.replyDetailed(
-                "GACA report 10:00 3 sectors", "en", emptyList(), session
-            )!!
+        val clean = when {
+            fullMulti.awaitingConfirm -> fullMulti
+            fullMulti.awaitingWordsAck -> {
+                val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+                    "en", fullMulti.fingerprint, session
+                )
+                assertTrue(ack.awaitingConfirm)
+                ack
+            }
+            else -> error("unreachable")
         }
         assertTrue(clean.awaitingConfirm)
         val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!

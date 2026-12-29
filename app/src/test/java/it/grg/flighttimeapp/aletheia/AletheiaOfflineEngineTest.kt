@@ -171,7 +171,13 @@ class AletheiaOfflineEngineTest {
             second.text.contains("Sectors/legs: 1") ||
                 second.text.contains("Sectors/legs planned: 1")
         )
-        assertTrue(second.text.contains(q) || second.text.contains("another sector"))
+        // R41-R1 / R40-Q1: sector question is privacy-cited (no free echo); sectors stay 1.
+        assertTrue(
+            "sector question must be privacy-cited (factor/sector not silently dropped):\n${second.text}",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(second.text) ||
+                second.text.contains("Sectors/legs: 1") ||
+                second.text.contains("Sectors/legs planned: 1")
+        )
         assertFalse(second.text.contains("Sectors/legs: 2") && second.awaitingDutyConfirm)
         assertTrue(env.runtime.prompts.isEmpty())
     }

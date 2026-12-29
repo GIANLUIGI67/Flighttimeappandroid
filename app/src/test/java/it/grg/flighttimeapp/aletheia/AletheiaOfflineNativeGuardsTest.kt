@@ -100,7 +100,11 @@ class AletheiaOfflineNativeGuardsTest {
         val second = dutyReply(q, "en", prior)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(second))
         assertTrue(second.contains("16:40") || second.contains("Sectors/legs: 1"))
-        assertTrue(second.contains(q) || second.contains("another sector"))
+        // R41-R1 / R40-Q1: no free echo of the question — privacy cite + sectors unchanged.
+        assertTrue(
+            "sector question must be privacy-cited:\n$second",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(second)
+        )
         assertFalse(second.contains("Sectors/legs planned: 2"))
         assertFalse(second.contains("Sectors/legs: 2") && second.contains("confirm", ignoreCase = true))
     }
@@ -203,7 +207,11 @@ class AletheiaOfflineNativeGuardsTest {
         assertTrue(
             first.contains("Sectors/legs: 2") || first.contains("Sectors/legs planned: 2")
         )
-        assertTrue(first.contains(firstAsk) || first.contains("another sector"))
+        // R41-R1: privacy cite — sectors stay 2 (question not silently ignored).
+        assertTrue(
+            "first sector question must be privacy-cited:\n$first",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(first)
+        )
         assertFalse(first.contains("Sectors/legs planned: 3"))
         val secondAsk = "can I do another sector?"
         val second = dutyReply(
@@ -211,7 +219,10 @@ class AletheiaOfflineNativeGuardsTest {
             "en",
             listOf(historyRoot, firstAsk)
         )!!
-        assertTrue(second.contains(secondAsk) || second.contains("another sector"))
+        assertTrue(
+            "second sector question must be privacy-cited:\n$second",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(second)
+        )
         assertTrue(
             second.contains("Sectors/legs: 2") || second.contains("Sectors/legs planned: 2")
         )
@@ -262,7 +273,11 @@ class AletheiaOfflineNativeGuardsTest {
         assertTrue(
             a.contains("Sectors/legs: 2") || a.contains("Sectors/legs planned: 2")
         )
-        assertTrue(a.contains(q) || a.contains("another sector"))
+        // R41-R1: privacy cite — latest plan sectors stay 2.
+        assertTrue(
+            "sector question must be privacy-cited:\n$a",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(a)
+        )
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a))
         assertFalse(a.contains("Sectors/legs planned: 3"))
     }
@@ -348,7 +363,10 @@ class AletheiaOfflineNativeGuardsTest {
         val root = "Gaca, report time 16:40 local, total 2 sectors"
         val firstAsk = "What if I add another sector?"
         val first = dutyReply(firstAsk, "en", listOf(root))!!
-        assertTrue(first.contains(firstAsk) || first.contains("another sector"))
+        assertTrue(
+            "cumulative first ask privacy-cited:\n$first",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(first)
+        )
         assertFalse(first.contains("Sectors/legs planned: 3"))
         val secondAsk = "And after that, can I do another sector?"
         val second = dutyReply(
@@ -356,7 +374,10 @@ class AletheiaOfflineNativeGuardsTest {
             "en",
             listOf(root, firstAsk)
         )!!
-        assertTrue(second.contains(secondAsk) || second.contains("another sector"))
+        assertTrue(
+            "cumulative second ask privacy-cited:\n$second",
+            AletheiaR40PrivacyAsserts.citesBlockedContent(second)
+        )
         assertFalse(second.contains("Sectors/legs planned: 4"))
     }
 

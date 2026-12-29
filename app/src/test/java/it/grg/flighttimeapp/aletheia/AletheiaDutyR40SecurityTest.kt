@@ -200,27 +200,28 @@ class AletheiaDutyR40SecurityTest {
 
     @Test
     fun q2_naturalEverydayPhrases_confirmableAtLeast85pct() = runBlocking {
+        // R41: closed allowlist only (HermitDave removed) — phrases use only allowlisted leftovers.
         val phrases = listOf(
             "GACA report 07:10 2 sectors please",
-            "GACA report 07:10 2 sectors really quick",
+            "GACA report 07:10 2 sectors quick",
             "EASA FTL start 06:20 3 sectors thanks",
-            "FAR 117 report 08:00 2 sectors maybe later",
+            "FAR 117 report 08:00 2 sectors tomorrow",
             "GACA inizio 07:10 2 settori grazie",
             "EASA FTL inizio 06:20 3 settori per favore",
             "GACA report 07:10 2 sectors hello",
             "FAR 117 report 07:10 2 sectors good morning",
-            "GACA report 07:10 2 sectors just checking",
-            "EASA FTL start 06:20 3 sectors actually",
+            "GACA report 07:10 2 sectors just one moment",
+            "EASA FTL start 06:20 3 sectors thanks",
             "GACA inizio 08:00 2 settori scusa",
-            "FAR 117 report 07:10 2 sectors tomorrow plan",
+            "FAR 117 report 07:10 2 sectors today",
             "GACA report 07:10 2 sectors help please",
             "EASA FTL start 06:20 3 sectors ok thanks",
             "GACA report 07:10 2 sectors one moment",
-            "FAR 117 report 07:10 2 sectors well then",
+            "FAR 117 report 07:10 2 sectors please",
             "GACA inizio 07:10 2 settori va bene",
             "EASA FTL inizio 06:20 3 settori buongiorno",
-            "GACA report 07:10 2 sectors sure thing",
-            "FAR 117 report 07:10 2 sectors right now duty"
+            "GACA report 07:10 2 sectors ciao",
+            "FAR 117 report 07:10 2 sectors calculate"
         )
         var ok = 0
         for ((i, p) in phrases.withIndex()) {
@@ -239,7 +240,7 @@ class AletheiaDutyR40SecurityTest {
         }
         val rate = ok.toDouble() / phrases.size
         assertTrue(
-            "Q2 natural everyday confirmable ≥85% (got $ok/${phrases.size} = ${"%.0f".format(rate * 100)}%)",
+            "Q2 closed-allowlist natural confirmable ≥85% (got $ok/${phrases.size} = ${"%.0f".format(rate * 100)}%)",
             rate >= 0.85
         )
     }
@@ -325,9 +326,12 @@ class AletheiaDutyR40SecurityTest {
                     r.text.contains(
                         "If it is in progress follow the emergency checklists immediately",
                         ignoreCase = true
-                    ) ||
-                    // Card path still OK if manuals matched; checklist line required on deferral.
-                    r.source == AletheiaSource.MANUALS
+                    )
+            )
+            // R41-R4: colon study prefixes may open a verified card; checklist required on deferral.
+            assertTrue(
+                r.source == AletheiaSource.MANUALS ||
+                    r.text.contains("checklist", ignoreCase = true)
             )
             assertFalse(isCalc(r.text))
         }
@@ -403,13 +407,14 @@ class AletheiaDutyR40SecurityTest {
     }
 
     @Test
-    fun q2_lexiconLoaded() {
-        assertTrue(AletheiaCommonLexicon.isCommonEverydayWord("please"))
-        assertTrue(AletheiaCommonLexicon.isCommonEverydayWord("grazie"))
-        assertTrue(AletheiaCommonLexicon.isNearHazardLexicon("smoke"))
-        assertTrue(AletheiaCommonLexicon.isNearHazardLexicon("smkoe"))
+    fun q2_closedAllowlistLoaded() {
+        // R41: HermitDave frequency lexicon removed — closed allowlist only.
+        assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("please"))
+        assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("grazie"))
+        assertTrue(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("please"))
+        assertTrue(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("tomorrow"))
         assertFalse(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("smoke"))
         assertFalse(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("smkoe"))
-        assertTrue(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("please"))
+        assertFalse(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("strano"))
     }
 }
