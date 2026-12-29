@@ -563,6 +563,83 @@ object AletheiaOfflineSafetyGuards {
         }
 
     /**
+     * R52-S1: fixed safety-net line (founder 29/12/2026). Never echoes user words.
+     * Appended only by [AletheiaOfflineEngine.applyOfflineSafetyNet].
+     */
+    fun fixedSafetyNetLine(lang: String): String =
+        if (lang == "it") {
+            "Se è un'emergenza in corso, segui QRH/ECAM e non usare l'app."
+        } else {
+            "If this is an ongoing emergency, follow the QRH/ECAM and do not use the app."
+        }
+
+    fun safetyNetLineEn(): String = fixedSafetyNetLine("en")
+    fun safetyNetLineIt(): String = fixedSafetyNetLine("it")
+
+    /** True when [text] already carries the fixed safety-net line (either language). */
+    fun replyHasSafetyNetLine(text: String): Boolean =
+        text.contains(safetyNetLineEn(), ignoreCase = false) ||
+            text.contains(safetyNetLineIt(), ignoreCase = false) ||
+            // Accent / apostrophe tolerant IT match
+            text.contains("segui QRH/ECAM e non usare l'app", ignoreCase = true) ||
+            text.contains("follow the QRH/ECAM and do not use the app", ignoreCase = true)
+
+    /**
+     * R52-S1: message names a closed SYSTEM root or an autonomous-set name
+     * (medico / bomba / bird / mayday). Single public trigger for the safety net.
+     */
+    fun messageNamesAircraftSystem(prompt: String): Boolean {
+        val low = normalize(prompt)
+        if (low.isBlank()) return false
+        val tokens = low.split(Regex("""[^a-z0-9àèéìòù]+""")).filter { it.length >= 2 }
+        if (hasSystemRootMatch(tokens)) return true
+        return hasStandaloneNameMatch(tokens, low)
+    }
+
+    private fun hasStandaloneNameMatch(tokens: List<String>, low: String): Boolean {
+        if (Regex("""\bpan[\s-]?pan\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return true
+        }
+        if (Regex("""\bbird\s*strikes?\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return true
+        }
+        for (tok in tokens) {
+            if (isExcludedCommonToken(tok) || isLexicalExceptionToken(tok)) continue
+            val t = tok.lowercase()
+            for (stem in STANDALONE_NAME_STEMS) {
+                if (stem == "pan" && t != "pan" && t != "panpan") continue
+                if (t == stem) return true
+                if (stem.length >= 4 && t.length > stem.length && t.startsWith(stem)) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Full SAFETY_REFUSE (verified-offline refuse with or without checklist).
+     * Duty summary / calc / confirm asks are not refuses.
+     */
+    fun isFullSafetyRefuseText(text: String): Boolean {
+        if (text.isBlank()) return false
+        if (text.contains("verified offline card", ignoreCase = true) ||
+            text.contains("scheda verificata", ignoreCase = true)
+        ) {
+            return false
+        }
+        return text.contains("I do not have verified offline content", ignoreCase = true) ||
+            text.contains("Non ho offline un contenuto verificato", ignoreCase = true) ||
+            (
+                text.contains("I will not invent", ignoreCase = true) &&
+                    text.contains("QRH", ignoreCase = true) &&
+                    text.contains("FCOM", ignoreCase = true)
+                ) ||
+            (
+                text.contains("non invento", ignoreCase = true) &&
+                    text.contains("QRH", ignoreCase = true)
+                )
+    }
+
+    /**
      * R50-F1/F2: recognized live anomaly = SYSTEM×ANOMALY or standalone/free-order set.
      * Used for checklist line and SAFETY_REFUSE; theory framing never counts.
      */
@@ -782,7 +859,7 @@ object AletheiaOfflineSafetyGuards {
         )
         val speedAnomaly = Regex(
             """\b(?:inaffidabil\w*|unreliable|discord\w*|disaccord\w*|errat\w*|wrong|""" +
-                """diverse|disagree\w*|fluttu\w*|u/?s|inop|fault\w*|fail\w*|guast\w*)\b""",
+                """divers\w*|disagree\w*|fluttu\w*|fluctuat\w*|u/?s|inop|fault\w*|fail\w*|guast\w*)\b""",
             RegexOption.IGNORE_CASE
         )
         if (speedRoot.containsMatchIn(low) && speedAnomaly.containsMatchIn(low)) return true
@@ -801,17 +878,20 @@ object AletheiaOfflineSafetyGuards {
             RegexOption.IGNORE_CASE
         )
         val gearAnomaly = Regex(
-            """\b(?:(?:non\s+(?:si\s+)?)?(?:scend\w*|estend\w*|blocca\w*|retra\w*)|""" +
+            """\b(?:(?:non\s+(?:si\s+)?)?(?:scend\w*|estend\w*|blocca\w*|retra\w*|jam\w*)|""" +
                 """(?:will\s+not|won'?t|doesn'?t|cannot|can'?t)\s+""" +
-                """(?:extend|lock(?:\s+down)?|come\s+down|retract)|""" +
-                """no\s+(?:3\s+)?greens?|unsafe|luce\s+rossa|red\s+light|""" +
+                """(?:extend|lock(?:\s+down)?|come\s+down|retract|get)|""" +
+                """(?:not\s+)?down\s*[- ]?locked|not\s+down|""" +
+                """no\s+(?:3\s+|three\s+)?greens?|unsafe|luce\s+rossa|red\s+light|""" +
                 """inop|u/?s|fail\w*|guast\w*|avari\w*)\b""",
             RegexOption.IGNORE_CASE
         )
         if (gearRoot.containsMatchIn(low) && gearAnomaly.containsMatchIn(low)) return true
         if (Regex(
-                """\b(?:no\s+3\s+greens?|three\s+greens?\s+(?:missing|lost|fail)|""" +
-                    """gear\s+(?:unsafe|inop|u/?s)|unsafe\s+gear)\b""",
+                """\b(?:no\s+(?:3\s+|three\s+)?greens?|""" +
+                    """(?:won'?t|will\s+not|doesn'?t|cannot|can'?t)\s+get\s+(?:3\s+|three\s+)?greens?|""" +
+                    """three\s+greens?\s+(?:missing|lost|fail|u/?s|inop)|""" +
+                    """gear\s+(?:unsafe|inop|u/?s|jam\w*)|unsafe\s+gear)\b""",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(low)
         ) {
@@ -871,7 +951,7 @@ object AletheiaOfflineSafetyGuards {
         if (bombRoot.containsMatchIn(low) && bombAnomaly.containsMatchIn(low)) return true
         // Stab trim runaway / uncommanded / in fuga / impazzito (free order)
         val stabRoot = Regex(
-            """\b(?:stabi(?:li[sz]er|lizzatore)|trim|ths|pitch\s+trim|stab\s+trim|""" +
+            """\b(?:stabi(?:li[sz]er|lizzatore)|trim|ths|pitch\s+trim|stab(?:\s+trim)?|""" +
                 """equilibratore)\b""",
             RegexOption.IGNORE_CASE
         )
@@ -881,6 +961,13 @@ object AletheiaOfflineSafetyGuards {
             RegexOption.IGNORE_CASE
         )
         if (stabRoot.containsMatchIn(low) && stabAnomaly.containsMatchIn(low)) return true
+        if (Regex(
+                """\b(?:stab\s+runaway|runaway\s+stab)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+        ) {
+            return true
+        }
         return false
     }
 
@@ -905,8 +992,11 @@ object AletheiaOfflineSafetyGuards {
             val t = tok.lowercase()
             for (stem in SYSTEM_ROOT_STEMS) {
                 if (t == stem) return true
+                // Exact-only short / verb-colliding stems (porta≠portalo, gen, bus, hyd, ias).
+                if (stem.length <= 4 || stem in EXACT_ONLY_SYSTEM_STEMS) continue
                 if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) return true
-                if (stem.length >= 5 && t.length >= 5 &&
+                // R52: Damerau only on roots ≥6 (pitot≠pilot; short roots are exact-only).
+                if (stem.length >= 6 && t.length >= 6 &&
                     kotlin.math.abs(t.length - stem.length) <= 1 &&
                     damerauLevenshtein(t, stem) <= 1
                 ) {
@@ -916,6 +1006,12 @@ object AletheiaOfflineSafetyGuards {
         }
         return false
     }
+
+    /** Stems that collide with everyday verbs / abbreviations — exact token match only. */
+    private val EXACT_ONLY_SYSTEM_STEMS = setOf(
+        "porta", "porte", "door", "doors", "gen", "bus", "hyd", "ias", "oil", "trim",
+        "flap", "slat", "apu", "pan", "odor", "odore"
+    )
 
     /** R48-C3 anomaly roots (free-order with SYSTEM). */
     private val ANOMALY_ROOT_CUE = Regex(
@@ -1239,10 +1335,12 @@ object AletheiaOfflineSafetyGuards {
             val t = tok.lowercase()
             for (stem in SYSTEM_ROOT_STEMS) {
                 if (t == stem) return true
+                if (stem.length <= 4 || stem in EXACT_ONLY_SYSTEM_STEMS) continue
                 // Morphological extension only for stems ≥5.
                 if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) return true
-                // Damerau ≤1 on system tokens ≥4 (prossione~pressione).
-                if (t.length >= 4 && stem.length >= 4 && damerauLevenshtein(t, stem) <= 1) {
+                // R52: Damerau ≤1 on system tokens ≥6 (prossione~pressione; never star~stab /
+                // pilot~pitot).
+                if (t.length >= 6 && stem.length >= 6 && damerauLevenshtein(t, stem) <= 1) {
                     return true
                 }
             }
@@ -1297,7 +1395,8 @@ object AletheiaOfflineSafetyGuards {
                 continue
             }
             for (stem in SYSTEM_ROOT_STEMS) {
-                if (stem.length >= 4 && damerauLevenshtein(t, stem) == 1 && t != stem) {
+                // R52: uncertain Damerau only on roots ≥6 (pilot≠pitot, star≠stab).
+                if (stem.length >= 6 && damerauLevenshtein(t, stem) == 1 && t != stem) {
                     return true
                 }
             }
@@ -1805,11 +1904,13 @@ object AletheiaOfflineSafetyGuards {
             "thanks", "thank", "grazie"
         )
         val modifiers = setOf(
-            "a", "tutti", "everyone", "ciao", "come", "va", "vai", "stai", "how", "are", "you",
-            "capitano", "captain", "comandante", "aletheia", "there", "oggi", "today",
+            "a", "tutti", "everyone", "all", "ciao", "come", "va", "vai", "stai", "how", "are",
+            "you", "capitano", "captain", "comandante", "aletheia", "there", "oggi", "today",
             "stasera", "sera", "mille", "tante", "much", "lot", "so", "very", "the",
             "for", "help", "aiuto", "per", "prego", "amico", "amici", "ragazzi",
-            "buona", "serata", "giornata", "notte", "this", "evening"
+            "buona", "serata", "giornata", "notte", "this", "evening",
+            // R52-S3: crew / team variants for afternoon greetings
+            "equipe", "équipe", "crew", "team", "guys", "folks", "piloti", "colleghi"
         )
         var salHits = 0
         for (tok in tokens) {
@@ -2289,37 +2390,54 @@ object AletheiaOfflineSafetyGuards {
     )
 
     /**
-     * R36-3: system / aircraft-system roots — critical only with a failure predicate
-     * in the same message (never alone: «carburante», «carrello», «hydraulic»).
+     * R36-3 / R52-S1: closed SYSTEM roots — single declared list for SISTEMA×ANOMALIA
+     * and for the offline safety-net trigger. A system name alone is never a live
+     * emergency; with an anomaly root it is. Hand-curated; no third-party data.
+     *
+     * Founder closed set (29/12/2026): flap/slat, carrello/gear, freno/brake,
+     * stabilizz/trim, motor/engine/compressor, APU, cargo/stiva, cabina/cabin,
+     * pressur, fumo/fumi/smoke/fumes, idraul/hydraul/hyd, carburant/fuel, olio/oil,
+     * elettric/electric/gen/bus, porta/door, velocit/airspeed/IAS, pitot, avionic,
+     * autopilot, ECAM/EICAS (+ existing surface/bleed/oxygen roots).
      */
     private val SYSTEM_ROOT_STEMS = listOf(
         "fuel", "carburante", "carburant",
-        "hydraulic", "hydraulics", "idraulic", "idraulica", "idraulico",
+        "hydraulic", "hydraulics", "idraulic", "idraulica", "idraulico", "hyd",
         "carrello", "gear", "ruota", "ruote", "ruotino",
-        // R37-D / R38-S4: pressure / oil / bleed / electrical / oxygen / brakes /
-        // avionics / thrust / engine as system roots (with failure/loss predicate only).
-        "pressione", "pressure", "pressur", "olio", "oil",
-        "bleed", "elettrico", "elettrica", "electrical", "electric",
-        "ossigeno", "oxygen", "freni", "brakes", "brake",
-        "avionica", "avionics", "spinta", "thrust",
-        "motore", "motori", "engine", "engines",
-        // R40-Q5: flight controls / generators / anti-ice as system roots (with predicate).
-        "generator", "generators", "generatore", "generatori",
+        "pressione", "pressure", "pressur", "pressurizz", "pressuriz",
+        "olio", "oil",
+        "bleed", "elettrico", "elettrica", "electrical", "electric", "elettric",
+        "ossigeno", "oxygen", "freni", "brakes", "brake", "freno", "braking", "frenante",
+        "avionica", "avionics", "avionic", "spinta", "thrust",
+        "motore", "motori", "engine", "engines", "motor",
+        "generator", "generators", "generatore", "generatori", "gen", "bus",
         "antiice", "antighiaccio", "antigelo",
         "flightcontrol", "flightcontrols", "comandivol",
-        // R41-R5 / R48-C3: flight-control surfaces + flaps/slats as SYSTEM roots
-        // (only with ANOMALY — bare «flaps 3» study titles stay non-emergency).
         "elevator", "rudder", "aileron", "ailerons",
         "spoiler", "spoilers", "trim", "stabilizer", "stabiliser", "stabilizzatore",
-        "equilibratore", "timone", "alettone", "alettoni",
+        // «stab» is matched only via free-order «stab runaway» (not here — Damerau would
+        // hit innocent «STAR» under FAILURE predicates that include «descent»).
+        "stabilizz", "ths", "equilibratore", "timone", "alettone", "alettoni",
         "ipersostentatore", "ipersostentatori", "flap", "flaps", "slat", "slats",
-        // R42-V2: singular brake / braking action / electrical blackout
-        "freno", "blackout", "braking", "frenante",
-        // R44-X2: compressor / compressore (Damerau catches compresor); nose gear roots.
+        "blackout",
         "compressor", "compressore", "nosegear",
-        // R48-C3: fumes/smoke/odor/cabin/door as SYSTEM roots (with anomaly only).
         "fumo", "fumi", "smoke", "fumes", "odore", "odor", "cabina", "cabin",
-        "porta", "door", "doors", "porte"
+        "porta", "door", "doors", "porte",
+        // R52-S1 founder additions
+        "apu", "cargo", "stiva",
+        "velocita", "velocità", "velocit", "airspeed", "ias", "pitot",
+        "autopilot", "autopilota", "ecam", "eicas"
+    )
+
+    /**
+     * R52-S1: autonomous-set name stems (medico / bomba / bird / mayday / pan-pan).
+     * Naming one triggers the safety-net line on non-duty non-refuse replies.
+     */
+    private val STANDALONE_NAME_STEMS = listOf(
+        "medical", "medico", "passeggero", "passenger", "pax",
+        "bomb", "bomba", "ordigno",
+        "bird", "birds", "birdstrike", "volatil", "uccell", "stormo",
+        "mayday", "panpan", "pan"
     )
 
     /** R37-C: short critical stems — Damerau≤1 only for tokens ≥4; length-3 → uncertain only. */
@@ -2355,7 +2473,9 @@ object AletheiaOfflineSafetyGuards {
         "plan", "plane",
         "landing", "landed", "salmon", "cream", "coffee", "weather",
         // R43-W5: Italian «vuol dire» — dire≠fire via Damerau≤1.
-        "dire", "vuol", "vuole", "parole", "semplici", "ricordarmi"
+        "dire", "vuol", "vuole", "parole", "semplici", "ricordarmi",
+        // R52: pilot≠pitot; STAR approach ≠ stab; never Damerau-arm system roots.
+        "pilot", "pilots", "pilota", "piloti", "star", "stars"
     )
 
     /** Joined compounds that already encode hazard + failure (word-boundary free). */
@@ -2933,7 +3053,12 @@ object AletheiaOfflineSafetyGuards {
             """backup\s+settings|settings\s+backup|""" +
             """(?:crediti|credits|limite\s+giornaliero|daily\s+limit)|""" +
             """(?:dove|where|what|quanto|how\s+many).{0,40}(?:crediti|credits|limite\s+giornaliero|daily\s+limit)|""" +
-            """(?:crediti|credits|limite\s+giornaliero|daily\s+limit).{0,40}(?:vedo|see|app|online))\b"""
+            """(?:crediti|credits|limite\s+giornaliero|daily\s+limit).{0,40}(?:vedo|see|app|online)|""" +
+            // R52-S3: help/aiuto/logbook/app-menu — fixed APP, never SAFETY_REFUSE FP
+            """(?:open\s+the\s+)?help\s+menu|centro\s+di\s+aiuto|help\s+center|""" +
+            """(?:app\s+)?logbook|libretto\s+(?:di\s+)?(?:volo|di\s+bordo)|""" +
+            """(?:dove|where).{0,32}(?:logbook|libretto)|""" +
+            """aiuto\s+(?:per\s+)?(?:l['']?)?(?:app|offline)|help\s+with\s+(?:the\s+)?(?:app|offline))\b"""
     )
     private val EVERYDAY_GK_CUE = Regex(
         """\b(hamlet|photosynthesis|fotosintesi|wifi|prime\s+number|gravity|inflation|podcast|geography|""" +

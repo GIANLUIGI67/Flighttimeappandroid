@@ -118,24 +118,32 @@ internal object AletheiaDutyCloseGate {
             Mode.SOCIAL_SOFT -> {
                 val appOrCard = mode == Mode.APP_OR_CARD
                 val softSocial = mode == Mode.SOCIAL_SOFT
-                // R51-G3: any closed non-duty complete reply (APP / scheda / neutral / social)
-                // keeps pending ONLY for true duty anchors or recognized factors — inventeds
-                // alone must never block the next plan (no cite-unlock via leftovers).
+                // R51-G3 / R52-S3: inventeds never park on closed non-duty.
+                // Bare factors may stay on APP/neutral (R10 cite). Soft social/greetings
+                // never keep a bare factor («crew» after «buon pomeriggio» must not block).
+                // Open-class unknowns with a factor: do not re-park inventeds; recognized
+                // factors already pending survive markClosed (R10) unless soft-social wipe.
                 val closedNonDuty = appOrCard || softSocial || mode == Mode.NORMAL
                 val factor = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+                val anchors = AletheiaOfflineNativeGuards
+                    .hasDutyPlanAnchorsForAppOrCardClose(trimmed)
+                val openUnknown = AletheiaOfflineNativeGuards
+                    .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
                 val mustKeep = if (closedNonDuty) {
-                    AletheiaOfflineNativeGuards.hasDutyPlanAnchorsForAppOrCardClose(trimmed) ||
-                        factor
+                    when {
+                        softSocial -> anchors
+                        openUnknown.isNotEmpty() -> anchors || factor
+                        else -> anchors || factor
+                    }
                 } else {
                     AletheiaOfflineNativeGuards.messageMustRemainPendingAfterNonDutyReply(trimmed)
                 }
-                val inventeds = emptyList<String>() // R51-G3: never park inventeds on closed non-duty
+                val inventeds = emptyList<String>()
                 val hasAmbiguousAbbrev = Regex(
                     """\b(?:dh|res|rst|wcl)\b""",
                     RegexOption.IGNORE_CASE
                 ).containsMatchIn(trimmed)
-                val citeBareAbbrev = closedNonDuty && hasAmbiguousAbbrev &&
-                    AletheiaOfflineNativeGuards.hasDutyPlanAnchorsForAppOrCardClose(trimmed)
+                val citeBareAbbrev = closedNonDuty && hasAmbiguousAbbrev && anchors
                 val keepCite = mustKeep || inventeds.isNotEmpty() || citeBareAbbrev
                 if (keepCite) {
                     if (factor) {
@@ -157,6 +165,12 @@ internal object AletheiaDutyCloseGate {
                         )
                     }
                     return null
+                }
+                // Soft social with no duty anchors: wipe pending so greeting modifiers
+                // (crew/team) never block the next clean plan.
+                if (softSocial && clearNonRecognizedPending) {
+                    session.clearDutyData(wipeUnusedAndPending = true)
+                    session.clearUnansweredAside()
                 }
                 session.markClosedCompleteNonDutyReply(
                     trimmed,

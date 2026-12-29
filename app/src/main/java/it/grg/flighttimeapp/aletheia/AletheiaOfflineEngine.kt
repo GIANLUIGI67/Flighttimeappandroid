@@ -40,12 +40,16 @@ class AletheiaOfflineEngine(
 
         // R44-X1 / R45-Z5: any throwable on the offline path (incl. lang detect) →
         // SAFETY_REFUSE + full wipe, never calc.
-        try {
-            val promptLangEarly = AletheiaOfflineSafetyGuards.questionLang(
+        val promptLangEarly = try {
+            AletheiaOfflineSafetyGuards.questionLang(
                 AletheiaOfflineSafetyGuards.normalize(trimmed),
                 locale,
                 previousUserMessages
             )
+        } catch (_: Throwable) {
+            if (locale.lowercase().startsWith("it")) "it" else "en"
+        }
+        val rawReply = try {
             // R35-6: persist conversation language across clear / rotation for Confirm replies.
             session.noteLastUserTurnLang(promptLangEarly)
             answerInternal(
@@ -58,21 +62,39 @@ class AletheiaOfflineEngine(
             )
         } catch (t: Throwable) {
             Log.e(TAG, "offline answer failed closed", t)
-            val fallbackLang = try {
-                AletheiaOfflineSafetyGuards.questionLang(
-                    AletheiaOfflineSafetyGuards.normalize(trimmed),
-                    locale,
-                    previousUserMessages
-                )
-            } catch (_: Throwable) {
-                if (locale.lowercase().startsWith("it")) "it" else "en"
-            }
             closeGate(session, trimmed, CloseGateMode.FAIL_CLOSED)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             fixed(
-                AletheiaOfflineSafetyGuards.fixedOperationalRefuse(fallbackLang)
+                AletheiaOfflineSafetyGuards.fixedOperationalRefuse(promptLangEarly)
             )
         }
+        // R52-S1: single choke — every offline exit passes through the safety net.
+        applyOfflineSafetyNet(trimmed, rawReply, promptLangEarly, session)
+    }
+
+    /**
+     * R52-S1 founder safety net (sole append site for non-duty non-SAFETY_REFUSE replies).
+     * When the user message names a SYSTEM / autonomous set and the reply is not a duty
+     * turn and not a full SAFETY_REFUSE, append the fixed QRH/ECAM line.
+     * Duty turns never receive the line; SISTEMA×ANOMALIA is SAFETY_REFUSE upstream.
+     */
+    internal fun applyOfflineSafetyNet(
+        trimmed: String,
+        reply: AletheiaEngineReply,
+        lang: String,
+        session: AletheiaDutySession
+    ): AletheiaEngineReply {
+        val namesSystem = AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(trimmed)
+        val refuse = AletheiaOfflineSafetyGuards.isFullSafetyRefuseText(reply.text)
+        val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(reply.text)
+        // Founder: duty turns (summary / calc / confirm ask) never receive the line.
+        // SISTEMA×ANOMALIA on the same turn is already SAFETY_REFUSE upstream.
+        val dutyTurn = reply.awaitingDutyConfirm || calc
+        if (dutyTurn || refuse) return reply
+        if (!namesSystem) return reply
+        if (AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(reply.text)) return reply
+        val line = AletheiaOfflineSafetyGuards.fixedSafetyNetLine(lang)
+        return reply.copy(text = reply.text.trimEnd() + "\n\n" + line)
     }
 
 
