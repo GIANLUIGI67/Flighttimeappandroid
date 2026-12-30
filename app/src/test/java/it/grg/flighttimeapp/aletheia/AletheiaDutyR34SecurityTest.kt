@@ -178,19 +178,23 @@ class AletheiaDutyR34SecurityTest {
 
     @Test
     fun p2_todaysCourtesyOpeners_leaveNoLeftoverOrUnusedPoison() {
+        // R58: unattributed today/todays is Point D — leftover expected.
         for (msg in listOf(
             "hi, I need to work out today's duty",
             "hi, I need to work out todays duty",
-            "hello, I want to calculate today's duty",
-            "hi, I need to work out my duty"
+            "hello, I want to calculate today's duty"
         )) {
             val c = AletheiaOfflineNativeGuards.consumeDutyMessage(msg)
-            assertFalse("no leftover: $msg", c.leftoverContent)
-            assertFalse(
-                "must not remember as unused: $msg",
-                AletheiaOfflineNativeGuards.shouldRememberPriorUnused(msg)
-            )
+            assertTrue("day opener must leftover (Point D): $msg", c.leftoverContent)
         }
+        // Day-free opener stays content-free.
+        val clean = "hi, I need to work out my duty"
+        val c = AletheiaOfflineNativeGuards.consumeDutyMessage(clean)
+        assertFalse("no leftover: $clean", c.leftoverContent)
+        assertFalse(
+            "must not remember as unused: $clean",
+            AletheiaOfflineNativeGuards.shouldRememberPriorUnused(clean)
+        )
     }
 
     @Test
@@ -199,7 +203,8 @@ class AletheiaDutyR34SecurityTest {
         env.installModel(verified = true)
         val e = engine(env)
         val session = AletheiaDutySessions.forConversation("r34-todays")
-        val opener = "hi, I need to work out today's duty"
+        // R58: day-free opener (today would be Point D and never silent-confirm).
+        val opener = "hi, I need to work out my duty"
         e.answer(opener, "en", emptyList(), session)
         e.answer("EASA FTL report 07:00", "en", listOf(opener), session)
         val r = e.answer(
@@ -214,10 +219,6 @@ class AletheiaDutyR34SecurityTest {
             AletheiaOfflineNativeGuards.isCompleteDutyCalculation(r.text)
         )
         assertTrue("must be confirmable:\n${r.text}", r.awaitingDutyConfirm)
-        assertFalse(
-            "opener must not poison as unused citation:\n${r.text}",
-            citesUnusedOpener(r.text) && r.text.contains("today", ignoreCase = true)
-        )
     }
 
     // ---- 3: stale Confirm follows conversation language ----

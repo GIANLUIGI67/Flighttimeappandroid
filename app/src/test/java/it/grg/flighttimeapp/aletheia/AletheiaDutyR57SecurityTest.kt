@@ -190,7 +190,10 @@ class AletheiaDutyR57SecurityTest {
                 println("R57_MOD_FAIL $mod\n${updated.text.take(240)}")
             }
         }
-        assertTrue("confirm+modify understood ≥2/${cases.size} (got $ok)", ok >= 2)
+        assertTrue(
+            "confirm+modify understood all cases (got $ok/${cases.size})",
+            ok == cases.size
+        )
     }
 
     @Test

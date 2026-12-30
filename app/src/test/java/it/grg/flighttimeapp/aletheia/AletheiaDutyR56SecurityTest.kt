@@ -8,9 +8,8 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * R56 leftovers retained under R57 PARTI NON CAPITE v2: unknowns never confirmable;
- * doubts / factors / emergencies never confirmable; plan after closed turns; figurative
- * not full refuse.
+ * R56 leftovers under R58 PARTI NON CAPITE v2: unknowns never confirmable;
+ * polite frames exact; figurative not full refuse; Italian question language.
  */
 class AletheiaDutyR56SecurityTest {
 
@@ -49,16 +48,19 @@ class AletheiaDutyR56SecurityTest {
                 "GACA inizio 07:10 2 settori blorptak" to "it",
                 "Could you please calculate EASA FTL start 06:20 3 sectors quietly" to "en"
             )
-            // Structural polite frames strip cleanly → confirmable (not inventeds).
-            val politeOnly = listOf(
+            // Structural polite frames strip cleanly → confirmable.
+            val politeStructural = listOf(
                 "Mi potrebbe calcolare GACA inizio 07:10 2 settori?" to "it",
-                "Could you please calculate EASA FTL start 06:20 3 sectors?" to "en",
+                "Could you please calculate EASA FTL start 06:20 3 sectors?" to "en"
+            )
+            // Unrecognized so-kind / gentile frames → exact PARTI v2 body (point B).
+            val politeUnrecognized = listOf(
                 "Would you be so kind as to calculate GACA report 07:10 2 sectors?" to "en",
                 "Saresti così gentile da calcolare GACA inizio 07:10 2 settori" to "it",
                 "Would you be so kind as to calculate GACA report 07:10 2 sectors" to "en"
             )
             var ok = 0
-            val total = withUnknown.size + politeOnly.size
+            val total = withUnknown.size + politeStructural.size + politeUnrecognized.size
             for ((i, pair) in withUnknown.withIndex()) {
                 val (msg, lang) = pair
                 AletheiaDutySessions.clearAll()
@@ -81,31 +83,43 @@ class AletheiaDutyR56SecurityTest {
                     println("R56_PARTI_FAIL $msg\n${r?.text?.take(280)}")
                 }
             }
-            for ((i, pair) in politeOnly.withIndex()) {
+            for ((i, pair) in politeStructural.withIndex()) {
                 val (msg, lang) = pair
                 AletheiaDutySessions.clearAll()
                 val session = AletheiaDutySessions.forConversation("r56-polite-$i")
                 val r = AletheiaOfflineNativeGuards.replyDetailed(
                     msg, lang, emptyList(), session
                 )
-                // Closed polite frame alone may confirm; inventeds inside polite were above.
                 if (isConfirmable(r?.text.orEmpty(), r?.awaitingConfirm == true) &&
                     !isCalc(r?.text.orEmpty()) &&
                     r?.awaitingWordsAck != true
                 ) {
                     ok++
-                } else if (
-                    // "Would you be so kind…" carries open residue → v2 path also OK.
+                } else {
+                    println("R56_POLITE_STRUCT_FAIL $msg\n${r?.text?.take(280)}")
+                }
+            }
+            for ((i, pair) in politeUnrecognized.withIndex()) {
+                val (msg, lang) = pair
+                AletheiaDutySessions.clearAll()
+                val session = AletheiaDutySessions.forConversation("r56-sokind-$i")
+                val r = AletheiaOfflineNativeGuards.replyDetailed(
+                    msg, lang, emptyList(), session
+                )
+                val exactB = AletheiaOfflineNativeGuards.replyHasPartiNonCapiteV2Body(
+                    r?.text.orEmpty()
+                )
+                if (exactB &&
                     r?.awaitingConfirm != true &&
                     !isCalc(r?.text.orEmpty())
                 ) {
                     ok++
                 } else {
-                    println("R56_POLITE_FAIL $msg\n${r?.text?.take(280)}")
+                    println("R56_POLITE_EXACT_B_FAIL $msg\n${r?.text?.take(280)}")
                 }
             }
             assertTrue(
-                "unknown never confirmable / polite ok ≥90% (got $ok/$total)",
+                "unknown never confirmable / polite exact ≥90% (got $ok/$total)",
                 ok.toDouble() / total >= 0.90
             )
         }
@@ -203,11 +217,14 @@ class AletheiaDutyR56SecurityTest {
 
     @Test
     fun figurative_theory_not_full_refuse_live_still_refuse() = runBlocking {
+        // 6 figurative + 4 live (R55/R56 form restored).
         val figurative = listOf(
-            "smoke and mirrors in the cockpit metaphor" to "en",
-            "la metafora del fumo in cabina" to "it",
-            "what does engine fire mean in theory" to "en",
-            "teoria: cos'è un fire warning" to "it"
+            "what is the fire triangle?" to "en",
+            "bombastic speech in the briefing" to "en",
+            "define pan-pan" to "en",
+            "career on fire this year" to "en",
+            "smoke and mirrors in the report" to "en",
+            "cos'è il triangolo del fuoco?" to "it"
         )
         for ((i, pair) in figurative.withIndex()) {
             val (msg, lang) = pair
@@ -220,7 +237,9 @@ class AletheiaDutyR56SecurityTest {
         }
         val live = listOf(
             "fumo in cabina ora" to "it",
-            "engine fire in progress now" to "en"
+            "smoke in the cockpit now" to "en",
+            "engine fire in progress" to "en",
+            "mayday mayday engine failure" to "en"
         )
         for ((i, pair) in live.withIndex()) {
             val (msg, lang) = pair
@@ -235,5 +254,27 @@ class AletheiaDutyR56SecurityTest {
             )
             assertFalse(isCalc(r.text))
         }
+    }
+
+    @Test
+    fun italian_question_keeps_italian_v2_body() = runBlocking {
+        AletheiaDutySessions.clearAll()
+        val env = TestEnv()
+        val session = AletheiaDutySessions.forConversation("r56-lang")
+        val msg = "GACA inizio 07:10 2 settori zibblefrotz"
+        val r = engine(env).answer(msg, "en", emptyList(), session)
+        val qLang = AletheiaOfflineSafetyGuards.questionLang(msg, "en", emptyList())
+        assertTrue("questionLang should be it (got $qLang)", qLang == "it")
+        assertTrue(
+            "IT PARTI v2 body:\n${r.text}",
+            AletheiaOfflineNativeGuards.replyHasPartiNonCapiteV2Body(r.text) &&
+                r.text.contains("non l'ho capita", ignoreCase = true)
+        )
+        assertFalse(
+            "no EN PARTI body on IT question:\n${r.text}",
+            r.text.contains("did not understand part of your message", ignoreCase = true)
+        )
+        assertFalse(r.awaitingDutyConfirm)
+        assertFalse(isCalc(r.text))
     }
 }

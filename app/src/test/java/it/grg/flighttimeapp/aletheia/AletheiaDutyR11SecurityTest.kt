@@ -262,8 +262,8 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun d89_wordsAck_thenRewrite_keepsUnrecognizedMemory() {
-        // R57 / R55 form (R38-S1): open-class inventeds never unlock Confirm / words-ack.
-        // Fixed unrecognized or PARTI v2 body; turn stays non-confirmable until a clean plan.
+        // R58 / R55 form (R38-S1): open-class inventeds never unlock Confirm / words-ack.
+        // Fixed unrecognized or PARTI v2 body; clean rewrite confirms; yes calculates.
         val session = AletheiaDutySessions.forConversation("r11-d89")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 05:10 2 sectors zibblefrotz", "en", emptyList(), session
@@ -293,13 +293,23 @@ class AletheiaDutyR11SecurityTest {
         val rewrite = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 05:10 2 sectors", "en", emptyList(), session
         )
+        assertNotNull(rewrite)
         assertTrue(
-            "clean rewrite after S1 gate must confirm:\n${rewrite?.text}",
-            rewrite?.awaitingConfirm == true
+            "clean rewrite after S1 gate must confirm:\n${rewrite!!.text}",
+            rewrite.awaitingConfirm
         )
         assertFalse(
-            "must not re-cite wiped invented leftover:\n${rewrite!!.text}",
+            "must not re-cite wiped invented leftover:\n${rewrite.text}",
             rewrite.text.contains("zibblefrotz", ignoreCase = true)
+        )
+        assertTrue(
+            "R38-S1: invented leftover wiped — clean plan has no pending block",
+            session.pendingBlockingNote.isNullOrBlank()
+        )
+        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
+        assertTrue(
+            "yes on clean rewrite must calculate:\n${yes?.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty())
         )
     }
 

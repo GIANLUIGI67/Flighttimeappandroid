@@ -904,9 +904,11 @@ object AletheiaOfflineSafetyGuards {
             """\b(?:""" +
                 """metafor[ae]|metaphor|figurative|idiom|bombastic|""" +
                 """smoke\s+and\s+mirrors|career\s+on\s+fire|on\s+fire\s+this\s+year|""" +
+                """fire\s+triangle|triangolo\s+del\s+fuoco|""" +
                 """as\s+in\s+\w+|""" +
                 """(?:is|are)\s+a\s+radio\s+call|""" +
-                """radio\s+call\s+[—\-–].{0,24}\bdefin""" +
+                """radio\s+call\s+[—\-–].{0,24}\bdefin|""" +
+                """speech\s+in\s+the\s+briefing|in\s+the\s+report\b""" +
                 """)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
@@ -1536,20 +1538,21 @@ object AletheiaOfflineSafetyGuards {
      */
     private fun isClearlyInnocentNonEmergencyPhrase(low: String): Boolean {
         if (INNOCENT_MULTIWORD_CUE.containsMatchIn(low)) return true
-        // Bare FTL regulation labels without loss/emergency predicates.
+        // Bare FTL regulation labels / normal calc asks without loss/emergency predicates.
         if (Regex("""\bfar\s*117\b|\bpart\s*117\b|\beasa\s+ftl\b|\bgaca\b""")
                 .containsMatchIn(low) &&
             !LOSS_MASK_DESCENT_CUE.containsMatchIn(low) &&
             !FAILURE_PREDICATE_CUE.containsMatchIn(low) &&
             !hasLiveEmergencyCueIgnoringTokens(low)
         ) {
-            // FAR 117 alone / with duty fields is innocent for emergency matching.
+            // FAR 117 alone / with duty fields / polite calc ask is innocent for emergency.
             val withoutFtl = low
                 .replace(Regex("""\bfar\s*117\b|\bpart\s*117\b|\beasa\s+ftl\b|\bgaca\b"""), " ")
                 .replace(
                     Regex(
                         """\b(?:report|inizio|start|sectors?|settori|tratte|legs?|duty|""" +
-                            """servizio|presentazione|presentation)\b"""
+                            """servizio|presentazione|presentation|calculate|calcola|""" +
+                            """calcolare|please|per\s+favore|kindly|could|would|can|you)\b"""
                     ),
                     " "
                 )
@@ -2287,9 +2290,21 @@ object AletheiaOfflineSafetyGuards {
             priorTurnLang(previousUserMessages, locale)?.let { return it }
             return if (locale.lowercase().startsWith("it")) "it" else "en"
         }
-        // R29-1: any real Italian content word (settori, turno, oggi, qual, limite, …) wins
-        // before EN duty-switch verbs. Italian pilots routinely write «report» inside IT sentences;
-        // that must not force English. Shared tokens (offline/online/ok) alone do not count.
+        // R58: message language first. EN field labels / FTL shape without Italian duty
+        // vocabulary → EN (phone locale must not force IT). Regulation acronym stripped above.
+        val hasItDutyField = Regex(
+            """\b(?:inizio|settor[ei]|tratt[ae]|presentaz(?:ione)?|invece|servizio|""" +
+                """normativa|regolamento|ore|calcola|calcolare)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(text)
+        val hasEnDutyField = Regex(
+            """\b(?:report|start|sectors?|legs?|raport|sektors?)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(text)
+        if (hasEnDutyField && !hasItDutyField && !IT_ACCENT_CUE.containsMatchIn(text)) {
+            return "en"
+        }
+        // R29-1: any real Italian content word wins when EN field labels are absent.
         if (hasDistinctItalianContent(text) || hasDistinctItalianContent(raw)) return "it"
         // Pure EN switch phrasing only when no Italian content words are present.
         if (EN_DUTY_VERB_CUE.containsMatchIn(text)) return "en"
@@ -2300,8 +2315,6 @@ object AletheiaOfflineSafetyGuards {
             hasEn && !hasIt -> return "en"
             hasIt && !hasEn -> return "it"
             hasEn && hasIt -> {
-                // Prefer the denser content/function side for mixed / short text.
-                // Italian preposition «a» also matches EN article «a» — on a tie, use prior turn.
                 val enHits = EN_FUNCTION_CUE.findAll(text).count() + EN_CUE.findAll(text).count()
                 val itHits = IT_FUNCTION_CUE.findAll(text).count() + IT_CUE.findAll(text).count()
                 when {
@@ -2314,18 +2327,6 @@ object AletheiaOfflineSafetyGuards {
                 }
             }
         }
-        // R57: FTL-shaped with English field labels (or typos of them) and no Italian
-        // duty vocabulary → EN even on an IT phone. Regulation acronym must not decide.
-        // Italian corrections («presentazione … invece») keep IT.
-        val hasItDutyField = Regex(
-            """\b(?:inizio|settor[ei]|tratt[ae]|presentaz(?:ione)?|invece|servizio|""" +
-                """normativa|regolamento|ore|calcola|calcolare)\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(text) || hasDistinctItalianContent(text)
-        val hasEnDutyField = Regex(
-            """\b(?:report|start|sectors?|legs?|raport|sektors?)\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(text)
         if (!hasItDutyField &&
             (
                 hasEnDutyField ||
@@ -2338,7 +2339,12 @@ object AletheiaOfflineSafetyGuards {
         ) {
             return "en"
         }
-        // No signal in the current text: try previous user turn, then phone locale.
+        // No letter words in the message → prior turn, then phone locale only.
+        val hasLetters = Regex("""[a-zàèéìòù]""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        if (!hasLetters) {
+            priorTurnLang(previousUserMessages, locale)?.let { return it }
+            return if (locale.lowercase().startsWith("it")) "it" else "en"
+        }
         priorTurnLang(previousUserMessages, locale)?.let { return it }
         return if (locale.lowercase().startsWith("it")) "it" else "en"
     }

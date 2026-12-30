@@ -625,7 +625,8 @@ class AletheiaDutyR19SecurityTest {
             listOf(
                 "$r report $hh:$mm $sec sectors",
                 "$r report $hh:$mm $sec sectors please",
-                "$r start $hh:$mm $sec sectors today",
+                // R58: unattributed today is Point D — use closed courtesy instead.
+                "$r start $hh:$mm $sec sectors thanks",
                 "Check $r report $hh:$mm $sec sectors",
                 "Under $r duty start $hh:$mm total $sec sectors"
             )[i % 5]
@@ -639,7 +640,8 @@ class AletheiaDutyR19SecurityTest {
             listOf(
                 "$r inizio $hh:$mm $sec settori",
                 "$r inizio $hh:$mm $sec settori per favore",
-                "$r inizio $hh:$mm $sec settori oggi",
+                // R58: unattributed oggi is Point D — use closed courtesy instead.
+                "$r inizio $hh:$mm $sec settori grazie",
                 "Controlla $r inizio $hh:$mm $sec settori",
                 "Calcoli $r inizio $hh:$mm $sec settori",
                 "$r presentazione $hh:$mm $sec settori",

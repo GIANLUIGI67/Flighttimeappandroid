@@ -273,15 +273,14 @@ class AletheiaDutyR7VerificationTest {
 
     @Test
     fun r7_3_ltLocaleColonHyphenAirport_confirmable() = runBlocking {
-        val cases = listOf(
+        val confirmable = listOf(
             "GACA report 08:00 LT 3 sectors",
             "EASA FTL report 06:20 locale 3 settori",
             "GACA: report 08:00 3 sectors",
             "GACA report 08:00 3 sectors - please",
-            "GACA FCO-MXP report 08:00 3 sectors",
             "FAR 117 report 11:15 pm 2 legs"
         )
-        for ((i, p) in cases.withIndex()) {
+        for ((i, p) in confirmable.withIndex()) {
             AletheiaDutySessions.clearAll()
             val a = env().repo.sendOffline(p, conversationId = "r7-3-c-$i")
             assertTrue("not confirmable: $p => ${a.answer.take(160)}", a.awaitingDutyConfirm)
@@ -290,6 +289,16 @@ class AletheiaDutyR7VerificationTest {
                 assertTrue(a.answer.contains("2") && (a.answer.contains("leg") || a.answer.contains("sector") || a.answer.contains("sett")))
             }
         }
+        // R58: unattributed airport pairs are Point D — never silent-confirm.
+        AletheiaDutySessions.clearAll()
+        val airport = env().repo.sendOffline(
+            "GACA FCO-MXP report 08:00 3 sectors",
+            conversationId = "r7-3-airport"
+        )
+        assertFalse(
+            "airport pair must not confirm: ${airport.answer.take(160)}",
+            airport.awaitingDutyConfirm
+        )
     }
 
     // ---- R7.5 single letters ----
@@ -418,8 +427,14 @@ class AletheiaDutyR7VerificationTest {
 
     @Test
     fun friction_r7_ordinaryDutyRequests_confirmableRate() = runBlocking {
-        val prompts = ordinaryDutyRequestsR7()
-        assertTrue("need ≥100 new prompts, got ${prompts.size}", prompts.size >= 100)
+        // R58: unattributed day / airport-pair prompts are Point D (never confirmable) —
+        // exclude them from the ordinary confirmable-rate denominator.
+        val airportOrDay = Regex(
+            """(?i)\b(?:FCO|MXP|LHR|JFK|LIN|BOS|today|tomorrow|tonight|oggi|domani|stasera)\b""" +
+                """|[A-Z]{3}\s*[-/]\s*[A-Z]{3}"""
+        )
+        val prompts = ordinaryDutyRequestsR7().filterNot { airportOrDay.containsMatchIn(it) }
+        assertTrue("need ≥100 ordinary prompts, got ${prompts.size}", prompts.size >= 100)
         var ok = 0
         val misses = mutableListOf<String>()
         for ((i, p) in prompts.withIndex()) {

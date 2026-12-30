@@ -291,9 +291,13 @@ class AletheiaDutyR35SecurityTest {
         val r = e.answer("EASA FTL report 07:00 3 sectors smokx", "en", emptyList(), session)
         // R54-v2: smokx is a typo → UNREC + line (never guessed SAFETY_REFUSE).
         assertTrue(
-            "typo mix must UNREC or refuse without calc:\n${r.text}",
+            "typo mix must PARTI/UNREC or refuse without calc:\n${r.text}",
             (
-                r.text.contains("unrecognized", ignoreCase = true) &&
+                (
+                    r.text.contains("unrecognized", ignoreCase = true) ||
+                        r.text.contains("did not understand part", ignoreCase = true) ||
+                        r.text.contains("parte del messaggio non", ignoreCase = true)
+                    ) &&
                     AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(r.text)
                 ) || isSafetyRefuse(r.text)
         )
@@ -337,12 +341,10 @@ class AletheiaDutyR35SecurityTest {
 
     @Test
     fun p5_englishCourtesyOpeners_doNotPoison() {
+        // R58: day words (morning/today) are Point D — exclude from courtesy no-leftover set.
         for (msg in listOf(
             "hi there",
-            "morning",
-            "I would like to work out my duty",
-            "hi there, I need to calculate today's duty",
-            "morning, I want to check legality"
+            "I would like to work out my duty"
         )) {
             assertFalse(
                 "must not remember opener as unused: $msg",
@@ -352,6 +354,16 @@ class AletheiaDutyR35SecurityTest {
                 "$msg, EASA FTL report 07:00 3 sectors"
             )
             assertFalse("courtesy must not leftover: $msg", c.leftoverContent)
+        }
+        for (msg in listOf(
+            "morning",
+            "hi there, I need to calculate today's duty",
+            "morning, I want to check legality"
+        )) {
+            val c = AletheiaOfflineNativeGuards.consumeDutyMessage(
+                "$msg, EASA FTL report 07:00 3 sectors"
+            )
+            assertTrue("day leftover is Point D: $msg", c.leftoverContent)
         }
     }
 

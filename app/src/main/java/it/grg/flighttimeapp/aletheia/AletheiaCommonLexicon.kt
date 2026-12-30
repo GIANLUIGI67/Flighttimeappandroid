@@ -36,8 +36,9 @@ object AletheiaCommonLexicon {
         "ok", "okay", "va", "bene", "okey", "perfetto",
         "favore", "per", "un", "una", "attimo", "momento", "sec", "second", "moment",
         "just", "one", "a", "the", "di", "del",
-        "good", "giorno", "sera", "stasera", "tonight", "oggi", "domani",
-        "tomorrow", "today", "mattina",
+        "good", "giorno", "sera",
+        // R58: today/tomorrow/tonight/oggi/domani/stasera/mattina are NOT courtesy —
+        // unattributed day words are Point D (never silent allowlist drop).
         // Functional (no distress: help/aiuto/aiuti removed in R42-V1)
         "schema", "scheme", "veloce", "quick", "question", "domanda", "dunque",
         "mi", "me", "you", "can", "could", "would",
@@ -46,8 +47,8 @@ object AletheiaCommonLexicon {
         "simply", "semplice", "rapidamente", "quickly", "qui", "here", "there",
         "ancora", "again", "quindi", "allora", "anyway",
         // R44-X4: magari/forse/perhaps stay OUT of the allowlist — R14 uncertainty when
-        // tied to a duty value must keep blocking (not courtesy strip → silent calc).
-        "gentilmente",
+        // R58: gentile/vorrebbe/potrebbe/gentilmente are NOT closed courtesy — unrecognized
+        // polite leftovers receive PARTI v2 point B (never silent allowlist drop).
         // Calculator / duty friction words that are NOT hazards
         // «fare» alone is Damerau 1 from critical «fire» — only via phrase «potresti fare».
         "calcolo", "calculate", "calcola", "calcolare", "calcoli", "previsti",
@@ -56,9 +57,9 @@ object AletheiaCommonLexicon {
         // Wait / hold-on / acknowledgement fillers («hold on» is a phrase below)
         "aspetta", "wait", "hold",
         // R51-G5 / R52-S3 / R53-S2: frequent polite IT/EN formulas (declared; closed lexicon only).
-        // R56: no extra courtesy-token lists — PARTI NON CAPITE covers unknown leftovers.
-        "cortesia", "mind", "advance", "avanti", "prego", "gentile",
-        "posso", "vorrebbe", "potrebbe", "kindly", "pls",
+        // R56/R58: no so-kind / gentile token lists — PARTI NON CAPITE covers those leftovers.
+        "cortesia", "mind", "advance", "avanti", "prego",
+        "posso", "kindly", "pls",
         "faresti", "dispiace", "possible", "plz", "anticipo",
         "piacere", "dirmi", "favore", "calculating", "telling", "checking"
     )

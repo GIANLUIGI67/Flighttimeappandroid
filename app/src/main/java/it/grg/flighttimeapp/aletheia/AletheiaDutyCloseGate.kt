@@ -158,8 +158,11 @@ internal object AletheiaDutyCloseGate {
                         // Scheda / study / definition / topic-only factor: wipe (G).
                         studyOrCard || topicOnlyFactor -> false
                         // R10: APP + uncovered factor (reperibile / WOCL aside) keeps factor
-                        // even when everyday leftovers are present.
+                        // even without duty clock anchors — next plan must cite it.
                         factor -> true
+                        // R58 G: closed APP/card/neutra without factor/anchors never leaves
+                        // invented leftovers hanging on the next complete plan.
+                        appOrCard && !anchors -> false
                         openUnknown.isNotEmpty() -> anchors
                         else -> anchors
                     }
@@ -194,8 +197,8 @@ internal object AletheiaDutyCloseGate {
                     }
                     return null
                 }
-                // Soft social / scheda / topic-only factor wipe (R56-G): nothing hangs.
-                // Plain APP_OR_CARD without factor uses markClosed (R10 factor keep above).
+                // Soft social / scheda / topic-only wipe (G). Plain APP without factor uses
+                // markClosed below; APP+factor keep is handled above (R10).
                 if ((softSocial || studyOrCard || topicOnlyFactor) && clearNonRecognizedPending) {
                     session.clearDutyData(wipeUnusedAndPending = true)
                     session.clearUnansweredAside()

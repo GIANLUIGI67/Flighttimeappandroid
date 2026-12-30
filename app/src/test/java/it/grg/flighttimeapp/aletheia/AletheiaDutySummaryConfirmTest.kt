@@ -177,7 +177,9 @@ class AletheiaDutySummaryConfirmTest {
             low.contains("did not answer") || low.contains("non ho risposto") ||
                 low.contains("not considered") || low.contains("non considerato") ||
                 low.contains("do not recognise") || low.contains("non riconosco") ||
-                low.contains("unrecognized words") || low.contains("parole non riconosciute")
+                low.contains("unrecognized words") || low.contains("parole non riconosciute") ||
+                low.contains("did not understand part") ||
+                low.contains("parte del messaggio non")
         )
     }
 

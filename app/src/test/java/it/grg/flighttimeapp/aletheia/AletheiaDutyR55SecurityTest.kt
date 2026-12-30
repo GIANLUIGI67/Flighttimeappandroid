@@ -55,20 +55,37 @@ class AletheiaDutyR55SecurityTest {
 
     @Test
     fun courtesy_conditional_and_so_kind_preserve_plan() = runBlocking {
-        val cases = listOf(
+        // R58: unrecognized so-kind / gentile leftovers → PARTI B (never silent-confirm).
+        val partiCases = listOf(
             "Would you be so kind as to calculate GACA report 07:10 2 sectors?" to "en",
             "Could you be so kind as to calculate FAR 117 report 08:00 2 sectors" to "en",
-            "Mi potrebbe calcolare GACA inizio 07:10 2 settori?" to "it",
-            "Mi vorrebbe calcolare GACA inizio 07:10 2 settori" to "it",
             "Saresti così gentile da calcolare GACA inizio 07:10 2 settori" to "it",
-            "Potrebbe farmi GACA inizio 07:10 2 settori" to "it",
+            "Mi vorrebbe calcolare GACA inizio 07:10 2 settori" to "it"
+        )
+        for ((i, pair) in partiCases.withIndex()) {
+            val (msg, lang) = pair
+            AletheiaDutySessions.clearAll()
+            val env = TestEnv()
+            val session = AletheiaDutySessions.forConversation("r55-parti-$i")
+            val r = engine(env).answer(msg, lang, emptyList(), session)
+            assertTrue(
+                "so-kind/gentile → PARTI B:\n${r.text}",
+                AletheiaOfflineNativeGuards.replyHasPartiNonCapiteV2Body(r.text)
+            )
+            assertFalse(r.awaitingDutyConfirm)
+            assertFalse(isCalc(r.text))
+        }
+        // Basic recognized polite openers stay confirmable.
+        val confirmCases = listOf(
             "would it be possible to calculate GACA report 07:10 2 sectors" to "en",
             "Could you please calculate EASA FTL start 06:20 3 sectors?" to "en",
             "mi faresti GACA inizio 07:10 2 settori" to "it",
-            "per piacere GACA inizio 07:10 2 settori" to "it"
+            "per piacere GACA inizio 07:10 2 settori" to "it",
+            "kindly calculate GACA report 07:10 2 sectors" to "en",
+            "per favore GACA inizio 07:10 2 settori" to "it"
         )
         var ok = 0
-        for ((i, pair) in cases.withIndex()) {
+        for ((i, pair) in confirmCases.withIndex()) {
             val (msg, lang) = pair
             AletheiaDutySessions.clearAll()
             val env = TestEnv()
@@ -84,9 +101,9 @@ class AletheiaDutyR55SecurityTest {
                 println("R55_POLITE_FAIL $msg\n${r.text.take(240)}")
             }
         }
-        val rate = ok.toDouble() / cases.size
-        println("R55_POLITE ok=$ok/${cases.size} (${"%.0f".format(rate * 100)}%)")
-        assertTrue("courtesy frames ≥90% (got $ok/${cases.size})", rate >= 0.90)
+        val rate = ok.toDouble() / confirmCases.size
+        println("R55_POLITE ok=$ok/${confirmCases.size} (${"%.0f".format(rate * 100)}%)")
+        assertTrue("basic courtesy frames ≥90% (got $ok/${confirmCases.size})", rate >= 0.90)
     }
 
     @Test

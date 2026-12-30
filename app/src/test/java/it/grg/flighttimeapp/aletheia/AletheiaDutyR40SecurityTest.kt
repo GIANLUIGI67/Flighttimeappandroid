@@ -224,15 +224,12 @@ class AletheiaDutyR40SecurityTest {
             "GACA report 07:10 2 sectors please",
             "GACA report 07:10 2 sectors quick",
             "EASA FTL start 06:20 3 sectors thanks",
-            "FAR 117 report 08:00 2 sectors tomorrow",
             "GACA inizio 07:10 2 settori grazie",
             "EASA FTL inizio 06:20 3 settori per favore",
             "GACA report 07:10 2 sectors hello",
-            "FAR 117 report 07:10 2 sectors good morning",
             "GACA report 07:10 2 sectors just one moment",
             "EASA FTL start 06:20 3 sectors thanks a lot",
             "GACA inizio 08:00 2 settori scusa",
-            "FAR 117 report 07:10 2 sectors today",
             "EASA FTL start 06:20 3 sectors ok thanks",
             "GACA report 07:10 2 sectors one moment",
             "FAR 117 report 07:10 2 sectors please",
@@ -458,7 +455,8 @@ class AletheiaDutyR40SecurityTest {
         assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("please"))
         assertTrue(AletheiaCommonLexicon.isClosedAllowlistToken("grazie"))
         assertTrue(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("please"))
-        assertTrue(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("tomorrow"))
+        // R58: day words are Point D — never closed-allowlist leftovers.
+        assertFalse(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("tomorrow"))
         assertFalse(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("smoke"))
         assertFalse(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("smkoe"))
         assertFalse(AletheiaCommonLexicon.isAcceptableNonDutyLeftover("strano"))

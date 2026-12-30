@@ -295,7 +295,9 @@ class AletheiaDutyStateRulesTest {
                 first.lowercase().contains("unrecognized words") ||
                 first.lowercase().contains("parole non riconosciute") ||
                 first.lowercase().contains("did not answer") ||
-                first.lowercase().contains("not considered")
+                first.lowercase().contains("not considered") ||
+                first.lowercase().contains("did not understand part") ||
+                first.lowercase().contains("parte del messaggio non")
         )
         val next = AletheiaOfflineNativeGuards.reply(
             "GACA report time 07:00, 2 sectors",

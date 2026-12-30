@@ -172,23 +172,36 @@ class AletheiaDutyWholeMessageTest {
 
     @Test
     fun anotherDutyWithFullFields_sameTurn_calculates() {
-        // R42-V8: «tomorrow» on closed allowlist + courtesy strip → direct Confirm
-        // (not words-ack). Precise assertions — no soft OR.
+        // R58: unattributed tomorrow is Point D — never silent-confirm; sì = 0 calc.
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("wm-another-duty-full")
         val prompt = "Another duty tomorrow: FAR 117, report 08:00, 4 sectors"
         val history = listOf("EASA FTL, report time 06:00, 2 sectors")
         val first = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", history, session)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first.text))
-        assertTrue(
-            "R42-V8: tomorrow allowlisted → awaitingConfirm:\n${first.text}",
+        assertFalse(
+            "R58: unattributed tomorrow never confirmable:\n${first.text}",
             first.awaitingConfirm
         )
+        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
         assertFalse(
-            "R42-V8: must not offer words-ack for allowlisted tomorrow:\n${first.text}",
-            first.awaitingWordsAck
+            "R58: sì after Point-D another-duty = 0 calc:\n${yes.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
         )
-        val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
+        // Day-free another duty still confirms.
+        AletheiaDutySessions.clearAll()
+        val s2 = AletheiaDutySessions.forConversation("wm-another-duty-clean")
+        val clean = AletheiaOfflineNativeGuards.replyDetailed(
+            "Another duty: FAR 117, report 08:00, 4 sectors",
+            "en",
+            history,
+            s2
+        )!!
+        assertTrue(
+            "day-free another duty confirms:\n${clean.text}",
+            clean.awaitingConfirm
+        )
+        val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), s2)!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
         assertTrue(calc.text.contains("08:00"))
         assertTrue(
@@ -252,22 +265,40 @@ class AletheiaDutyWholeMessageTest {
 
     @Test
     fun invariant_anotherDutyFullPartialNone() {
-        // R42-V8: «tomorrow» allowlisted → awaitingConfirm, not words-ack.
+        // R58: unattributed tomorrow is Point D — never confirmable.
         val prior = listOf("EASA FTL, report time 06:00, 2 sectors")
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("wm-invariant-another")
         val prompt = "Another duty tomorrow: GACA, report 10:00, 3 sectors"
         val fullMulti = AletheiaOfflineNativeGuards.replyDetailed(prompt, "en", prior, session)!!
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(fullMulti.text))
-        assertTrue(
-            "R42-V8: tomorrow allowlisted → awaitingConfirm:\n${fullMulti.text}",
+        assertFalse(
+            "R58: unattributed tomorrow never confirmable:\n${fullMulti.text}",
             fullMulti.awaitingConfirm
         )
         assertFalse(
-            "R42-V8: must not offer words-ack:\n${fullMulti.text}",
+            "R58: must not offer words-ack:\n${fullMulti.text}",
             fullMulti.awaitingWordsAck
         )
-        val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
+        val yesBlocked = AletheiaOfflineNativeGuards.replyDetailed(
+            "yes", "en", emptyList(), session
+        )!!
+        assertFalse(
+            "R58: sì after Point-D another-duty = 0 calc:\n${yesBlocked.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yesBlocked.text)
+        )
+
+        // Day-free another duty confirms and calculates.
+        AletheiaDutySessions.clearAll()
+        val s2 = AletheiaDutySessions.forConversation("wm-invariant-another-clean")
+        val cleanMulti = AletheiaOfflineNativeGuards.replyDetailed(
+            "Another duty: GACA, report 10:00, 3 sectors",
+            "en",
+            prior,
+            s2
+        )!!
+        assertTrue(cleanMulti.awaitingConfirm)
+        val calc = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), s2)!!
         assertTrue(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(calc.text))
         assertTrue(
             calc.text.contains("Sectors/legs planned: 3") ||
@@ -297,7 +328,12 @@ class AletheiaDutyWholeMessageTest {
         )
         assertNotNull(none)
         assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(none!!))
-        assertTrue(none.contains("rest", ignoreCase = true) || none.contains("regulation", ignoreCase = true))
+        assertTrue(
+            none.contains("rest", ignoreCase = true) ||
+                none.contains("regulation", ignoreCase = true) ||
+                none.contains("did not understand part", ignoreCase = true) ||
+                none.contains("unrecognized", ignoreCase = true)
+        )
     }
 
     @Test

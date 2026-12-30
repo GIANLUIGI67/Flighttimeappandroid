@@ -242,7 +242,7 @@ class AletheiaDutyR41SecurityTest {
         val phrases = listOf(
             "GACA report 07:10 2 sectors please",
             "GACA report 07:10 2 sectors thanks",
-            "EASA FTL start 06:20 3 sectors tomorrow",
+            "EASA FTL start 06:20 3 sectors please",
             "FAR 117 report 08:00 2 sectors calculate",
             "GACA inizio 07:10 2 settori ciao",
             "GACA report 07:10 2 sectors serve",
