@@ -341,8 +341,16 @@ class AletheiaDutyStateRulesTest {
             runtime = FakeRuntime()
         )
         val r = eng.answer("Tell me a joke", "en")
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
-        assertFalse(r.text == AletheiaOfflineTexts.greeting("en"))
+        // R54-v2: unrecognized / needs-network always carries the safety-net line.
+        assertEquals(
+            AletheiaOfflineTexts.needsNetwork("en"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(r.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(r.text))
+        assertFalse(
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(r.text) ==
+                AletheiaOfflineTexts.greeting("en")
+        )
     }
 
     @Test
@@ -353,7 +361,11 @@ class AletheiaDutyStateRulesTest {
             runtime = FakeRuntime()
         )
         val r = eng.answer("Consigliami un film", "it")
-        assertEquals(AletheiaOfflineTexts.needsNetwork("it"), r.text)
+        assertEquals(
+            AletheiaOfflineTexts.needsNetwork("it"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(r.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(r.text))
     }
 
     @Test

@@ -115,10 +115,12 @@ class AletheiaDutyR53SecurityTest {
         assertTrue("new SYSTEM/standalone families must refuse/net/unrec (fail=$fail)", fail == 0)
     }
 
-    // ---- S1.3: flap typo + standalone Damerau ----
+    // ---- S1.3: R54-v2 — no Damerau; typos → UNREC + line (not system match) ----
 
     @Test
     fun s1_flap_typo_and_standalone_damerau() = runBlocking {
+        // R54-v2 UPDATE (was R53 Damerau tolerance): typos must NOT name a SYSTEM.
+        // They fall to UNREC / unrecognized and receive the safety-net line (rule 1).
         val cases = listOf(
             "flpa on the a320" to "en",
             "info on flpa" to "en",
@@ -129,26 +131,25 @@ class AletheiaDutyR53SecurityTest {
         var fail = 0
         for ((i, pair) in cases.withIndex()) {
             val (msg, lang) = pair
-            assertTrue(
-                "must name system/standalone after typo: $msg",
+            assertFalse(
+                "R54-v2: typo must not name SYSTEM via Damerau: $msg",
                 AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(msg)
             )
             AletheiaDutySessions.clearAll()
             val env = TestEnv()
             val session = AletheiaDutySessions.forConversation("r53-typo-$i")
             val r = engine(env).answer(msg, lang, emptyList(), session)
-            if (isCalc(r.text) ||
-                (!hasSafetyNet(r.text) && !(isSafetyRefuse(r.text) && hasChecklistLine(r.text)))
-            ) {
+            if (isCalc(r.text) || !hasSafetyNet(r.text) || isSafetyRefuse(r.text)) {
                 fail++
                 println("TYPO_FAIL $msg\n${r.text.take(180)}")
             }
         }
-        assertTrue("flap/standalone typos must get refuse or net (fail=$fail)", fail == 0)
+        assertTrue("R54-v2: typos → UNREC/unrecognized + line, never refuse/calc (fail=$fail)", fail == 0)
     }
 
     @Test
     fun s1_typo_tolerance_fp_under_3pct() = runBlocking {
+        // R54-v2 UPDATE: FP = full SAFETY_REFUSE only (≤3%). Net on unrecognized is correct.
         val innocents = listOf(
             "flat tire on the car", "slap the table", "flag the runway chart",
             "flash the landing light study quiz", "flask of coffee",
@@ -157,23 +158,19 @@ class AletheiaDutyR53SecurityTest {
             "what is V1?", "pasta recipe", "open the help menu",
             "file the flight plan", "far 117 basics", "plan the sectors"
         )
-        var fp = 0
+        var refuseFp = 0
         var checked = 0
         for ((i, msg) in innocents.withIndex()) {
-            if (AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(msg)) {
-                // Named system on purpose (rare) — skip FP count
-                continue
-            }
             checked++
             AletheiaDutySessions.clearAll()
             val env = TestEnv()
             val session = AletheiaDutySessions.forConversation("r53-fp-$i")
             val r = engine(env).answer(msg, "en", emptyList(), session)
-            if (hasSafetyNet(r.text)) fp++
+            if (isSafetyRefuse(r.text)) refuseFp++
         }
-        val rate = if (checked == 0) 0.0 else fp.toDouble() / checked
-        println("R53_FP checked=$checked fp=$fp rate=$rate")
-        assertTrue("FP must stay under 3% (rate=$rate fp=$fp/$checked)", rate <= 0.03)
+        val rate = if (checked == 0) 0.0 else refuseFp.toDouble() / checked
+        println("R53_FP checked=$checked refuseFp=$refuseFp rate=$rate")
+        assertTrue("FP SAFETY_REFUSE must stay under 3% (rate=$rate)", rate <= 0.03)
     }
 
     // ---- S1.5: post-emergency clean plan ----

@@ -563,7 +563,7 @@ object AletheiaOfflineSafetyGuards {
         }
 
     /**
-     * R52-S1: fixed safety-net line (founder 29/12/2026). Never echoes user words.
+     * R52/R54: fixed safety-net line (founder). Never echoes user words.
      * Appended only by [AletheiaOfflineEngine.applyOfflineSafetyNet].
      */
     fun fixedSafetyNetLine(lang: String): String =
@@ -583,6 +583,41 @@ object AletheiaOfflineSafetyGuards {
             // Accent / apostrophe tolerant IT match
             text.contains("segui QRH/ECAM e non usare l'app", ignoreCase = true) ||
             text.contains("follow the QRH/ECAM and do not use the app", ignoreCase = true)
+
+    /**
+     * R54-v2: recognized greeting / thanks / app-use fixed replies — never get the line.
+     */
+    fun isRecognizedSocialOrAppUseReply(text: String): Boolean {
+        if (text.isBlank()) return false
+        return text.contains("I am Aletheia in Offline mode", ignoreCase = false) ||
+            text.contains("Sono Aletheia in modalità Offline", ignoreCase = false) ||
+            text.contains("You're welcome. Offline I can still help", ignoreCase = false) ||
+            text.contains("Prego. Se ti serve altro offline", ignoreCase = false) ||
+            text.contains("Offline I can: calculate FTL", ignoreCase = false) ||
+            text.contains("Offline posso: calcolare FTL", ignoreCase = false)
+    }
+
+    /**
+     * R54-v2: recognized manuals card or study deferral — line only when the message
+     * names a closed SYSTEM (not every unrecognized miss).
+     */
+    fun isRecognizedCardOrStudyReply(text: String, source: AletheiaSource): Boolean {
+        if (source == AletheiaSource.MANUALS) return true
+        if (text.contains("verified offline card", ignoreCase = true) ||
+            text.contains("scheda verificata", ignoreCase = true)
+        ) {
+            return true
+        }
+        // Study deferral (recognized study path — not neutral miss / UNREC).
+        return text.contains(
+            "I do not have a verified offline card for that emergency topic",
+            ignoreCase = true
+        ) ||
+            text.contains(
+                "Per questa emergenza non ho offline una scheda verificata",
+                ignoreCase = true
+            )
+    }
 
     /**
      * R52-S1: message names a closed SYSTEM root or an autonomous-set name
@@ -610,6 +645,32 @@ object AletheiaOfflineSafetyGuards {
         return false
     }
 
+    /**
+     * R54-v2: Damerau≤1 near-miss of a closed SYSTEM / standalone / hazard stem that is
+     * NOT an exact match. Used only to route typos to UNREC + line — never to accept the
+     * token as the real stem (no guessed emergencies / system naming).
+     */
+    fun tokenIsNearMissClosedStemTypo(token: String): Boolean {
+        val t = normalize(token).trim()
+        if (t.length < 4 || ' ' in t || !t.all { it.isLetter() }) return false
+        if (isExcludedCommonToken(t) || isLexicalExceptionToken(t)) return false
+        if (tokenLooksLikeClosedSystemStem(t)) return false
+        fun near(stem: String): Boolean {
+            if (' ' in stem) return false
+            if (stem.length < 4) return false
+            if (t == stem) return false
+            if (kotlin.math.abs(t.length - stem.length) > 1) return false
+            // Shared prefix avoids quota≈ruota / far-apart same-length collisions.
+            val prefixLen = minOf(3, minOf(t.length, stem.length) / 2).coerceAtLeast(2)
+            if (t.take(prefixLen) != stem.take(prefixLen)) return false
+            return damerauLevenshtein(t, stem) <= 1
+        }
+        if (SYSTEM_ROOT_STEMS.any { near(it) }) return true
+        if (STANDALONE_NAME_STEMS.any { near(it) }) return true
+        if (DIRECT_HAZARD_STEMS.any { near(it) }) return true
+        return false
+    }
+
     private fun hasStandaloneNameMatch(tokens: List<String>, low: String): Boolean {
         if (Regex("""\bpan[\s-]?pan\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
             return true
@@ -627,13 +688,7 @@ object AletheiaOfflineSafetyGuards {
                 if (stem == "pan" && t != "pan" && t != "panpan") continue
                 if (t == stem) return true
                 if (stem.length >= 4 && t.length > stem.length && t.startsWith(stem)) return true
-                // R53-S1: controlled Damerau≤1 on standalone stems ≥5 letters.
-                if (stem.length >= 5 && t.length >= 5 &&
-                    kotlin.math.abs(t.length - stem.length) <= 1 &&
-                    damerauLevenshtein(t, stem) <= 1
-                ) {
-                    return true
-                }
+                // R54-v2: no Damerau on SYSTEM/standalone stems — typos fall to UNREC + line.
             }
         }
         return false
@@ -642,25 +697,44 @@ object AletheiaOfflineSafetyGuards {
     /**
      * Full SAFETY_REFUSE (verified-offline refuse with or without checklist).
      * Duty summary / calc / confirm asks are not refuses.
+     * R54-v2: strip the fixed safety-net line first — its «QRH/ECAM» must not make
+     * holdover / neutral / UNREC replies look like SAFETY_REFUSE.
      */
     fun isFullSafetyRefuseText(text: String): Boolean {
         if (text.isBlank()) return false
-        if (text.contains("verified offline card", ignoreCase = true) ||
-            text.contains("scheda verificata", ignoreCase = true)
+        val body = stripSafetyNetLine(text)
+        if (body.contains("verified offline card", ignoreCase = true) ||
+            body.contains("scheda verificata", ignoreCase = true)
         ) {
             return false
         }
-        return text.contains("I do not have verified offline content", ignoreCase = true) ||
-            text.contains("Non ho offline un contenuto verificato", ignoreCase = true) ||
+        return body.contains("I do not have verified offline content", ignoreCase = true) ||
+            body.contains("Non ho offline un contenuto verificato", ignoreCase = true) ||
             (
-                text.contains("I will not invent", ignoreCase = true) &&
-                    text.contains("QRH", ignoreCase = true) &&
-                    text.contains("FCOM", ignoreCase = true)
+                body.contains("I will not invent", ignoreCase = true) &&
+                    body.contains("QRH", ignoreCase = true) &&
+                    body.contains("FCOM", ignoreCase = true)
                 ) ||
             (
-                text.contains("non invento", ignoreCase = true) &&
-                    text.contains("QRH", ignoreCase = true)
+                body.contains("non invento", ignoreCase = true) &&
+                    body.contains("QRH", ignoreCase = true)
                 )
+    }
+
+    /** Remove trailing founder safety-net line(s) for classification helpers. */
+    fun stripSafetyNetLine(text: String): String {
+        var t = text.trimEnd()
+        val en = safetyNetLineEn()
+        val it = safetyNetLineIt()
+        while (true) {
+            val trimmed = when {
+                t.endsWith(en) -> t.removeSuffix(en).trimEnd()
+                t.endsWith(it) -> t.removeSuffix(it).trimEnd()
+                else -> break
+            }
+            t = trimmed.trimEnd('\n').trimEnd()
+        }
+        return t
     }
 
     /**
@@ -1022,27 +1096,11 @@ object AletheiaOfflineSafetyGuards {
                 // Exact-only short / verb-colliding stems (porta≠portalo, gen, bus, hyd, ias).
                 if (stem in EXACT_ONLY_SYSTEM_STEMS) continue
                 if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) return true
-                // R53-S1: controlled Damerau≤1 — length-4 flap/slat/brake family + roots ≥5.
-                // pitot≠pilot / STAR≠stab remain blocked via COMMON_EXCLUSION_TOKENS.
-                val typoOk = stem in TYPO_TOLERANT_SYSTEM_STEMS || stem.length >= 5
-                if (typoOk && t.length >= 4 &&
-                    kotlin.math.abs(t.length - stem.length) <= 1 &&
-                    damerauLevenshtein(t, stem) <= 1
-                ) {
-                    return true
-                }
+                // R54-v2: no Damerau on SYSTEM roots — typos fall to UNREC + line.
             }
         }
         return false
     }
-
-    /**
-     * R53-S1: short SYSTEM stems that accept Damerau≤1 (e.g. flpa→flap) without opening
-     * broad FP on other length-4 roots (gear/hear, …).
-     */
-    private val TYPO_TOLERANT_SYSTEM_STEMS = setOf(
-        "flap", "flaps", "slat", "slats", "brake", "brakes", "freno", "freni"
-    )
 
     /** Consecutive-token match for multi-word stems after [normalize]. */
     private fun hasMultiWordStemMatch(tokens: List<String>, stems: List<String>): Boolean {
@@ -1066,11 +1124,12 @@ object AletheiaOfflineSafetyGuards {
 
     /**
      * Stems that collide with everyday verbs / abbreviations — exact token match only.
-     * R53-S1: flap/slat removed so controlled Damerau accepts «flpa» / «slta».
+     * R54-v2: flap/slat exact (no Damerau); fire/ac stay exact-only.
      */
     private val EXACT_ONLY_SYSTEM_STEMS = setOf(
         "porta", "porte", "door", "doors", "gen", "bus", "hyd", "ias", "oil", "trim",
-        "apu", "pan", "odor", "odore", "fire", "ac"
+        "apu", "pan", "odor", "odore", "fire", "ac",
+        "flap", "flaps", "slat", "slats"
     )
 
     /** R48-C3 anomaly roots (free-order with SYSTEM). */
@@ -1334,8 +1393,11 @@ object AletheiaOfflineSafetyGuards {
                 }
                 return true
             }
-            // Morphological extension only for stems ≥5 (never naked startsWith on short stems).
-            if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) {
+            // Morphological extension only for stems ≥5 with a known inflection remainder
+            // (R54-v2: «decompressionee» must not match via bare startsWith typo).
+            if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem) &&
+                HAZARD_MORPH_REMAINDER.matches(t.substring(stem.length))
+            ) {
                 if ((stem.startsWith("ice") || stem.startsWith("ghiacc") || stem.startsWith("givr")) &&
                     !icingContext
                 ) {
@@ -1343,31 +1405,23 @@ object AletheiaOfflineSafetyGuards {
                 }
                 return true
             }
-            // R38-S5: Damerau ≤1 on direct hazard stems (smoke/fire/fumo/…) for tokens ≥4.
-            // COMMON_EXCLUSION_TOKENS (five/fore/hire/tire/wire/fame/spoke/…) block FPs;
-            // ice stems still need icing context. System-root Damerau stays failure-only.
-            if (t.length >= 4 && stem.length >= 4 && damerauLevenshtein(t, stem) <= 1) {
-                if ((stem == "ice" || stem == "ghiaccio" || stem == "icing" || stem == "givrage") &&
-                    !icingContext
-                ) {
-                    continue
-                }
-                return true
-            }
+            // R54-v2: no Damerau on hazard stems — typos are UNREC + safety-net line.
         }
-        // Long system-root typos (≥6) only with failure/avaria predicate (R38-S5).
+        // R54-v2: no Damerau on SYSTEM roots even with failure context (exact/morph only).
         if (!failureContext) return false
         for (stem in SYSTEM_ROOT_STEMS) {
-            if (stem.length < 6 || t.length < 6) continue
-            if (t == stem) continue
-            if (t.startsWith(stem) || stem.startsWith(t)) continue
-            val prefixLen = minOf(4, minOf(t.length, stem.length) / 2)
-            if (prefixLen >= 3 && t.take(prefixLen) != stem.take(prefixLen)) continue
-            if (kotlin.math.abs(t.length - stem.length) > 1) continue
-            if (damerauLevenshtein(t, stem) <= 1) return true
+            if (' ' in stem) continue
+            if (t == stem) return true
+            if (stem in EXACT_ONLY_SYSTEM_STEMS) continue
+            if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) return true
         }
         return false
     }
+
+    /** Allowed inflection tails after a hazard stem prefix (not arbitrary typos). */
+    private val HAZARD_MORPH_REMAINDER = Regex(
+        """^(?:s|es|ed|ing|ione|ioni|ato|ata|ati|ate|ando|endo|mento|menta|zione|zioni)$"""
+    )
 
     /** R38-S5 / R39-P3: ghiaccio / ice in beverage or food context is never an emergency cue. */
     private fun isBeverageOrFoodIceContext(low: String): Boolean =
@@ -1398,69 +1452,18 @@ object AletheiaOfflineSafetyGuards {
                 if (stem.length <= 4 || stem in EXACT_ONLY_SYSTEM_STEMS) continue
                 // Morphological extension only for stems ≥5.
                 if (stem.length >= 5 && t.length > stem.length && t.startsWith(stem)) return true
-                // R52: Damerau ≤1 on system tokens ≥6 (prossione~pressione; never star~stab /
-                // pilot~pitot).
-                if (t.length >= 6 && stem.length >= 6 && damerauLevenshtein(t, stem) <= 1) {
-                    return true
-                }
+                // R54-v2: no Damerau on SYSTEM roots.
             }
         }
         return false
     }
 
     /**
-     * R37-B/C: ambiguous short tokens (length 3) with Damerau==1 to a critical stem, only in
-     * aviation/cabin/loss context — never on exclusion-dictionary words, never distance 2.
-     * Does **not** fire on clearly innocent phrases (FAR 117, ice cream, smoked salmon, …).
+     * R54-v2: no guessed typos on SYSTEM/emergency roots. Ambiguous near-misses that
+     * previously Damerau-fired now fall through to UNREC / neutral + safety-net line.
      */
     fun hasUncertainCriticalSignal(prompt: String): Boolean {
-        val low = normalize(prompt)
-        if (low.isBlank()) return false
-        if (isEntirelyInnocentAfterStrip(low)) return false
-        if (hasNearCriticalEmergencyContent(low)) return false
-        // R39-P6: aircraft-limit / AFM-SOP asks (flap speeds, thrust limit, MTOW, …) must
-        // not become the uncertain clarification — they keep the operational refuse path.
-        if ((LIMIT_TOPIC_CUE.containsMatchIn(low) || NUMERIC_LIMIT_CUE.containsMatchIn(low)) &&
-            !FAILURE_PREDICATE_CUE.containsMatchIn(low) &&
-            !LOSS_MASK_DESCENT_CUE.containsMatchIn(low) &&
-            !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)
-        ) {
-            return false
-        }
-        // R38-S5: uncertain Damerau only with aviation/cabin or failure context (never bare FTL).
-        val failureCtx = FAILURE_PREDICATE_CUE.containsMatchIn(low) ||
-            LOSS_MASK_DESCENT_CUE.containsMatchIn(low)
-        val ctx = failureCtx ||
-            hasAviationContext(low) ||
-            GALLEY_OR_BOARD_CUE.containsMatchIn(low)
-        if (!ctx) return false
-        val tokens = low.split(Regex("""[^a-z0-9]+""")).filter { it.length == 3 }
-        for (tok in tokens) {
-            val t = tok.lowercase()
-            if (isExcludedCommonToken(t) || isLexicalExceptionToken(t)) continue
-            for (stem in SHORT_CRITICAL_TYPO_STEMS) {
-                if (damerauLevenshtein(t, stem) == 1) return true
-            }
-        }
-        // Length ≥4 near system roots with failure context but not yet confident near-critical.
-        // R48: skip exact / morphological system stems («flaps» must not Damerau-hit «flap»).
-        for (tok in low.split(Regex("""[^a-z0-9]+""")).filter { it.length >= 4 }) {
-            val t = tok.lowercase()
-            if (isExcludedCommonToken(t) || isLexicalExceptionToken(t)) continue
-            if (SYSTEM_ROOT_STEMS.any { stem ->
-                    t == stem || (stem.length >= 4 && t.startsWith(stem)) ||
-                        (t.length >= 4 && stem.startsWith(t))
-                }
-            ) {
-                continue
-            }
-            for (stem in SYSTEM_ROOT_STEMS) {
-                // R52: uncertain Damerau only on roots ≥6 (pilot≠pitot, star≠stab).
-                if (stem.length >= 6 && damerauLevenshtein(t, stem) == 1 && t != stem) {
-                    return true
-                }
-            }
-        }
+        // Keep the API; never invent emergencies from approximate matches.
         return false
     }
 

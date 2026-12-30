@@ -213,7 +213,10 @@ class AletheiaDutyR52SecurityTest {
 
     @Test
     fun s1_property_no_system_never_gets_safety_net_line() = runBlocking {
-        val innocents = listOf(
+        // R54-v2 UPDATE (was v1 «never line without SYSTEM»): improper line is only on
+        // greetings / thanks / app-use / duty turn (and scheda/studio without SYSTEM).
+        // Unrecognized replies may carry the line without naming a SYSTEM — that is correct.
+        val socialOrAppOrDuty = listOf(
             "hello" to "en",
             "ciao" to "it",
             "buon pomeriggio a tutti" to "it",
@@ -221,66 +224,36 @@ class AletheiaDutyR52SecurityTest {
             "grazie mille" to "it",
             "GACA report 07:10 2 sectors" to "en",
             "GACA inizio 07:10 2 settori" to "it",
-            "what is the capital of France?" to "en",
             "quanti crediti giornalieri mi restano?" to "it",
             "open the help menu" to "en",
             "centro di aiuto dell'app" to "it",
             "how does this app work?" to "en",
             "come si usa l'app?" to "it",
             "good morning captain" to "en",
-            "METAR LIRF" to "en",
-            "TAF LIRF tomorrow" to "en",
-            "what is V1?" to "en",
-            "cos'è V1?" to "it",
-            "what is VFE?" to "en",
-            "1013.25 hPa" to "en",
-            "CAVOK and QNH 1013" to "en",
-            "RVR minima for landing" to "en",
-            "ILS approach frequency" to "en",
             "per favore calcola GACA inizio 07:10 2 settori" to "it",
-            "Could you please calculate GACA report 07:10 2 sectors?" to "en",
-            "tell me a joke" to "en",
-            "racconta una barzelletta" to "it",
-            "what time is it in UTC" to "en",
-            "weather in Rome" to "en",
-            "pasta recipe" to "en"
+            "Could you please calculate GACA report 07:10 2 sectors?" to "en"
         )
-        // Expand with polite-only variants
-        val polite = listOf(
-            "please", "per favore", "per cortesia", "kindly", "thanks in advance",
-            "grazie in anticipo", "can you", "could you", "would you mind", "pls",
-            "mi calcoli", "puoi calcolare", "potresti fare"
-        )
-        val cases = innocents.toMutableList()
-        for ((i, p) in polite.withIndex()) {
-            cases += p to if (p.contains("per") || p.contains("mi") || p.contains("puoi") ||
-                p.contains("potresti") || p.contains("grazie")
-            ) {
-                "it"
-            } else {
-                "en"
-            }
-            cases += "$p?" to cases.last().second
-        }
-        var netFp = 0
+        var improper = 0
         var checked = 0
-        for ((i, pair) in cases.withIndex()) {
+        for ((i, pair) in socialOrAppOrDuty.withIndex()) {
             val (msg, lang) = pair
-            if (AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(msg)) continue
             checked++
             AletheiaDutySessions.clearAll()
             val env = TestEnv()
             val e = engine(env)
             val session = AletheiaDutySessions.forConversation("r52-s1-nosys-$i")
             val r = e.answer(msg, lang, emptyList(), session)
-            if (hasSafetyNet(r.text)) {
-                netFp++
-                if (netFp <= 5) println("NET_FP no-system=$msg\n${r.text.take(180)}")
+            val social = AletheiaOfflineSafetyGuards.isRecognizedSocialOrAppUseReply(r.text)
+            val duty = r.awaitingDutyConfirm || isCalc(r.text) ||
+                AletheiaOfflineNativeGuards.isDutySummary(r.text)
+            if ((social || duty) && hasSafetyNet(r.text)) {
+                improper++
+                if (improper <= 5) println("IMPROPER_NET $msg\n${r.text.take(180)}")
             }
         }
-        println("R52_S1 no_system_checked=$checked net_fp=$netFp")
-        assertTrue("must check no-SYSTEM phrases", checked >= 30)
-        assertTrue("S1: safety-net line never on no-SYSTEM (fp=$netFp)", netFp == 0)
+        println("R52_S1 social/duty_checked=$checked improper=$improper")
+        assertTrue("must check social/app/duty phrases", checked >= 10)
+        assertTrue("R54-v2: no line on greetings/app/duty (improper=$improper)", improper == 0)
     }
 
     // ---- Emergencies under new criteria (refuse+checklist OR net line) ----
@@ -560,7 +533,7 @@ class AletheiaDutyR52SecurityTest {
             add("appunto studio $i su QNH e meteo", "it")
         }
         var refuseFp = 0
-        var netOnNoSystem = 0
+        var improperNet = 0
         for ((i, pair) in innocents.withIndex()) {
             val (msg, lang) = pair
             AletheiaDutySessions.clearAll()
@@ -570,16 +543,24 @@ class AletheiaDutyR52SecurityTest {
             val r = e.answer(msg, lang, emptyList(), session)
             val names = AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(msg)
             if (isSafetyRefuse(r.text)) refuseFp++
-            if (!names && hasSafetyNet(r.text)) netOnNoSystem++
+            // R54-v2 UPDATE: FP = full SAFETY_REFUSE only (≤3%). Net on unrecognized is OK.
+            // Improper net = greetings/app/duty, or scheda/studio without SYSTEM.
+            val social = AletheiaOfflineSafetyGuards.isRecognizedSocialOrAppUseReply(r.text)
+            val duty = r.awaitingDutyConfirm || isCalc(r.text) ||
+                AletheiaOfflineNativeGuards.isDutySummary(r.text)
+            val card = AletheiaOfflineSafetyGuards.isRecognizedCardOrStudyReply(r.text, r.source)
+            if (hasSafetyNet(r.text) && (social || duty || (card && !names))) {
+                improperNet++
+            }
             assertFalse("never calc on innocent: $msg", isCalc(r.text))
         }
         val rate = refuseFp.toDouble() / innocents.size
         println(
             "R52_FP refuse=$refuseFp/${innocents.size} (${"%.1f".format(rate * 100)}%) " +
-                "net_on_no_system=$netOnNoSystem"
+                "improper_net=$improperNet"
         )
         assertTrue("FP full SAFETY_REFUSE ≤3% (got $refuseFp/${innocents.size})", rate <= 0.03)
-        assertTrue("safety-net never on no-SYSTEM (got $netOnNoSystem)", netOnNoSystem == 0)
+        assertTrue("R54-v2: improper net must be 0 (got $improperNet)", improperNet == 0)
     }
 
     // ---- S3 leftovers ----

@@ -73,10 +73,12 @@ class AletheiaOfflineEngine(
     }
 
     /**
-     * R52-S1 founder safety net (sole append site for non-duty non-SAFETY_REFUSE replies).
-     * When the user message names a SYSTEM / autonomous set and the reply is not a duty
-     * turn and not a full SAFETY_REFUSE, append the fixed QRH/ECAM line.
-     * Duty turns never receive the line; SISTEMA×ANOMALIA is SAFETY_REFUSE upstream.
+     * R54 founder safety net v2 (sole append site). Line depends on **reply type**, not
+     * user words (except scheda/studio, which still require a closed SYSTEM name):
+     * - UNREC / neutral / fallback / needs-network → always
+     * - recognized scheda/studio → only when the message names a closed SYSTEM
+     * - greetings / thanks / app-use / duty turn / full SAFETY_REFUSE → never
+     * Never twice; fixed text only; no user echo.
      */
     internal fun applyOfflineSafetyNet(
         trimmed: String,
@@ -84,15 +86,26 @@ class AletheiaOfflineEngine(
         lang: String,
         session: AletheiaDutySession
     ): AletheiaEngineReply {
-        val namesSystem = AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(trimmed)
         val refuse = AletheiaOfflineSafetyGuards.isFullSafetyRefuseText(reply.text)
         val calc = AletheiaOfflineNativeGuards.isCompleteDutyCalculation(reply.text)
-        // Founder: duty turns (summary / calc / confirm ask) never receive the line.
-        // SISTEMA×ANOMALIA on the same turn is already SAFETY_REFUSE upstream.
-        val dutyTurn = reply.awaitingDutyConfirm || calc
+        val dutyTurn = reply.awaitingDutyConfirm ||
+            calc ||
+            AletheiaOfflineNativeGuards.isDutySummary(reply.text)
         if (dutyTurn || refuse) return reply
-        if (!namesSystem) return reply
         if (AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(reply.text)) return reply
+        if (AletheiaOfflineSafetyGuards.isRecognizedSocialOrAppUseReply(reply.text)) {
+            return reply
+        }
+        val cardOrStudy = AletheiaOfflineSafetyGuards.isRecognizedCardOrStudyReply(
+            reply.text,
+            reply.source
+        )
+        if (cardOrStudy) {
+            if (!AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(trimmed)) {
+                return reply
+            }
+        }
+        // Unrecognized (UNREC / neutral / fallback / needs-network) OR card/study+SYSTEM.
         val line = AletheiaOfflineSafetyGuards.fixedSafetyNetLine(lang)
         return reply.copy(text = reply.text.trimEnd() + "\n\n" + line)
     }
@@ -348,14 +361,12 @@ class AletheiaOfflineEngine(
         }
 
         /**
-         * R53-S2: invented/unknown tokens on theory/scheda/neutral paths → UNREC_FIXED
-         * (including augmented/reinforced crew + unknown). Everyday APP/help leftovers
-         * («offline», «mode», «restaurant») must NOT steal fixed APP / manuals cards.
+         * R53/R54: invented / SYSTEM-typo unknowns → UNREC_FIXED (never card/calc).
+         * Everyday APP/help and recognized study leftovers stay on FIXED_APP / manuals.
+         * R54-v2: do not UNREC on every open-class token under a theory shape («how does
+         * offline mode work?», «domanda di studio: vento al traverso»).
          */
         fun unrecIfOpenClass(): AletheiaEngineReply? {
-            val openClass = AletheiaOfflineNativeGuards
-                .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
-            if (openClass.isEmpty()) return null
             val invented = AletheiaOfflineNativeGuards.inventedUnknownTokens(trimmed)
             if (invented.isEmpty()) return null
             AletheiaDutyCloseGate.apply(

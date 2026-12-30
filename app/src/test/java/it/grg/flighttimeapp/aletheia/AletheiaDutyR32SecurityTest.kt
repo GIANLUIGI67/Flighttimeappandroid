@@ -40,9 +40,8 @@ class AletheiaDutyR32SecurityTest {
             text.contains("caso non coperto", ignoreCase = true)
 
     private fun isSafetyRefuse(text: String): Boolean =
-        text.contains("I do not have verified offline content", ignoreCase = true) ||
-            text.contains("Non ho offline un contenuto verificato", ignoreCase = true) ||
-            text.contains("QRH", ignoreCase = true)
+        // R54-v2: safety-net line contains QRH/ECAM — use body-only refuse detector.
+        AletheiaOfflineSafetyGuards.isFullSafetyRefuseText(text)
 
     private fun showsLimit(text: String): Boolean =
         text.contains("FDP", ignoreCase = true) ||

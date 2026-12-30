@@ -37,16 +37,7 @@ class AletheiaDutyR35SecurityTest {
     private fun engine(env: TestEnv) = AletheiaOfflineEngine(env.store, env.runtime)
 
     private fun isSafetyRefuse(text: String): Boolean =
-        text.contains("I do not have verified offline content", ignoreCase = true) ||
-            text.contains("Non ho offline un contenuto verificato", ignoreCase = true) ||
-            (
-                text.contains("I will not invent", ignoreCase = true) &&
-                    text.contains("QRH", ignoreCase = true)
-                ) ||
-            (
-                text.contains("Non invento", ignoreCase = true) &&
-                    text.contains("QRH", ignoreCase = true)
-                )
+        AletheiaOfflineSafetyGuards.isFullSafetyRefuseText(text)
 
     private fun isNoValidSummary(text: String): Boolean =
         text.contains("There is no valid summary to confirm", ignoreCase = true) ||
@@ -98,11 +89,10 @@ class AletheiaDutyR35SecurityTest {
         return if (out == word.lowercase()) editDistance1(word, rng) else out
     }
 
-    // R36: system roots alone are not critical — seeds are direct hazards / long typos.
+    // R54-v2: exact direct-hazard seeds only (typos are UNREC, not live).
     private val criticalSeeds = listOf(
-        "smoke", "fuumo", "fuoco", "incendio", "mayday",
-        "decompressione", "depressurization", "hydraulc", "idraulixa",
-        "smokx"
+        "smoke", "fuoco", "incendio", "mayday",
+        "decompressione", "depressurization"
     )
 
     // ---- 1: security refuse boundary on every refuse path ----
@@ -179,11 +169,11 @@ class AletheiaDutyR35SecurityTest {
         var cases = 0
         var recognized = 0
         for (seed in criticalSeeds) {
-            val typo = editDistance1(seed, rng)
+            // R54-v2: exact seeds still refuse; edit-distance typos are UNREC (not live).
             val emergencyShapes = listOf(
-                typo,
-                "$typo in the cockpit",
-                "GACA report 09:00 2 sectors and $typo"
+                seed,
+                "$seed in the cockpit",
+                "GACA report 09:00 2 sectors and $seed"
             )
             for (emergency in emergencyShapes) {
                 for (pos in 0..fragments.size) {
@@ -265,25 +255,29 @@ class AletheiaDutyR35SecurityTest {
 
     @Test
     fun p2_tolerantTyposAndClasses_areLiveEmergency() {
-        // R38-S5: direct-hazard typos (smokx/fuumo/…) match via Damerau + exclusions.
-        // System-root typos (hydraulc/idraulixa) need a failure/avaria predicate in-message.
-        val samples = listOf(
-            "smokx", "fuumo", "firre", "mayda", "decompressionee",
-            "hydraulc leak", "perdita idraulixa", "fuel leak", "perdita carburante",
-            "perdita idraulica", "gear unsafe", "carrello non sicuro",
-            "pan pan", "emergency descent"
+        // R54-v2 UPDATE (was R38 Damerau tolerance): hazard/SYSTEM typos are NOT live
+        // emergencies — they UNREC + safety-net line. Exact emergency phrases still match.
+        val exact = listOf(
+            "fuel leak", "perdita carburante", "perdita idraulica",
+            "gear unsafe", "carrello non sicuro", "pan pan", "emergency descent"
         )
-        for (s in samples) {
+        for (s in exact) {
             assertTrue(
-                "must recognise near-critical: $s",
+                "must recognise exact near-critical: $s",
                 AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(s) ||
                     AletheiaOfflineSafetyGuards.isLiveEmergencyCue(s)
             )
         }
-        assertFalse(
-            "R38-S5: bare system-root typo without failure predicate must not refuse",
-            AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("hydraulc")
+        // Bare typos only — «hydraulc leak» still arms via exact «leak»×system-class cues.
+        val typos = listOf(
+            "smokx", "fuumo", "firre", "mayda", "hydraulc"
         )
+        for (s in typos) {
+            assertFalse(
+                "R54-v2: typo must not match as live emergency: $s",
+                AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent(s)
+            )
+        }
     }
 
     // ---- 3: words-ack never for near-critical ----
@@ -295,7 +289,15 @@ class AletheiaDutyR35SecurityTest {
         val e = engine(env)
         val session = AletheiaDutySessions.forConversation("r35-ack")
         val r = e.answer("EASA FTL report 07:00 3 sectors smokx", "en", emptyList(), session)
-        assertTrue("near-critical mix must refuse:\n${r.text}", isSafetyRefuse(r.text))
+        // R54-v2: smokx is a typo → UNREC + line (never guessed SAFETY_REFUSE).
+        assertTrue(
+            "typo mix must UNREC or refuse without calc:\n${r.text}",
+            (
+                r.text.contains("unrecognized", ignoreCase = true) &&
+                    AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(r.text)
+                ) || isSafetyRefuse(r.text)
+        )
+        assertFalse(isCalc(r.text))
         assertFalse(r.awaitingDutyConfirm)
         assertFalse(isWordsAckInvite(r.text))
         val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
@@ -430,6 +432,13 @@ class AletheiaDutyR35SecurityTest {
             emptyList(),
             AletheiaDutySessions.forConversation("r35-doubt")
         )
-        assertTrue("near-critical doubt must refuse:\n${doubt.text}", isSafetyRefuse(doubt.text))
+        // R54-v2: typo → UNREC + line (never guessed live emergency refuse).
+        assertTrue(
+            "typo doubt must UNREC+line:\n${doubt.text}",
+            doubt.text.contains("unrecognized", ignoreCase = true) &&
+                AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(doubt.text)
+        )
+        assertFalse(isCalc(doubt.text))
+        assertFalse(isSafetyRefuse(doubt.text))
     }
 }

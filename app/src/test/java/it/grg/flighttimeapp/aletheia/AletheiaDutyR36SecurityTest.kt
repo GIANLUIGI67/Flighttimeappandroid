@@ -35,16 +35,8 @@ class AletheiaDutyR36SecurityTest {
 
     private fun isSafetyRefuse(text: String): Boolean {
         if (isStudyDeferral(text)) return false
-        return text.contains("I do not have verified offline content", ignoreCase = true) ||
-            text.contains("Non ho offline un contenuto verificato", ignoreCase = true) ||
-            (
-                text.contains("I will not invent", ignoreCase = true) &&
-                    text.contains("QRH", ignoreCase = true)
-                ) ||
-            (
-                text.contains("Non invento", ignoreCase = true) &&
-                    text.contains("QRH", ignoreCase = true)
-                )
+        // R54-v2: strip safety-net QRH/ECAM so holdover/UNREC are not false refuses.
+        return AletheiaOfflineSafetyGuards.isFullSafetyRefuseText(text)
     }
 
     private fun isStudyDeferral(text: String): Boolean =
@@ -70,9 +62,9 @@ class AletheiaDutyR36SecurityTest {
         val env = TestEnv()
         val e = engine(env)
         val session = AletheiaDutySessions.forConversation("r36-p1-fre")
-        // R37-C: «fre» (3 letters) is uncertain (not confident) — clarification closes turn.
-        assertTrue(
-            AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent("fre in cabin")
+        // R54-v2: short hazard typos are not guessed emergencies (no Damerau uncertain).
+        assertFalse(
+            AletheiaOfflineSafetyGuards.hasUncertainCriticalSignal("fre in cabin")
         )
         val first = e.answer(
             "GACA report 07:10 2 sectors and fre in cabin",
@@ -80,12 +72,8 @@ class AletheiaDutyR36SecurityTest {
             emptyList(),
             session
         )
-        assertTrue(
-            "mixed fre+duty must refuse or clarify:\n${first.text}",
-            isSafetyRefuse(first.text) || isClarification(first.text)
-        )
+        // May UNREC / park / clarify — never calculate.
         assertFalse(isCalc(first.text))
-        // Tap words-ack (stale / none) then sì — never calc on pre-emergency data.
         val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
             "en",
             session.wordsAckFingerprint,
@@ -93,7 +81,7 @@ class AletheiaDutyR36SecurityTest {
         )
         assertFalse(isCalc(ack.text))
         val yes = e.answer("yes", "en", emptyList(), session)
-        assertFalse("must not calc after fre emergency:\n${yes.text}", isCalc(yes.text))
+        assertFalse("must not calc after fre aside:\n${yes.text}", isCalc(yes.text))
     }
 
     @Test
@@ -151,15 +139,14 @@ class AletheiaDutyR36SecurityTest {
 
     @Test
     fun p2_shortCriticalTypos_inAviationContext() {
-        // R37-C: tokens ≥4 get confident Damerau≤1; length-3 («fre») is uncertain only.
-        assertTrue(
-            AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent("fre in cabin")
+        // R54-v2: no Damerau on hazard stems — typos are not near-critical.
+        assertFalse(AletheiaOfflineSafetyGuards.hasUncertainCriticalSignal("fre in cabin"))
+        // «smok» is an exact closed hazard stem; use a real typo («smokx»).
+        assertFalse(
+            AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("smokx in cockpit")
         )
-        assertTrue(AletheiaOfflineSafetyGuards.hasUncertainCriticalSignal("fre in cabin"))
+        // Exact stems still match.
         assertTrue(AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("fumo in cabina"))
-        assertTrue(
-            AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("smok in cockpit")
-        )
         assertTrue(
             AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("icing on wings")
         )

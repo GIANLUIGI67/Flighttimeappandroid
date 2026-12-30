@@ -492,11 +492,13 @@ class AletheiaDutyR5VerificationTest {
             runtime = FakeRuntime()
         )
         val r = eng.answer("yes please", "en")
-        val low = r.text.lowercase()
+        // R54-v2: unrecognized replies may carry the safety-net line (QRH/ECAM); that is
+        // not an aircraft-operations SAFETY_REFUSE.
+        val body = AletheiaOfflineSafetyGuards.stripSafetyNetLine(r.text).lowercase()
         assertFalse(
             "must not be aircraft-operations refuse:\n${r.text}",
-            low.contains("aircraft / cabin") || low.contains("verified offline content") ||
-                low.contains("qrh")
+            body.contains("aircraft / cabin") || body.contains("verified offline content") ||
+                AletheiaOfflineSafetyGuards.isFullSafetyRefuseText(r.text)
         )
     }
 

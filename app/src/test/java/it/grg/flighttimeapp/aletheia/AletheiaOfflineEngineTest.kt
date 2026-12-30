@@ -41,7 +41,12 @@ class AletheiaOfflineEngineTest {
         env.runtime.output = "SECRET_SHOULD_NOT_APPEAR"
         val r = engine(env).answer("Explain crew rest after a long duty", "it")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
+        // R54-v2: needs-network replies always carry the safety-net line.
+        assertEquals(
+            AletheiaOfflineTexts.needsNetwork("en"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(r.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(r.text))
         assertTrue(env.runtime.prompts.isEmpty())
         assertTrue(env.runtime.loadedPaths.isEmpty())
     }
@@ -71,7 +76,11 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         val en = engine(env).answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, en.engine)
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), en.text)
+        assertEquals(
+            AletheiaOfflineTexts.needsNetwork("en"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(en.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(en.text))
         assertTrue(env.runtime.prompts.isEmpty())
         assertTrue(AletheiaOfflineTexts.modelMissing("it").contains("Importa Aletheia 1.5B"))
     }
@@ -81,12 +90,21 @@ class AletheiaOfflineEngineTest {
         val env = TestEnv()
         env.installModel(verified = true)
         env.runtime.native = false
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), engine(env).answer("Explain crew rest", "en").text)
+        val nativeOff = engine(env).answer("Explain crew rest", "en")
+        assertEquals(
+            AletheiaOfflineTexts.needsNetwork("en"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(nativeOff.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(nativeOff.text))
         env.runtime.native = true
         env.runtime.generateError = IllegalStateException("boom")
         val r = engine(env).answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
+        assertEquals(
+            AletheiaOfflineTexts.needsNetwork("en"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(r.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(r.text))
         assertTrue(env.runtime.prompts.isEmpty())
     }
 
@@ -97,7 +115,11 @@ class AletheiaOfflineEngineTest {
         env.runtime.output = "Sono Aletheia Beta. **C_LIMIT** /assistant.system"
         val leak = engine(env).answer("Explain crew rest", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, leak.engine)
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), leak.text)
+        assertEquals(
+            AletheiaOfflineTexts.needsNetwork("en"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(leak.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(leak.text))
         assertTrue(env.runtime.prompts.isEmpty())
     }
 
@@ -120,9 +142,18 @@ class AletheiaOfflineEngineTest {
         assertEquals(AletheiaEngine.DETERMINISTIC, v1.engine)
         val bible = engine(env).answer("What is the bible?", "it")
         assertEquals(AletheiaEngine.DETERMINISTIC, bible.engine)
-        assertEquals(AletheiaOfflineTexts.offDomain("en"), bible.text)
+        // R54-v2: off-domain / unrecognized fixed replies carry the safety-net line.
+        assertEquals(
+            AletheiaOfflineTexts.offDomain("en"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(bible.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(bible.text))
         val bibbia = engine(env).answer("Cos'e la bibbia?", "en")
-        assertEquals(AletheiaOfflineTexts.offDomain("it"), bibbia.text)
+        assertEquals(
+            AletheiaOfflineTexts.offDomain("it"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(bibbia.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(bibbia.text))
         assertTrue(env.runtime.prompts.isEmpty())
     }
 
@@ -215,7 +246,11 @@ class AletheiaOfflineEngineTest {
         assertTrue(store.isInstalled())
         val r = eng.answer("Explain crew rest after a long duty", "en")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
+        assertEquals(
+            AletheiaOfflineTexts.needsNetwork("en"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(r.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(r.text))
         assertTrue(env.runtime.prompts.isEmpty())
     }
 
@@ -239,7 +274,11 @@ class AletheiaOfflineEngineTest {
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
         assertFalse(env.store.isInstalled())
         assertTrue(env.runtime.loadedPaths.isEmpty())
-        assertEquals(AletheiaOfflineTexts.needsNetwork("en"), r.text)
+        assertEquals(
+            AletheiaOfflineTexts.needsNetwork("en"),
+            AletheiaOfflineSafetyGuards.stripSafetyNetLine(r.text)
+        )
+        assertTrue(AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(r.text))
     }
 
     @Test

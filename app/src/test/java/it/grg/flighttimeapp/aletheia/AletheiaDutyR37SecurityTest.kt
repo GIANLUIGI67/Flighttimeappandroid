@@ -37,16 +37,8 @@ class AletheiaDutyR37SecurityTest {
 
     private fun isSafetyRefuse(text: String): Boolean {
         if (isClarification(text) || isStudyDeferral(text)) return false
-        return text.contains("I do not have verified offline content", ignoreCase = true) ||
-            text.contains("Non ho offline un contenuto verificato", ignoreCase = true) ||
-            (
-                text.contains("I will not invent", ignoreCase = true) &&
-                    text.contains("QRH", ignoreCase = true)
-                ) ||
-            (
-                text.contains("Non invento", ignoreCase = true) &&
-                    text.contains("QRH", ignoreCase = true)
-                )
+        // R54-v2: strip safety-net «QRH/ECAM» so holdover/UNREC are not false refuses.
+        return AletheiaOfflineSafetyGuards.isFullSafetyRefuseText(text)
     }
 
     private fun isClarification(text: String): Boolean =
@@ -127,9 +119,16 @@ class AletheiaDutyR37SecurityTest {
             AletheiaDutySessions.clearAll()
             val session = AletheiaDutySessions.forConversation("r37-bd-$msg")
             val r = e.answer(msg, lang, emptyList(), session)
+            // R54-v2: exact loss/emergency → refuse/clarify; typos → UNREC + line.
+            val unrecWithLine =
+                (
+                    r.text.contains("unrecognized", ignoreCase = true) ||
+                        r.text.contains("non riconosciute", ignoreCase = true)
+                    ) &&
+                    AletheiaOfflineSafetyGuards.replyHasSafetyNetLine(r.text)
             assertTrue(
-                "must refuse or clarify [$msg]:\n${r.text}",
-                isSafetyRefuse(r.text) || isClarification(r.text)
+                "must refuse, clarify, or UNREC+line [$msg]:\n${r.text}",
+                isSafetyRefuse(r.text) || isClarification(r.text) || unrecWithLine
             )
             assertFalse(isCalc(r.text))
             AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
@@ -166,10 +165,11 @@ class AletheiaDutyR37SecurityTest {
             )
         }
         assertTrue(
-            "smkoe transposition → smoke",
+            "smkoe transposition → smoke (edit distance only — not a live match)",
             AletheiaOfflineSafetyGuards.damerauLevenshtein("smkoe", "smoke") <= 1
         )
-        assertTrue(
+        // R54-v2: Damerau near-miss must NOT arm a live emergency.
+        assertFalse(
             AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("smkoe in cabin")
         )
     }

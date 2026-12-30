@@ -69,10 +69,11 @@ object AletheiaOfflineNativeGuards {
         }
 
     /**
-     * R53-S2: invented / gibberish unknowns for first-turn UNREC (theory + unknown ≥98%).
+     * R53-S2 / R54-v2: invented / gibberish unknowns for first-turn UNREC.
      * Letter+digit opaques always count. Letter-only tokens need strong nonsense signals
-     * and must never include SYSTEM stems or everyday APP/aviation vocabulary
-     * («explain», «stabilizer», «carburante», «inoltre», «distance»).
+     * and must never include exact SYSTEM stems or everyday APP/aviation vocabulary.
+     * R54-v2: near-miss typos of closed SYSTEM/hazard/standalone stems (Damerau≤1, not
+     * exact) also count — they must UNREC + line, never match as the real stem.
      */
     fun inventedUnknownTokens(text: String?): List<String> {
         val open = unrecognizedTokensOutsideDutyAndCourtesy(text)
@@ -82,6 +83,8 @@ object AletheiaOfflineNativeGuards {
             if (tok in opaque) return@filter true
             if (IDENTIFIER_SHAPE.matches(tok)) return@filter false
             if (Regex("""(?i)^fl\d{2,3}$""").matches(tok)) return@filter false
+            // R54-v2: flpa / medicla / smokx → UNREC (never SYSTEM/emergency match).
+            if (AletheiaOfflineSafetyGuards.tokenIsNearMissClosedStemTypo(tok)) return@filter true
             if (tok.length < 7 || !tok.all { it.isLetter() }) return@filter false
             if (tok in EVERYDAY_NON_INVENTED_LEFTOVER) return@filter false
             if (INVENTED_MORPHOLOGY_SUFFIX.containsMatchIn(tok)) return@filter false
@@ -194,6 +197,9 @@ object AletheiaOfflineNativeGuards {
         if (factor && !factorAsSubject) return false
         if (isDefinitionOnlyRegulationAsk(low)) return true
         if (AletheiaOfflineSafetyGuards.isClearStudyEmergencyQuestion(message)) return true
+        // R54: do NOT treat bare «come si / how does / what» as scheda — that hijacked
+        // app-use («come si usa l'app?») and silent-dropped duty clocks. Theory+unknown
+        // UNREC is handled via inventedUnknownTokens / unrecIfOpenClass instead.
         val cardTopic = Regex(
             """\b(?:""" +
                 """wocl|window\s+of\s+circadian|minimum\s+rest|riposo\s+minim\w*|""" +
@@ -221,6 +227,23 @@ object AletheiaOfflineNativeGuards {
             return true
         }
         return false
+    }
+
+    /**
+     * R54: theory / definition / study ask shape — unknown leftovers must UNREC
+     * (never open a manuals card or calculate).
+     */
+    fun looksLikeTheoryOrDefinitionAsk(message: String): Boolean {
+        val low = normalizedParameterText(message)
+        if (low.isBlank()) return false
+        return Regex(
+            """\b(?:""" +
+                """what|what'?s|whats|cosa|cos'?e|che\s+cos'?e|explain|spiega|defin|""" +
+                """mean|significa|tell\s+me\s+about|parlami|come\s+funziona|""" +
+                """ripasso|teoria|theory|studio|studiare|study|how\s+does|come\s+si""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
     }
 
     /** True when the ask is specifically about the uncovered factor (WOCL / augmented / …). */
@@ -1255,13 +1278,20 @@ object AletheiaOfflineNativeGuards {
     internal fun isDutySummary(answer: String): Boolean {
         val low = answer.lowercase()
         if (isCompleteDutyCalculation(answer)) return false
+        // R54: require the structured summary body — never match factor-park cite prose
+        // («summary cannot be confirmed… rewrite only regulation, start time and sectors»).
         val hasSummaryCue =
-            low.contains("riepilogo") || low.contains("summary") ||
-                low.contains("dati che userei") || low.contains("data i would use") ||
-                low.contains("dati finora") || low.contains("data so far") ||
-                low.contains("conferma") || low.contains("confirm")
+            low.contains("riepilogo dei dati") ||
+                low.contains("summary of the data") ||
+                low.contains("dati che userei") ||
+                low.contains("data i would use") ||
+                low.contains("dati finora") ||
+                low.contains("data so far")
         val hasFields =
-            (low.contains("normativa") || low.contains("regulation")) &&
+            (
+                low.contains("• normativa") || low.contains("• regulation") ||
+                    low.contains("normativa:") || low.contains("regulation:")
+                ) &&
                 (low.contains("inizio") || low.contains("report") || low.contains("start")) &&
                 (low.contains("settori") || low.contains("sectors") || low.contains("tratte"))
         return hasSummaryCue && hasFields
@@ -5736,7 +5766,11 @@ object AletheiaOfflineNativeGuards {
         // Prefix stems (no trailing \b after roots) so augmented/acclimatato match (R8.1).
         """\b(?:equipaggio|crew|riposo|rest|stand\s*-?\s*by|standby|reserve|riserva|""" +
             """acclimat\w*|aumentat\w*|augment\w*|spezzat\w*|frazionat\w*|split|""" +
-            """estensione|extension|discrezione|discretion|rinforzat\w*|comandante|commander|""" +
+            // R54: bare «extension» must not match gear-extension procedures — only
+            // commander-linked forms (UNCOVERED_FACTOR_CUE already has the full phrases).
+            """estensione\s+(?:del\s+)?comandante|commander(?:'s)?\s+extension|""" +
+            """commanders?\s+discretion|discrezione\s+(?:del\s+)?comandante|""" +
+            """rinforzat\w*|""" +
             """unknown|tbd|tba|extra|planned|pianificat\w*|sconosciut\w*|""" +
             """positioning|posizionamento|deadhead(?:ing|ed)?|dead\s*-?\s*head(?:ing|ed)?|fusi?\s+orar\w*|fusorari|""" +
             """wocl|window\s+of\s+circadian\s+low|back\s+of\s+the\s+clock|reduced\s+rest|poco\s+riposo|""" +
