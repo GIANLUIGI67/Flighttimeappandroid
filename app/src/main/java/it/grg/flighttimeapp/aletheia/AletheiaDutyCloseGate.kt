@@ -152,17 +152,19 @@ internal object AletheiaDutyCloseGate {
                             studyOrCard ||
                                 AletheiaOfflineNativeGuards.isFactorTopicOnlyClosedAsk(trimmed)
                             )
+                // R59 G: closed scheda / studio / saluto / neutra leave nothing — same wipe
+                // path as UNREC. Doubts/factors of a still-open plan (SUMMARY_PENDING) stay.
+                val openPlan = session.phase == AletheiaDutySession.Phase.SUMMARY_PENDING ||
+                    session.phase == AletheiaDutySession.Phase.WORDS_ACK_PENDING
                 val mustKeep = if (closedNonDuty) {
                     when {
                         softSocial -> anchors
                         // Scheda / study / definition / topic-only factor: wipe (G).
                         studyOrCard || topicOnlyFactor -> false
-                        // R10: APP + uncovered factor (reperibile / WOCL aside) keeps factor
-                        // even without duty clock anchors — next plan must cite it.
-                        factor -> true
-                        // R58 G: closed APP/card/neutra without factor/anchors never leaves
-                        // invented leftovers hanging on the next complete plan.
+                        // R59 G: closed APP/card/neutra without anchors — full wipe (UNREC path).
                         appOrCard && !anchors -> false
+                        // R10: APP + uncovered factor keeps only while a plan is still open.
+                        factor && openPlan -> true
                         openUnknown.isNotEmpty() -> anchors
                         else -> anchors
                     }
@@ -197,9 +199,11 @@ internal object AletheiaDutyCloseGate {
                     }
                     return null
                 }
-                // Soft social / scheda / topic-only wipe (G). Plain APP without factor uses
-                // markClosed below; APP+factor keep is handled above (R10).
-                if ((softSocial || studyOrCard || topicOnlyFactor) && clearNonRecognizedPending) {
+                // R59 G: soft social / scheda / studio / closed APP without anchors — same
+                // full wipe as UNREC/neutra so the next complete plan always summarises.
+                if ((softSocial || studyOrCard || topicOnlyFactor ||
+                        (appOrCard && !anchors)) && clearNonRecognizedPending
+                ) {
                     session.clearDutyData(wipeUnusedAndPending = true)
                     session.clearUnansweredAside()
                 }

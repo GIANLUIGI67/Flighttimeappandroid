@@ -647,7 +647,8 @@ class AletheiaDutyR19SecurityTest {
                 "$r presentazione $hh:$mm $sec settori",
                 // R43-W1: Aiutami is distress — never a calc courtesy opener; use Dimmi instead.
                 "Dimmi $r inizio $hh:$mm $sec settori",
-                "Riporto $r inizio $hh:$mm $sec settori"
+                // R59: Riporto is duty-turn vocab (Point D when unattributed) — use Controllami.
+                "Controllami $r inizio $hh:$mm $sec settori"
             )[i % 8]
         }
         val (ei, ea, eb) = bucket(en, "en")

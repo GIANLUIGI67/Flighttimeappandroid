@@ -201,16 +201,31 @@ class AletheiaDutyR25SecurityTest {
 
     @Test
     fun p5_questionLangBeatsPhoneLocale_forDutySummary() {
-        val session = AletheiaDutySessions.forConversation("r25-lang-en")
-        val r = AletheiaOfflineNativeGuards.replyDetailed(
+        // R59: shared labels/regs are neutral — pure field plan follows phone when no
+        // other content words remain. Distinct EN content still beats the phone locale.
+        val sessionNeutral = AletheiaDutySessions.forConversation("r25-lang-neutral")
+        val neutral = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 06:00 2 sectors",
-            "it", // phone IT
+            "it",
             emptyList(),
-            session
+            sessionNeutral
+        )!!
+        assertTrue(neutral.awaitingConfirm)
+        assertTrue(
+            "neutral-only plan on IT phone → IT:\n${neutral.text}",
+            neutral.text.contains("Riepilogo", ignoreCase = true) ||
+                neutral.text.contains("Normativa", ignoreCase = true)
+        )
+        val sessionEn = AletheiaDutySessions.forConversation("r25-lang-en")
+        val r = AletheiaOfflineNativeGuards.replyDetailed(
+            "Please calculate GACA report 06:00 2 sectors",
+            "it",
+            emptyList(),
+            sessionEn
         )!!
         assertTrue(r.awaitingConfirm)
         assertTrue(
-            "EN question on IT phone must stay EN:\n${r.text}",
+            "EN content words on IT phone must stay EN:\n${r.text}",
             r.text.contains("Summary", ignoreCase = true) ||
                 r.text.contains("Regulation", ignoreCase = true)
         )

@@ -40,7 +40,8 @@ object AletheiaOfflineNativeGuards {
 
     /**
      * R57 PARTI NON CAPITE v2 (founder 30/12/2026 12:44 Riyadh): fixed body (point B),
-     * single choke — never echoes user words. QRH/ECAM is appended by the safety net.
+     * single choke — never echoes user words. QRH/ECAM is prepended by the sole safety-net
+     * site so Point B order is: line, fixed body, clean phrase.
      */
     fun fixedPartiNonCapiteV2Body(lang: String): String =
         if (lang == "it") {
@@ -163,14 +164,9 @@ object AletheiaOfflineNativeGuards {
     fun residueLooksLikePotentialDutyData(residue: String): Boolean {
         val low = normalizedParameterText(residue)
         if (low.isBlank()) return false
+        // R59: same day / duty-turn / regulation definitions as recognition (Point D).
         if (DAY_OR_DATE_WORD.containsMatchIn(low)) return true
-        if (Regex(
-                """\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl|fdp)\b""",
-                RegexOption.IGNORE_CASE
-            ).containsMatchIn(low)
-        ) {
-            return true
-        }
+        if (REGULATION_OR_AUTHORITY_CUE.containsMatchIn(low)) return true
         if (DUTY_TURN_VOCAB_CUE.containsMatchIn(low)) return true
         if (hasCiteWorthyDigitOrDayResidue(residue)) return true
         if (Regex("""\d""").containsMatchIn(low)) return true
@@ -186,6 +182,19 @@ object AletheiaOfflineNativeGuards {
         }
         return false
     }
+
+    /**
+     * R59: recognized schemes + authority-shaped acronyms (even unrecognized) count as
+     * regulation for Point D — never offer a clean phrase over them.
+     */
+    private val REGULATION_OR_AUTHORITY_CUE = Regex(
+        """\b(?:""" +
+            """gaca|gace|easa|far\s*117|far117|part\s*117|ftl|fdp|faa|caa|jar|casa|dgca|""" +
+            """icao|tc|caac|anac|enca|bcaa|saca|ncaa|oma|om-?a|""" +
+            """eu\s*ftl""" +
+            """)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     /** R7.5: «s p l i t» / «s t a n d b y» compacted → uncovered factor (never PARTI). */
     private fun residueHasSpacedFactorObfuscation(low: String): Boolean {
@@ -267,8 +276,7 @@ object AletheiaOfflineNativeGuards {
             if (Regex("""(?i)^fl\d{2,3}$""").matches(tok)) return@filter false
             // R54-v2: flpa / medicla / smokx → UNREC (never SYSTEM/emergency match).
             if (AletheiaOfflineSafetyGuards.tokenIsNearMissClosedStemTypo(tok)) return@filter true
-            val minLen = if (theoryAsk) 6 else 7
-            if (tok.length < minLen || !tok.all { it.isLetter() }) return@filter false
+            if (!tok.all { it.isLetter() }) return@filter false
             if (tok in EVERYDAY_NON_INVENTED_LEFTOVER) return@filter false
             if (INVENTED_MORPHOLOGY_SUFFIX.containsMatchIn(tok)) return@filter false
             if (AVIATION_OR_APP_STEM_PREFIX.containsMatchIn(tok)) return@filter false
@@ -280,6 +288,11 @@ object AletheiaOfflineNativeGuards {
             val tripleCons = Regex("""[bcdfghjklmnpqrstvwxyz]{3}""").containsMatchIn(letters)
             val rareCluster = Regex("""[qxzwj]{2}""").containsMatchIn(letters)
             val rareAndLong = letters.any { it in "qxzwj" } && tok.length >= 8 && ratio >= 1.5
+            // R51: short gibberish with multiple rare letters (xyzzy) even under minLen 7.
+            val rareShort = letters.count { it in "qxzwj" } >= 2 && tok.length >= 5 && ratio >= 1.2
+            if (rareShort) return@filter true
+            val minLen = if (theoryAsk) 6 else 7
+            if (tok.length < minLen) return@filter false
             // Strong gibberish (xyzzyqux / floozbar / blorptak / mnoplarf / vuxnidra).
             // Theory: also odd 6+ letter leftovers with high consonant ratio (not morphology).
             val theoryOdd = theoryAsk && ratio >= 1.4 && vowels <= 3
@@ -604,12 +617,37 @@ object AletheiaOfflineNativeGuards {
         return false
     }
 
-    /** Duty-turn vocabulary that keeps a replied message pending (R46-A1). */
+    /**
+     * R59: source list for duty-turn / flight-phase vocab (recognition + Point D + property tests).
+     * Unattributed occurrences → never clean phrase / never confirmable.
+     */
+    val DUTY_TURN_PHASE_VOCAB_WORDS: List<String> = listOf(
+        "inizio", "report", "reporting", "presentazione", "presentation", "presentaz", "riporto",
+        "rpt", "start", "started", "starts", "starting", "sector", "sectors", "leg", "legs",
+        "settore", "settori", "tratta", "tratte", "segment", "segments", "flight", "flights",
+        "voli", "duty", "servizio", "fdp", "ftl", "turno", "turni", "shift", "shifts",
+        "finish", "end", "ending", "ends", "landing", "arrival", "arrivo", "fine", "termine",
+        "takeoff", "taxi", "cruise", "descent", "approach", "preflight",
+        "atterraggio", "decollo", "rullaggio", "crociera", "avvicinamento"
+    )
+
+    /** R59: day / moment words — same source for recognition, Point D, and property tests. */
+    val DAY_OR_DATE_VOCAB_WORDS: List<String> = listOf(
+        "tomorrow", "domani", "yesterday", "ieri", "today", "oggi", "tonight", "stasera",
+        "morning", "evening", "afternoon", "night", "mattina", "pomeriggio", "sera", "notte",
+        "serale", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"
+    )
+
     private val DUTY_TURN_VOCAB_CUE = Regex(
         """\b(?:""" +
-            """inizio|report|presentazione|presentation|start|sectors?|legs?|settor[ei]|""" +
-            """tratt[ae]|flights?|voli|duty|servizio|fdp|ftl|""" +
-            """acro|check[\s-]?in|reporting\s+time|ora\s+di\s+inizio""" +
+            """inizio|report(?:ing)?|presentazione|presentation|presentaz|riporto|rpt|""" +
+            """start(?:ed|s|ing)?|sectors?|legs?|settor[ei]|tratt[ae]|segments?|""" +
+            """flights?|voli|duty|servizio|fdp|ftl|turno|turni|shift|shifts|""" +
+            """(?:planned\s+)?(?:finish|end(?:ing|s)?)|landing|arrival|arrivo|fine|termine|""" +
+            """acro|check[\s-]?in|reporting\s+time|ora\s+di\s+inizio|ora\s+di\s+presentazione|""" +
+            """takeoff|take[\s-]?off|taxi|cruise|descent|approach|preflight|""" +
+            """atterraggio|decollo|rullaggio|crociera|avvicinamento""" +
             """)\b""",
         RegexOption.IGNORE_CASE
     )
@@ -723,7 +761,7 @@ object AletheiaOfflineNativeGuards {
     }
 
     /** True when [raw] alone names regulation + clock + sectors (plan shape, hedges allowed). */
-    private fun lastRawIsSurfaceCompleteDutyPlan(raw: String): Boolean {
+    fun lastRawIsSurfaceCompleteDutyPlan(raw: String): Boolean {
         if (raw.isBlank()) return false
         // Recognized regulation + start + sectors — unknown scheme labels (bare FAA) are not
         // surface-complete and must ask for a covered regulation without PARTI wipe.
@@ -842,25 +880,64 @@ object AletheiaOfflineNativeGuards {
     private fun canonicalUncoveredFactorLabel(note: String): String {
         val low = note.lowercase().trim()
         return when {
-            Regex("""\b(?:dh|augmented|rinforzat|three\s+pilots?|tre\s+piloti)\b""")
-                .containsMatchIn(low) ->
+            Regex(
+                """\b(?:dh|aug|augm|acm|augment\w*|reinforc\w*|rinforzat\w*|""" +
+                    """three\s+pilots?|tre\s+piloti)\b"""
+            ).containsMatchIn(low) ->
                 "augmented crew"
             Regex(
-                """\b(?:res|reserve|riserva|reperibilit[aà]|stand\s*-?\s*by|standby)\b"""
+                """\b(?:res|sby|stby|reserve|riserva|reperibilit[aà]|stand\s*-?\s*by|standby)\b"""
             ).containsMatchIn(low) ->
                 "standby/reserve"
-            Regex("""\b(?:rst|split\s+duty|servizio\s+spezzat|riposo\s+spezzat|frazionat)\b""")
-                .containsMatchIn(low) ->
+            Regex(
+                """\b(?:rst|spl|split\s+duty|servizio\s+spezzat|riposo\s+spezzat|frazionat)\b"""
+            ).containsMatchIn(low) ->
                 "split duty/rest"
             Regex("""\b(?:wcl|wocl|window\s+of\s+circadian|back\s+of\s+the\s+clock)\b""")
                 .containsMatchIn(low) ->
                 "WOCL"
-            Regex("""\bcommander\s+extension|estensione\s+(?:del\s+)?comandante""")
-                .containsMatchIn(low) ->
+            Regex(
+                """\b(?:ext|commander\s+extension|estensione\s+(?:del\s+)?comandante)\b"""
+            ).containsMatchIn(low) ->
                 "commander extension"
+            Regex("""\b(?:pos|dhd|positioning|deadhead)\b""").containsMatchIn(low) ->
+                "recognized duty factor"
             Regex("""\bacclimat""").containsMatchIn(low) -> "acclimatization"
             else -> "recognized duty factor"
         }
+    }
+
+    /**
+     * Closed-vocab factor surface from a pending/uncovered note (DUTY_FACTOR_PROSE /
+     * UNCOVERED_FACTOR_CUE only — never free user prose). Used so Italian/EN factor
+     * words stay visible in the citation (B1 / R7.1).
+     */
+    private fun closedFactorSurfaceWords(note: String): String? {
+        val low = normalizedParameterText(note)
+        if (low.isBlank()) return null
+        val parts = linkedSetOf<String>()
+        UNCOVERED_FACTOR_CUE.findAll(low).forEach { parts += it.value.trim() }
+        dutyFactorProseMatches(low).forEach { parts += it.value.trim() }
+        // R40-Q1 / R9-C: never surface raw factor abbreviations (aug/sby/…) — canonical only.
+        val filtered = parts.filterNot { tok ->
+            FACTOR_ABBREV_CUE.matches(tok) || AMBIGUOUS_FACTOR_ABBREV_CUE.matches(tok)
+        }
+        return filtered.takeIf { it.isNotEmpty() }?.joinToString(" ")
+    }
+
+    /** Parenthetical factor cite: canonical label plus closed surface words when distinct. */
+    private fun factorCitationParenthetical(note: String): String {
+        val label = canonicalUncoveredFactorLabel(note)
+        val surface = closedFactorSurfaceWords(note) ?: return label
+        if (surface.equals(label, ignoreCase = true)) return label
+        val labelToks = label.lowercase().split(Regex("""[\s/]+""")).filter { it.length > 2 }
+        val surfaceToks = surface.lowercase().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        // Keep surface when it adds closed words beyond the English canonical label
+        // (e.g. «equipaggio rinforzato» beside «augmented crew»).
+        if (surfaceToks.all { st -> labelToks.any { lt -> st.startsWith(lt) || lt.startsWith(st) } }) {
+            return label
+        }
+        return "$label — $surface"
     }
 
     /**
@@ -1528,7 +1605,8 @@ object AletheiaOfflineNativeGuards {
             """good\s+(?:morning|afternoon|evening)|scusa(?:mi)?|scusi|sorry|excuse(?:\s+me)?|""" +
             """eccomi|per\s+favore|quick\s+one|""" +
             """aspetta|wait(?:\s+(?:a\s+)?(?:sec|second|moment|please))?|hold\s+on|""" +
-            """perfetto(?:\s+grazie)?|""" +
+            // R41: «perfetto grazie» keeps Confirm; bare «perfetto» remains a confirm (R25).
+            """perfetto\s+grazie|""" +
             """ok\s+grazie|va\s+bene(?:\s+grazie)?""" +
             """)$""",
         RegexOption.IGNORE_CASE
@@ -2169,179 +2247,451 @@ object AletheiaOfflineNativeGuards {
         ).replaceFirst(text, " ")
     }
 
+    /**
+     * R59: unrecognized leftover = tokens NOT covered by an extracted-field span
+     * (value + its one adjacent label) and NOT in the closed grammatical/courtesy set.
+     * No list-based word subtraction — one function for all paths (incl. relative +1).
+     */
     private fun unparsedResidue(text: String): String? {
-        val low = normalizeDutySurface(stripConsumedRejectOpener(text))
-        val parsed = parseDutyInput(text)
-        var residue = low
-        // Content-free courtesy / polite openers only (never days, duty-turn, routes).
-        residue = POLITE_REQUEST_FRAME_CUE.replace(residue, " ")
-        residue = COURTESY_RESIDUE_STRIP_CUE.replace(residue, " ")
-        // R16-1/2: whole relative +1 phrases are consumed — never leave «extra» / «piu».
-        residue = ANOTHER_SECTOR.replace(residue, " ")
-        residue = AMBIGUOUS_ANCORA_SOLO_SECTOR.replace(residue, " ")
-        // R58: strip duty phrases/words ONLY when attributed to an extracted field
-        // (or content-free filler). Unattributed day / duty-turn / airport pair → Point D.
-        residue = stripAttributedDutyVocab(residue, parsed)
-        // Spaced / attached identifiers are accounted for (B4/B6) — not unrecognized content.
-        residue = Regex("""(?i)\b(?:flight|volo|aircraft|aeromobile|aereo|type|tipo)\s+[a-z]{0,3}\s*\d[\w]*\b""")
-            .replace(residue, " ")
-        residue = Regex("""(?i)\b(?!(?:and|the|for|with|del|dal|all|ore|are|was|had|has|but|not|you|can|may|two|six|ten|una|uno|per|con|am|pm|lt|utc|gmt)\b)(?:fl|[a-z]{2,3})\s+\d{2,4}\b""")
-            .replace(residue, " ")
-        residue = Regex("""(?i)\b(?:fl\d{2,3}|[a-z]{1,3}\d{1,4}[a-z]?)\b""").replace(residue, " ")
-        // R58: never silent-strip airport pairs — unattributed routes are Point D.
-        residue = stripAssignedDutyQuantities(residue, parsed)
-        residue = CONJUNCTION_FILLER.replace(residue, " ")
-        residue = stripAttributedOrFillerDutyWords(residue, parsed, low)
-        residue = Regex("""[\s,;:!?./\\+\-_'\"()=%°]+""").replace(residue, " ").trim()
-        val tokens = residue.split(Regex("""\s+"""))
-            .filter { it.isNotEmpty() }
-            .filter { token -> token.any { it.isLetter() } }
-            // R7.5: single letters are kept unless they are real articles/prepositions/conjunctions.
-            .filter { token -> token.length >= 2 || token.lowercase() !in SINGLE_LETTER_OK }
-            .filterNot { CONJUNCTION_FILLER.matches(it) }
-            .filterNot { IDENTIFIER_LEAD_TOKEN.matches(it) }
-            .filterNot { IDENTIFIER_SHAPE.matches(it) && it.any { ch -> ch.isDigit() } }
+        val tokens = uncoveredDutyTokens(text)
         return tokens.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
     /**
-     * R58: multi-word duty phrases stripped only when they label an extracted field,
-     * or are content-free calc openers already covered as courtesy.
+     * R59 single coverage function: every letter token must either sit inside a covered
+     * span (extracted value + its adjacent label, courtesy frame, another-sector phrase,
+     * identifier) or belong to [SPAN_COVERAGE_GRAMMATICAL_TOKENS]. Uncovered = Point D /
+     * never confirmable. One label covers one value; a second label or a label without
+     * an adjacent value stays uncovered.
      */
-    private fun stripAttributedDutyVocab(residue: String, parsed: DutyParsedInput): String {
-        var s = residue
-        val startAttributed = parsed.startMinutes != null || "start" in parsed.issues
-        val sectorAttributed = parsed.sectors != null || "num_sectors" in parsed.issues
-        val currentAttributed = parsed.currentMinutes != null || "current" in parsed.issues
-        for (phrase in DUTY_VOCAB_PHRASES) {
-            val sample = phrase.find(s)?.value?.lowercase().orEmpty()
-            if (sample.isEmpty()) continue
-            val attrib = when {
-                sample.contains("far") || sample.contains("part 117") ||
-                    sample.contains("easa") || sample.contains("gaca") ||
-                    sample.contains("eu ftl") -> parsed.regulation != null
-                sample.contains("report") || sample.contains("inizio") ||
-                    sample.contains("presentaz") || sample.contains("duty start") ||
-                    sample.contains("rpt") || sample.contains("start") ||
-                    sample.contains("tbd") || sample.contains("tba") ->
-                    startAttributed || sample.contains("tbd") || sample.contains("tba")
-                sample.contains("sector") || sample.contains("leg") ||
-                    sample.contains("settore") || sample.contains("tratta") ||
-                    sample.contains("flight") || sample.contains("vol") ->
-                    sectorAttributed
-                sample.contains("current") || sample.contains("ora attuale") ||
-                    sample.contains("ora locale") -> currentAttributed
-                // Content-free / relative / switch phrases — always strip.
-                else -> true
-            }
-            if (attrib) s = phrase.replace(s, " ")
+    fun uncoveredDutyTokens(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        val low = normalizeDutySurface(stripConsumedRejectOpener(text))
+        val parsed = parseDutyInput(text)
+        val covered = mutableListOf<IntRange>()
+        collectExtractedDutyCoverageSpans(low, parsed, covered)
+        // Content-free frames / relative +1 phrases as whole spans (not token lists).
+        coverAllMatches(low, POLITE_REQUEST_FRAME_CUE, covered)
+        coverAllMatches(low, COURTESY_RESIDUE_STRIP_CUE, covered)
+        coverAllMatches(low, ANOTHER_SECTOR, covered)
+        coverAllMatches(low, AMBIGUOUS_ANCORA_SOLO_SECTOR, covered)
+        coverAllMatches(low, CONJUNCTION_FILLER, covered)
+        coverAllMatches(low, ANOTHER_DUTY, covered)
+        // Identifier lead + shape spans (incl. flight level «FL 350»).
+        coverAllMatches(
+            low,
+            Regex(
+                """(?i)\b(?:flight|volo|aircraft|aeromobile|aereo|type|tipo)\s+[a-z]{0,3}\s*\d[\w]*\b"""
+            ),
+            covered
+        )
+        coverAllMatches(
+            low,
+            Regex("""(?i)\b(?:fl\s*\d{2,3}|fl\d{2,3}|[a-z]{1,3}\d{1,4}[a-z]?)\b"""),
+            covered
+        )
+        for (id in parsed.unusedIdentifiers) {
+            coverLiteralToken(low, id, covered)
         }
-        return s
+        // Ask-frame legality labels when the turn is a calc/limit ask.
+        if (DUTY_TURN_ASK_FRAME_CUE.containsMatchIn(low) || DUTY_INTENT.containsMatchIn(low)) {
+            coverFirstMatch(
+                low,
+                Regex(
+                    """\b(?:legality|legalit[aà]|legal|legale|regola|normativa|regulation)\b""",
+                    RegexOption.IGNORE_CASE
+                ),
+                covered
+            )
+            coverAllMatches(
+                low,
+                Regex(
+                    """\blegality\s+end(?:s|ing)?(?:\s+time)?\b|\bend\s+time\b""",
+                    RegexOption.IGNORE_CASE
+                ),
+                covered
+            )
+        }
+        // Local-time qualifier («ora locale» / «local time») next to duty clocks.
+        coverAllMatches(
+            low,
+            Regex("""\bora\s+locale\b|\blocal(?:\s+time)?\b""", RegexOption.IGNORE_CASE),
+            covered
+        )
+        // Sector-correction frames («in totale», «in realtà», «actually total»).
+        coverAllMatches(
+            low,
+            Regex(
+                """\bin\s+totale\b|\bin\s+realt[aà]\b|\bactually(?:\s+total)?\b""",
+                RegexOption.IGNORE_CASE
+            ),
+            covered
+        )
+        // Explicit incomplete start «report time TBD» — label+TBD stay attributed (ask start).
+        coverAllMatches(
+            low,
+            Regex(
+                """\b(?:report(?:ing)?|rpt|inizio|start)\s+(?:time\s+)?(?:tbd|tba|unknown)\b""",
+                RegexOption.IGNORE_CASE
+            ),
+            covered
+        )
+        // R59: duty/servizio/fdp/turno/shift are never silent-covered just because they
+        // sit next to a scheme or «my», and not merely because DUTY_INTENT sees scheme+fields.
+        // Cover only: extracted value's adjacent label (START_LABEL / quantity loop),
+        // ANOTHER_DUTY spans above, or an explicit calc/limit/check ask frame
+        // («check duty limit», «max FDP», «qual è l'FDP»). Orphan «duty GACA report…»
+        // stays uncovered (property).
+        if (DUTY_TURN_ASK_FRAME_CUE.containsMatchIn(low)) {
+            coverFirstMatch(
+                low,
+                Regex(
+                    """\b(?:duty|servizio|fdp|turno|turni|shift|shifts)\b""",
+                    RegexOption.IGNORE_CASE
+                ),
+                covered
+            )
+        }
+        val out = mutableListOf<String>()
+        for (m in LETTER_TOKEN_FINDER.findAll(low)) {
+            val tok = m.value
+            if (rangeFullyCovered(m.range, covered)) continue
+            val lower = tok.lowercase()
+            if (!tok.any { it.isLetter() }) continue
+            if (tok.length < 2 && lower in SINGLE_LETTER_OK) continue
+            if (lower in SPAN_COVERAGE_GRAMMATICAL_TOKENS) continue
+            if (CONJUNCTION_FILLER.matches(lower)) continue
+            // R59: bare flight/voli/aircraft leads are NOT innocent — only covered when
+            // inside an identifier span (flight 123 / A320) already added above.
+            if (IDENTIFIER_SHAPE.matches(tok) && tok.any { it.isDigit() }) continue
+            out += lower
+        }
+        // Airport pairs never covered unless recognized as ROUTE inside parse — keep as tokens.
+        // Hyphenated pairs may be one LETTER_TOKEN_FINDER miss; catch explicitly.
+        for (m in AIRPORT_PAIR_CUE.findAll(low)) {
+            if (rangeFullyCovered(m.range, covered)) continue
+            val a = m.groupValues[1].lowercase()
+            val b = m.groupValues[2].lowercase()
+            // Recognized pairs become ROUTE in parseDutyInput surface — on this surface
+            // they remain; still Point D when unattributed to a field (no route field).
+            if (a !in out) out += a
+            if (b !in out) out += b
+        }
+        return out.distinct()
     }
 
-    /** Strip quantity tokens that parseDutyInput assigned to a field. */
-    private fun stripAssignedDutyQuantities(residue: String, parsed: DutyParsedInput): String {
-        var s = residue
-        // Always strip assigned clocks / sector counts; keep unassigned digits visible.
-        val unassigned = parsed.unassignedQuantities.map { it.lowercase() }.toSet()
-        s = DUTY_QUANTITY.replace(s) { m ->
-            val tok = m.value.trim().lowercase().replace(Regex("""\.+$"""), "")
-            if (tok in unassigned) m.value else " "
+    private val LETTER_TOKEN_FINDER = Regex(
+        """[A-Za-zÀ-ÿ]+(?:[''][A-Za-zÀ-ÿ]+)?|\d[\w.:]*""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * R59 closed grammatical / courtesy set — NO duty-turn, time-of-day, place, or
+     * flight-phase words (finish/landing/arrival/duty/report/morning/today/…).
+     */
+    internal val SPAN_COVERAGE_GRAMMATICAL_TOKENS: Set<String> = setOf(
+        "at", "alle", "al", "allo", "alla", "ai", "agli", "is", "was", "are", "be", "will", "to",
+        "and", "e", "or", "o", "oppure",
+        "in", "with", "con", "di", "del", "della", "dei", "delle", "listen", "senti", "allora",
+        "ciao", "hi", "hey", "hello", "salve", "please", "pls", "grazie", "thanks", "eccomi",
+        "scusa", "scusi", "sorry", "devo", "work", "out", "figure", "much", "left", "remaining",
+        "have", "has", "resta", "rimane", "rimasti", "avanza", "my", "mio", "mia", "check",
+        "checking", "calculate", "calculating", "calcola", "calcolare", "calcolami", "calcolate",
+        "controlla", "controllare", "controllami", "controlli", "controllo", "ck", "want",
+        "voglio", "compute", "run", "make", "set", "change", "cambia", "switch", "imposta",
+        "metti", "porta", "portalo", "passa", "torna", "usa", "use", "anzi", "maximum", "max",
+        "massimo", "massima", "periodo", "another", "new", "different", "nuovo", "nuova",
+        "altro", "altra", "un", "una", "one", "single", "singolo", "singola", "actually",
+        "wrong", "aspetta", "wait", "instead", "invece", "posso", "fare", "faccio", "fai",
+        "aggiungere", "add", "do", "doing", "can", "could", "would", "should", "i", "im",
+        "whats", "were", "dont", "what", "qual", "quale", "il", "la", "lo", "le", "how",
+        "long", "longest", "shortest", "quanto", "still", "need", "needed", "manca", "per",
+        "a", "an", "the", "of", "è", "e'", "se", "mi", "me", "also", "anche", "solo", "sola",
+        "only", "base", "reference", "riferimento", "può", "puo", "durare", "ho", "hai", "ha",
+        "they", "them", "their", "we", "us", "you", "he", "she", "it", "ask", "asked",
+        "asking", "if", "when", "whether", "many", "quanti", "quante", "more", "precisely",
+        "then", "after", "before", "that", "this", "those", "these", "under", "sotto", "from",
+        "for", "by", "on", "aletheia", "cannot", "correggi", "correction", "correzione", "sono",
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+        "twelve", "due", "tre", "quattro", "cinque", "sei", "sette", "otto", "nove", "dieci",
+        "undici", "dodici", "buongiorno", "buonasera", "good", "tell", "dimmi", "dici", "say",
+        "says", "vorrei", "puoi", "serve", "servono", "regarding", "riguardo", "concerning",
+        "info", "information", "informazioni", "details", "dettagli", "thank", "thx", "prego",
+        "favore", "allowed", "allow", "permesso", "limite", "limit", "limits", "limiti",
+        "following", "seguente", "here", "ecco", "below", "above", "just", "consider",
+        "considering", "ok", "okay", "rewrite", "riscrivo", "get", "got", "runs", "kindly",
+        "calcoli", "local", "locale", "locali", "loc", "lt", "changed", "am", "pm", "utc",
+        "gmt", "z", "cet", "cest", "est", "edt", "pst", "pdt", "hours", "hour", "hrs", "hr",
+        "minutes", "minute", "minuti", "h", "ore", "total", "totale", "totali", "totatl",
+        "altogether", "complessivamente", "legality", "legalita", "legalità", "legal",
+        "legale", "regola", "normativa", "regulation", "lfdp"
+    )
+
+    private fun coverAllMatches(text: String, rx: Regex, covered: MutableList<IntRange>) {
+        rx.findAll(text).forEach { covered += it.range }
+    }
+
+    private fun coverFirstMatch(text: String, rx: Regex, covered: MutableList<IntRange>) {
+        rx.find(text)?.let { covered += it.range }
+    }
+
+    private fun coverLiteralToken(text: String, literal: String, covered: MutableList<IntRange>) {
+        if (literal.isBlank()) return
+        val rx = Regex("""\b${Regex.escape(literal)}\b""", RegexOption.IGNORE_CASE)
+        coverFirstMatch(text, rx, covered)
+    }
+
+    private fun rangeFullyCovered(range: IntRange, covered: List<IntRange>): Boolean {
+        if (range.isEmpty()) return true
+        var pos = range.first
+        while (pos <= range.last) {
+            val hit = covered.firstOrNull { pos in it } ?: return false
+            pos = hit.last + 1
         }
-        return s
+        return true
+    }
+
+    private fun mergeCover(covered: MutableList<IntRange>, a: Int, b: Int) {
+        if (a > b) return
+        covered += a..b
     }
 
     /**
-     * R58: single-word duty vocab — strip fillers always; strip field labels only when
-     * attributed; never strip days or unattributed duty-turn / route words.
-     *
-     * Duty-turn nouns (duty/servizio/fdp/turno/shift/ftl) strip only as labels of extracted
-     * fields or when a calc/limit/check ask frames them. A bare trailing turn-word on a
-     * complete plan with no ask frame stays (Point D / never silent-confirm).
+     * Cover extracted regulation / start / sectors / current / finish as value+one-label spans.
      */
-    private fun stripAttributedOrFillerDutyWords(
-        residue: String,
+    private fun collectExtractedDutyCoverageSpans(
+        low: String,
         parsed: DutyParsedInput,
-        originalLow: String
-    ): String {
-        var s = residue
-        // Filler / courtesy / copula words (content-free) — safe to strip always.
-        s = DUTY_FILLER_WORDS.replace(s, " ")
-        // Strip only the regulation label that was actually attributed — bare «ftl»
-        // after a GACA plan is unattributed duty-turn vocab (Point D).
+        covered: MutableList<IntRange>
+    ) {
         when (parsed.regulation) {
-            "gaca" -> s = Regex("""\b(?:gaca|gace)\b""", RegexOption.IGNORE_CASE).replace(s, " ")
-            "easa" -> s = Regex("""\b(?:easa|ftl)\b""", RegexOption.IGNORE_CASE).replace(s, " ")
-            "far117" -> s = Regex(
-                """\b(?:far117|far|part|faa)\b""",
-                RegexOption.IGNORE_CASE
-            ).replace(s, " ")
+            "gaca" -> {
+                coverFirstMatch(
+                    low, Regex("""\b(?:gaca|gace)\b""", RegexOption.IGNORE_CASE), covered
+                )
+                // «Regulation Gace» — the word Regulation labels the scheme.
+                coverFirstMatch(
+                    low,
+                    Regex("""\b(?:regulation|normativa|regolamento)\b""", RegexOption.IGNORE_CASE),
+                    covered
+                )
+            }
+            "easa" -> {
+                coverFirstMatch(
+                    low,
+                    Regex("""\b(?:easa(?:\s*ftl)?|eu\s*ftl)\b""", RegexOption.IGNORE_CASE),
+                    covered
+                )
+                // «ftl» alone next to easa already covered by easa\s*ftl; bare ftl with easa:
+                if (Regex("""\beasa\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+                    coverFirstMatch(low, Regex("""\bftl\b""", RegexOption.IGNORE_CASE), covered)
+                }
+            }
+            "far117" -> coverFirstMatch(
+                low,
+                Regex("""\b(?:far\s*117|far117|part\s*117)\b""", RegexOption.IGNORE_CASE),
+                covered
+            )
         }
-        if (parsed.regulation != null) {
-            s = Regex(
-                """\b(?:legality|legalit[aà]|legal|legale|regola|normativa|regulation|om-a|oma)\b""",
-                RegexOption.IGNORE_CASE
-            ).replace(s, " ")
-        }
-        val startAttributed = parsed.startMinutes != null || "start" in parsed.issues
-        val sectorAttributed = parsed.sectors != null || "num_sectors" in parsed.issues
-        val currentAttributed = parsed.currentMinutes != null || "current" in parsed.issues
-        // Labels attributed when a value was extracted OR an unassigned quantity sits next
-        // to the label (e.g. «make it 0 sectors» — 0 is unassigned, label still consumed).
-        val sectorLabelAttempt = Regex(
-            """\b(?:sector|sectors|leg|legs|settore|settori|tratta|tratte|segment|segments|""" +
-                """flights|voli)\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(s) && parsed.unassignedQuantities.isNotEmpty()
-        val startLabelAttempt = Regex(
-            """\b(?:report|reporting|rpt|riporto|presentaz|start|started|starts|starting|""" +
-                """inizio|iniziat[oa]|presentation|presentazione|presentarmi)\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(s) && parsed.unassignedQuantities.isNotEmpty()
-        if (startAttributed || startLabelAttempt) {
-            s = Regex(
-                """\b(?:report|reporting|rpt|riporto|presentaz|start|started|starts|starting|""" +
-                    """inizio|iniziat[oa]|presentation|presentazione|presentarmi|""" +
-                    """time|times|ora)\b""",
-                RegexOption.IGNORE_CASE
-            ).replace(s, " ")
-        }
-        if (sectorAttributed || sectorLabelAttempt) {
-            s = Regex(
-                """\b(?:sector|sectors|leg|legs|settore|settori|tratta|tratte|segment|segments|""" +
-                    """flights|voli|total|totale|totali|totatl|altogether|complessivamente)\b""",
-                RegexOption.IGNORE_CASE
-            ).replace(s, " ")
-        }
-        if (currentAttributed) {
-            s = Regex(
-                """\b(?:now|current|adesso|ora|time|times)\b""",
-                RegexOption.IGNORE_CASE
-            ).replace(s, " ")
-        }
-        // Duty-turn nouns as labels of extracted values / calc-ask frames — not bare extras.
-        if (dutyTurnNounIsAttributedLabel(originalLow, parsed)) {
-            s = Regex(
-                """\b(?:duty|servizio|fdp|turno|turni|shift|shifts)\b""",
-                RegexOption.IGNORE_CASE
-            ).replace(s, " ")
-            // «ftl» is the EASA scheme label when attributed; otherwise Point D (bare after GACA).
-            if (parsed.regulation == "easa") {
-                s = Regex("""\bftl\b""", RegexOption.IGNORE_CASE).replace(s, " ")
+        val usedLabelStarts = mutableSetOf<Int>()
+        // Assigned quantities: cover each DUTY_QUANTITY whose value matches an attributed field,
+        // pairing with at most one adjacent label.
+        val quantities = dutyQuantities(low)
+        val unassigned = parsed.unassignedQuantities.map { it.lowercase() }.toSet()
+        for ((tokenRaw, range) in quantities) {
+            val token = tokenRaw.trim().lowercase().replace(Regex("""\.+$"""), "")
+            if (token in unassigned) continue // stay uncovered (Point D / cite)
+            val clockMins = dutyClock(tokenRaw.trim().replace(Regex("""\.+$"""), ""))
+            val sectorNum = token.toIntOrNull()?.takeIf { it in 1..12 }
+            val before = low.substring(0, range.first)
+            val after = low.substring(range.last + 1)
+            var pairedLabel: IntRange? = null
+            val afterOrigin = range.last + 1
+            when {
+                clockMins != null && parsed.startMinutes == clockMins -> {
+                    pairedLabel = findAdjacentUnusedLabel(
+                        before, after, afterOrigin, START_LABEL_WORD_RX, usedLabelStarts
+                    )
+                }
+                clockMins != null && parsed.currentMinutes == clockMins -> {
+                    pairedLabel = findAdjacentUnusedLabel(
+                        before, after, afterOrigin, NOW_LABEL_WORD_RX, usedLabelStarts
+                    )
+                }
+                sectorNum != null && parsed.sectors == sectorNum -> {
+                    pairedLabel = findAdjacentUnusedLabel(
+                        before, after, afterOrigin, SECTOR_LABEL_WORD_RX, usedLabelStarts
+                    )
+                }
+                Regex("""\b$DUTY_FINISH_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
+                    // Finish clock assigned (ignored for start) — cover finish label + value.
+                    pairedLabel = findAdjacentUnusedLabel(
+                        before, after, afterOrigin, FINISH_LABEL_WORD_RX, usedLabelStarts
+                    )
+                }
+                else -> {
+                    // Other assigned quantity (reg number, identifier digit) — cover value only.
+                }
+            }
+            covered += range
+            pairedLabel?.let {
+                usedLabelStarts += it.first
+                covered += it
+                // Cover separator words between label and value when they sit between.
+                if (it.last < range.first) {
+                    mergeCover(covered, it.last + 1, range.first - 1)
+                } else if (range.last < it.first) {
+                    mergeCover(covered, range.last + 1, it.first - 1)
+                }
             }
         }
-        // Legality / rule labels on a calc/limit ask (with or without fields yet).
-        // «Sono in regola?» / «Am I legal?» — regola/legal are ask labels, not Point D.
-        if (DUTY_TURN_ASK_FRAME_CUE.containsMatchIn(originalLow) ||
-            DUTY_INTENT.containsMatchIn(originalLow)
-        ) {
-            s = Regex(
-                """\b(?:legality|legalit[aà]|legal|legale|regola|normativa|regulation)\b""",
-                RegexOption.IGNORE_CASE
-            ).replace(s, " ")
+        // Start/sector/now labels with unassigned adjacent attempt (or-alts, 0 sectors,
+        // bare hour) — cover ONE label next to an unassigned quantity so the label itself
+        // is not Point D, and cover the separator gap («time», spaces) between them.
+        if (parsed.unassignedQuantities.isNotEmpty()) {
+            for ((tokenRaw, range) in quantities) {
+                val token = tokenRaw.trim().lowercase().replace(Regex("""\.+$"""), "")
+                if (token !in unassigned) continue
+                val before = low.substring(0, range.first)
+                val after = low.substring(range.last + 1)
+                val afterOrigin = range.last + 1
+                val startLab = findAdjacentUnusedLabel(
+                    before, after, afterOrigin, START_LABEL_WORD_RX, usedLabelStarts
+                )
+                val nowLab = findAdjacentUnusedLabel(
+                    before, after, afterOrigin, NOW_LABEL_WORD_RX, usedLabelStarts
+                )
+                val sectorLab = findAdjacentUnusedLabel(
+                    before, after, afterOrigin, SECTOR_LABEL_WORD_RX, usedLabelStarts
+                )
+                (startLab ?: nowLab ?: sectorLab)?.let {
+                    usedLabelStarts += it.first
+                    covered += it
+                    covered += range
+                    if (it.last < range.first) {
+                        mergeCover(covered, it.last + 1, range.first - 1)
+                    } else if (range.last < it.first) {
+                        mergeCover(covered, range.last + 1, it.first - 1)
+                    }
+                }
+            }
         }
-        // Days and airport pairs are intentionally NOT stripped — unattributed → Point D.
-        return s
+        // Bare start without label when scheme+sectors attributed a lone clock.
+        if (parsed.startMinutes != null) {
+            val want = "%02d:%02d".format(parsed.startMinutes!! / 60, parsed.startMinutes!! % 60)
+            // Already covered via quantity loop when clock matched; if not, cover first matching clock.
+            val clockRx = Regex(
+                """\b0?${parsed.startMinutes!! / 60}\s*[:.]\s*${"%02d".format(parsed.startMinutes!! % 60)}\b""" +
+                    """|\b${"%02d".format(parsed.startMinutes!! / 60)}${"%02d".format(parsed.startMinutes!! % 60)}\b""",
+                RegexOption.IGNORE_CASE
+            )
+            val already = covered.any { c ->
+                clockRx.find(low)?.range?.let { rangeFullyCovered(it, listOf(c)) } == true
+            }
+            if (!already) {
+                coverFirstMatch(low, clockRx, covered)
+            }
+            // Ownership / «duty start» compound already handled by START_LABEL; cover «time» only
+            // when it sits inside a covered start-label separator (via mergeCover above).
+            want // keep unused warning quiet
+        }
+    }
+
+    private val START_LABEL_WORD_RX = Regex(
+        // Prefer long compounds so «report start time» / «started duty» cover as one label
+        // (gap sep alone cannot bridge «start» between report and time, or «duty» after started).
+        """\b(?:local\s+)?(?:duty(?:\s+(?:start|starts|started)(?:\s+time)?)?|""" +
+            """report(?:ing)?(?:\s+start(?:ed|s|ing)?)?(?:\s+time)?|rpt|riporto|""" +
+            """presentaz(?:ione)?(?:\s+(?:serale|mattina|pomeridiana))?|""" +
+            """start(?:ed|s|ing)?(?:\s+(?:duty|servizio|time))?|inizio(?:\s+servizio)?|iniziat[oa]|""" +
+            """presentation|presentarmi|ora\s+di\s+presentazione)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val NOW_LABEL_WORD_RX = Regex(
+        """\b(?:now|current(?:\s*time)?|adesso|ora\s+attuale|""" +
+            """ora(?!\s+(?:locale|di\s+presentazione|di\s+inizio|di\s+report)))\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SECTOR_LABEL_WORD_RX = Regex(
+        """\b(?:sectors?|segments?|seg|legs?|tratt[ae]|tapp[ae]|settor[ei]|flights|voli)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FINISH_LABEL_WORD_RX = Regex(
+        """\b(?:(?:planned\s+)?(?:finish|end)|landing|arrival|arrivo|fine|termine)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun findAdjacentUnusedLabel(
+        before: String,
+        after: String,
+        afterOrigin: Int,
+        labelRx: Regex,
+        usedStarts: Set<Int>
+    ): IntRange? {
+        val sepGap = Regex(
+            """[\s:=]*(?:(?:time|times|at|alle|is|was|are|ore|will|be|changed|to|now|""" +
+                """è|e'|e’|e|""" +
+                """serale|mattina|pomeridiana|evening|morning|afternoon|local|locale|""" +
+                """gaca|gace|easa(?:\s*ftl)?|far(?:\s*117)?|far117|part(?:\s*117)?|ftl|""" +
+                """total|totale|totali|totatl|altogether|complessivamente)\s*)*[\s:=]*"""
+        )
+        // Prefer label immediately AFTER the value («2 sectors» / «2 tratte»).
+        run {
+            val lead = Regex("""^[\s:=]*""").find(after)
+            val leadLen = lead?.value?.length ?: 0
+            val rest = after.substring(leadLen)
+            val hit = labelRx.find(rest) ?: return@run
+            // Must start at the first non-separator character.
+            if (hit.range.first != 0) return@run
+            val absStart = afterOrigin + leadLen + hit.range.first
+            if (absStart in usedStarts) return@run
+            return absStart..(absStart + hit.value.length - 1)
+        }
+        // Label immediately before the value («report 07:10» / «sectors: 2»).
+        val beforeHits = labelRx.findAll(before).toList()
+        for (hit in beforeHits.asReversed()) {
+            val absStart = hit.range.first
+            if (absStart in usedStarts) continue
+            val gap = before.substring(hit.range.last + 1)
+            if (gap.length <= 48 && sepGap.matches(gap)) {
+                return hit.range
+            }
+        }
+        return null
+    }
+
+    private fun coverOneDutyTurnNounLabel(
+        low: String,
+        parsed: DutyParsedInput,
+        covered: MutableList<IntRange>
+    ) {
+        val rx = Regex(
+            """\b(?:duty|servizio|fdp|turno|turni|shift|shifts)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        // Prefer noun adjacent to attributed regulation / ownership / ask frame.
+        val preferred = Regex(
+            """\b(?:gaca|gace|easa|far|faa|far117)\s+(?:duty|servizio|fdp|turno|shift)\b""" +
+                """|\b(?:duty|servizio|fdp|turno|shift)\s+(?:under\s+)?(?:gaca|gace|easa|far|faa|far117)\b""" +
+                """|\b(?:my|mio|mia|il\s+mio|la\s+mia)\s+(?:duty|servizio|fdp|turno|shift)\b""" +
+                """|\b(?:duty|servizio|fdp|turno|shift)\s+(?:start|report|inizio|presentazione)\b""" +
+                """|\b(?:new|nuovo|nuova|another|altro|altra)\s+(?:duty|servizio|turno|shift)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        preferred.find(low)?.let { m ->
+            // Cover only the turn noun inside the preferred match.
+            rx.find(m.value)?.let { noun ->
+                val abs = (m.range.first + noun.range.first)..(m.range.first + noun.range.last)
+                covered += abs
+                return
+            }
+        }
+        if (DUTY_TURN_ASK_FRAME_CUE.containsMatchIn(low) || DUTY_INTENT.containsMatchIn(low)) {
+            coverFirstMatch(low, rx, covered)
+            if (parsed.regulation == "easa") {
+                coverFirstMatch(low, Regex("""\bftl\b""", RegexOption.IGNORE_CASE), covered)
+            }
+        }
     }
 
     /**
@@ -2392,38 +2742,6 @@ object AletheiaOfflineNativeGuards {
     private val DUTY_TURN_OWNERSHIP_CUE = Regex(
         """\b(?:my|mio|mia|il\s+mio|la\s+mia)\s+(?:duty|servizio|fdp|turno|shift)\b""" +
             """|\b(?:duty|servizio|fdp|turno|shift)\s+(?:start|report|inizio|presentazione)\b""",
-        RegexOption.IGNORE_CASE
-    )
-
-    /** Content-free filler words (not days, not unattributed duty-turn nouns). */
-    private val DUTY_FILLER_WORDS = Regex(
-        """\b(?:""" +
-            """at|alle|is|was|are|ore|be|will|local(?:e|i)?|loc|lt|changed|to|and|e|or|o|oppure|""" +
-            """in|with|con|di|del|della|dei|delle|listen|senti|allora|ciao|hi|hey|hello|salve|""" +
-            """please|pls|grazie|thanks|eccomi|scusa|scusi|sorry|devo|work|out|figure|much|left|""" +
-            """remaining|have|has|resta|rimane|rimasti|avanza|my|mio|mia|check|checking|""" +
-            """now|current|adesso|ora|time|times|""" +
-            """calculate|calculating|calcola|calcolare|calcolami|calcola?te|controlla|controllare|""" +
-            """controllami|controlli|controllo|ck|want|voglio|compute|run|make|set|change|cambia|""" +
-            """switch|imposta|metti|porta|portalo|passa|torna|usa|use|anzi|end|ends|ending|termina|""" +
-            """maximum|max|massimo|massima|periodo|another|new|different|nuovo|nuova|altro|altra|""" +
-            """un|una|one|single|singolo|singola|actually|wrong|aspetta|wait|instead|invece|""" +
-            """posso|fare|faccio|fai|aggiungere|add|do|doing|can|could|would|should|i|im|whats|""" +
-            """were|dont|what|qual|quale|il|la|lo|le|lfdp|how|long|longest|shortest|quanto|tempo|""" +
-            """still|need|needed|manca|per|a|an|the|of|è|e'|se|mi|me|also|anche|solo|sola|only|""" +
-            """base|reference|riferimento|serale|pu[oò]|puo|durare|ho|hai|ha|they|them|their|we|""" +
-            """us|you|he|she|it|ask|asked|asking|if|when|whether|many|quanti|quante|more|""" +
-            """precisely|then|after|before|that|this|those|these|under|sotto|from|for|by|on|""" +
-            """aletheia|fly|flies|flying|volare|cannot|correggi|correction|correzione|sono|""" +
-            """two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|due|tre|quattro|""" +
-            """cinque|sei|sette|otto|nove|dieci|undici|dodici|finish|finished|landing|arrival|""" +
-            """arrivo|fine|termine|hello|hi|hey|ciao|buongiorno|buonasera|good|tell|dimmi|dici|""" +
-            """say|says|vorrei|puoi|serve|servono|regarding|riguardo|concerning|info|information|""" +
-            """informazioni|details|dettagli|thank|thx|prego|favore|allowed|allow|permesso|""" +
-            """limite|limit|limits|limiti|following|seguente|here|ecco|below|above|just|consider|""" +
-            """considering|ok|okay|rewrite|riscrivo|get|got|runs|kindly|calcoli|riporto|presento|""" +
-            """controllami|am|pm|utc|gmt|z|cet|cest|est|edt|pst|pdt|hours?|hrs?|minutes?|minuti|h""" +
-            """)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -2583,9 +2901,28 @@ object AletheiaOfflineNativeGuards {
         return Regex(
             """\d+\s+(?:sectors?|legs?|settori|tratte)\s+(?:planned|pianificat\w*)""" +
                 """|(?:planned|pianificat\w*)\s+\d+\s+(?:sectors?|legs?|settori|tratte)""" +
-                """|(?:sectors?|legs?)\s*\([^)]*(?:flown|planned)""",
+                """|(?:sectors?|legs?)\s*\([^)]*(?:flown|planned)""" +
+                """|(?:planned|pianificat\w*)\s+(?:finish|end|landing|arrival|fine|termine)""" +
+                """|(?:finish|end|landing|arrival|fine|termine)\s+(?:planned|pianificat\w*)""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(window)
+    }
+
+    /**
+     * R10 / R59: strong uncovered FTL factors that must park even on a food/app mix.
+     * Soft DUTY_FACTOR_PROSE alone («crew», «rest», «planned») is not enough.
+     */
+    fun hasStrongUncoveredFactorCue(prompt: String): Boolean {
+        val low = normalizedParameterText(prompt)
+        if (low.isBlank()) return false
+        if (detectUncoveredFactor(low) != null) return true
+        if (FACTOR_ABBREV_CUE.containsMatchIn(low)) return true
+        if (Regex("""\brinforzat\w*\b""", RegexOption.IGNORE_CASE).containsMatchIn(low)) {
+            return true
+        }
+        if (!AMBIGUOUS_FACTOR_ABBREV_CUE.containsMatchIn(low)) return false
+        return hasFtlSchemeOrDutyFields(low) || DUTY_INTENT.containsMatchIn(low) ||
+            isAloneAmbiguousFactorAbbrevs(low)
     }
 
     private fun dutyFactorProseMatches(low: String): List<MatchResult> =
@@ -3206,6 +3543,8 @@ object AletheiaOfflineNativeGuards {
             """mi\s+faresti|per\s+piacere|""" +
             """kindly(?:\s+calculate)?|per\s+(?:favore|cortesia|piacere)(?:\s+calcola)?|""" +
             """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|""" +
+            // Structural calc ask («Mi potrebbe calcolare …») — not «potrebbe farmi» (PARTI B).
+            """mi\s+potrebbe\s+calcolare|potrebbe\s+calcolare|""" +
             """mi\s+(?:calcoli|dici|faresti)|""" +
             """ti\s+dispiace(?:\s+(?:calcolare|dirmi|fare))?|""" +
             """can\s+u(?:\s+please)?(?:\s+calculate)?|""" +
@@ -4805,15 +5144,27 @@ object AletheiaOfflineNativeGuards {
             } else {
                 notConsidered
             }
-        val confirmLeftoverProbe = listOfNotNull(
-            pendingForConfirmProbe,
-            notConsideredForConfirmProbe,
-            citeForConfirmProbe.joinToString(" ").ifBlank { null },
-            priorForConfirmProbe.joinToString(" ").ifBlank { null }
-        ).joinToString(" ")
-        val confirmUnrecognized = unrecognizedTokensOutsideDutyAndCourtesy(confirmLeftoverProbe)
+        // R59: evaluate each leftover source alone. Never concatenate replaced complete
+        // plans into one probe — a doubled «GACA … GACA …» leaves the second scheme token
+        // uncovered and falsely blocks confirm after a sector correction. Replaced /
+        // cited complete plans are summary citations, not open-class residue.
+        fun openClassTokensOf(msg: String?): List<String> =
+            unrecognizedTokensOutsideDutyAndCourtesy(msg)
+        fun isCitationOnlyCompletePlan(msg: String): Boolean {
+            if (!lastRawIsSurfaceCompleteDutyPlan(msg)) return false
+            return openClassTokensOf(msg).isEmpty()
+        }
+        val confirmUnrecognized = buildList {
+            addAll(openClassTokensOf(pendingForConfirmProbe))
+            addAll(openClassTokensOf(notConsideredForConfirmProbe))
+            for (msg in (citeForConfirmProbe + priorForConfirmProbe).distinct()) {
+                if (isCitationOnlyCompletePlan(msg)) continue
+                addAll(openClassTokensOf(msg))
+            }
+        }.distinct()
         if (confirmUnrecognized.isNotEmpty()) {
-            clearDutyOnUnrecognizedFixed(session, lastRaw.ifBlank { confirmLeftoverProbe })
+            val confirmResidue = confirmUnrecognized.joinToString(" ")
+            clearDutyOnUnrecognizedFixed(session, lastRaw.ifBlank { confirmResidue })
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
             return DutyGuardReply(
                 text = buildPartiNonCapiteV2Reply(
@@ -4821,7 +5172,7 @@ object AletheiaOfflineNativeGuards {
                     reg,
                     startMinutes,
                     sectors,
-                    confirmLeftoverProbe
+                    confirmResidue
                 )
             )
         }
@@ -4840,7 +5191,8 @@ object AletheiaOfflineNativeGuards {
             notConsideredNote = notConsidered,
             mixedAsideNote = mixedAsideNote,
             // R9.7: confirmable summaries must not say «Il riepilogo non è confermabile».
-            uncoveredNote = null,
+            // R7.1: after a cited recognized factor, keep the closed citation visible on unlock.
+            uncoveredNote = if (cleanRewriteAfterCiteForFactor) pendingBlocking else null,
             unusedIdentifiers = state.unusedIdentifiers,
             confirmable = true,
             blockReason = null,
@@ -5257,8 +5609,8 @@ object AletheiaOfflineNativeGuards {
             }
         }
         if (!confirmable && !uncoveredNote.isNullOrBlank()) {
-            // R40-Q1: cite only closed-vocab factor labels (never free user prose).
-            val factorLabel = canonicalUncoveredFactorLabel(uncoveredNote)
+            // R40-Q1: cite only closed-vocab factor labels (+ closed surface words).
+            val factorLabel = factorCitationParenthetical(uncoveredNote)
             if (lang == "it") {
                 append(
                     "\n\nOffline questo caso non è coperto ($factorLabel): " +
@@ -5272,6 +5624,21 @@ object AletheiaOfflineNativeGuards {
                         "the calculator does not use this factor. This summary is not confirmable." +
                         "\n\nTo unlock, after this citation rewrite only regulation, " +
                         "start time and sectors (the citation stays visible)."
+                )
+            }
+        } else if (confirmable && !uncoveredNote.isNullOrBlank()) {
+            // R7.1 / R9.7: clean rewrite unlocks Confirm, but the factor citation stays visible
+            // (closed vocab only — never «non confermabile» on a confirmable summary).
+            val factorLabel = factorCitationParenthetical(uncoveredNote)
+            if (lang == "it") {
+                append(
+                    "\n\nFattore offline non coperto (citazione resta visibile, non usato nel calcolo): " +
+                        "$factorLabel."
+                )
+            } else {
+                append(
+                    "\n\nOffline-uncovered factor (citation stays visible, not used in the calculation): " +
+                        "$factorLabel."
                 )
             }
         } else if (!confirmable && unrecognizedRewriteAsk && unparsed != null) {
@@ -5601,20 +5968,24 @@ object AletheiaOfflineNativeGuards {
      * or operational words (those stay dirty / pending). Structural token-set confirms are
      * handled in [isStructuralConfirm].
      */
+    /** R59: single pure-confirm source — one-word confirms that must calculate. */
     private val PURE_CONFIRM = Regex(
-        """^(?:s[iì]|yes|ok|okay|conferma|confirm|confirmed|confermo|confermato|confermare|""" +
-            """va\s+bene|sure|yep|yup|yes\s+please|ok\s+please|s[iì]\s+grazie|ok\s+grazie|yes\s+thanks|""" +
+        """^(?:s[iì]|yes|yeah|ok|okay|okey|conferma|confirm|confirmed|confermo|confermato|confermare|""" +
+            """va\s+bene|sure|certo|yep|yup|alright|all\s+right|roger|affirmative|""" +
+            """yes\s+please|ok\s+please|s[iì]\s+grazie|ok\s+grazie|yes\s+thanks|""" +
             """ok(?:ay)?\s*,?\s*confirmed|confirmed\s*,?\s*ok(?:ay)?|""" +
+            // R25: bare «perfetto» confirms; R41 «perfetto grazie» is soft aside (allowlist).
             """perfetto|perfect|perfect\s*,?\s*go\s+ahead|go\s+ahead|proceed|procedi|calcola|""" +
             """d['']?accordo|vai|that'?s\s+right|looks\s+good|all\s+good|""" +
             """correct(?:\s*,?\s*go\s+ahead)?|esatto(?:\s*,?\s*vai)?|""" +
             """ok(?:ay)?\s*,?\s*go\s+ahead)[.!]*$""",
         RegexOption.IGNORE_CASE
     )
-    /** R31-1: explicit confirmation / action tokens (single words). */
+    /** R31-1 / R59: explicit confirmation / action tokens (single words) — same source as PURE. */
     private val CONFIRM_ACTION_TOKENS = setOf(
-        "si", "yes", "confermo", "confermato", "confirm", "confirmed",
-        "procedi", "calcola", "proceed", "calculate", "conferma", "confermare"
+        "si", "yes", "yeah", "yep", "yup", "ok", "okay", "okey", "sure", "certo",
+        "alright", "roger", "affirmative", "confermo", "confermato", "confirm", "confirmed",
+        "procedi", "calcola", "proceed", "calculate", "conferma", "confermare", "vai"
     )
     /** R31-1: multi-word confirm actions consumed before tokenisation. */
     private val CONFIRM_ACTION_PHRASES = listOf("go ahead")
@@ -5652,9 +6023,10 @@ object AletheiaOfflineNativeGuards {
     )
     /** Same confirm lexicon as [PURE_CONFIRM] / [CONFIRM_ACTION_TOKENS] — single source. */
     private val DIRTY_CONFIRM_PREFIX = Regex(
-        """^(?:s[iì]|yes|yep|yeah|yup|ok|okay|sure|certo|va\s+bene|""" +
+        """^(?:s[iì]|yes|yep|yeah|yup|ok|okay|okey|sure|certo|alright|all\s+right|""" +
+            """roger|affirmative|va\s+bene|""" +
             """conferma|confirm|confirmed|confermo|confermato|confermare|""" +
-            """perfetto|perfect|proceed|procedi|calcola|vai)\b[,.]?\s+(.+)$""",
+            """perfect|proceed|procedi|calcola|vai)\b[,.]?\s+(.+)$""",
         RegexOption.IGNORE_CASE
     )
     /** Conjunctions next to a correction must not appear as "not considered" pieces. */
@@ -5678,6 +6050,7 @@ object AletheiaOfflineNativeGuards {
             """unacclimat\w*|non[\s-]?acclimat\w*|not\s+acclimat\w*|""" +
             """non\s+sono\s+acclimat\w*|non\s+ancora\s+acclimat\w*|""" +
             """augment\w*(?:\s+crew)?|equipaggio\s+aumentat\w*|crew\s+aumentat\w*|""" +
+            """equipaggio\s+rinforzat\w*|rinforzat\w*|reinforced(?:\s+crew)?|""" +
             """(?:three|3|third|terzo|piu|più|more)\s+pilots?|piloti\s+(?:in\s+)?(?:piu|più)|""" +
             """terzo\s+pilota|relief\s+pilot|pilota\s+di\s+rilievo|""" +
             """split\s+duty|split\s+rest|servizio\s+(?:spezzat\w*|frazionat\w*)|""" +
@@ -5887,21 +6260,22 @@ object AletheiaOfflineNativeGuards {
         """\b(legality|legal|duty|fdp|flight\s+duty|gaca|gace|far\s*117|easa|faa|om[\s-]*a|oma|legalit[aà]|servizio|settori|tratte)\b"""
     )
     /**
-     * R12-S1: day / date / moment words. Never innocent when unused in the calculation;
-     * a relative sector increment that includes one is never a complete instruction.
+     * R59: single day / date / moment definition for recognition + Point D
+     * (built from [DAY_OR_DATE_VOCAB_WORDS] + multi-word moments).
      */
     private val DAY_OR_DATE_WORD = Regex(
         """\b(?:tomorrow|domani|yesterday|ieri|today|oggi|tonight|stasera|""" +
             """morning|evening|afternoon|night|mattina|pomeriggio|sera|notte|""" +
-            // R47-B1: weekday names IT/EN keep replied messages pending (never silent-drop).
+            """serale|mattutino|mattutina|this\s+morning|this\s+evening|this\s+afternoon|""" +
+            """questa\s+mattina|questo\s+pomeriggio|questa\s+sera|""" +
             """monday|tuesday|wednesday|thursday|friday|saturday|sunday|""" +
             """luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica)\b""",
         RegexOption.IGNORE_CASE
     )
 
     /**
-     * R12-S1: relative +1 only when the message is a complete instruction with no other
-     * content — no question, no day/moment word, no leftover after stripping the increment.
+     * R59: relative +1 complete only when span-coverage finds no uncovered tokens
+     * (same function as unparsedResidue) — no list subtraction of duty vocab.
      */
     private fun isCompleteRelativeSectorIncrement(raw: String, low: String): Boolean {
         if (AMBIGUOUS_ANCORA_SOLO_SECTOR.containsMatchIn(low)) return false
@@ -5909,17 +6283,8 @@ object AletheiaOfflineNativeGuards {
         if (raw.contains('?') || low.contains('?')) return false
         if (DAY_OR_DATE_WORD.containsMatchIn(low)) return false
         if (hasDeclaredUncertainty(low)) return false
-        // Strip another-sector phrases and closed duty vocab; anything left → incomplete.
-        var residue = low
-        residue = ANOTHER_SECTOR.replace(residue, " ")
-        for (phrase in DUTY_VOCAB_PHRASES) {
-            residue = phrase.replace(residue, " ")
-        }
-        residue = DUTY_VOCAB_WORDS.replace(residue, " ")
-        residue = Regex("""[\s,;:!.\\+\-_'\"()=%°]+""").replace(residue, " ").trim()
-        val left = residue.split(Regex("""\s+""")).filter { it.isNotEmpty() }
-            .filter { token -> token.any { it.isLetter() } && token.length >= 2 }
-        return left.isEmpty()
+        // Same coverage function as all residue paths — uncovered → incomplete.
+        return uncoveredDutyTokens(raw).isEmpty()
     }
 
     /**

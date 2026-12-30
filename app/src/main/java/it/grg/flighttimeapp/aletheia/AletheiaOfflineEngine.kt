@@ -106,8 +106,14 @@ class AletheiaOfflineEngine(
             }
         }
         // Unrecognized (UNREC / neutral / fallback / needs-network) OR card/study+SYSTEM.
+        // Sole append site; once. Point B order: (1) line (2) fixed body (3) clean phrase.
         val line = AletheiaOfflineSafetyGuards.fixedSafetyNetLine(lang)
-        return reply.copy(text = reply.text.trimEnd() + "\n\n" + line)
+        val body = reply.text.trim()
+        return if (AletheiaOfflineNativeGuards.replyHasPartiNonCapiteV2Body(body)) {
+            reply.copy(text = line + "\n\n" + body)
+        } else {
+            reply.copy(text = body.trimEnd() + "\n\n" + line)
+        }
     }
 
 
@@ -401,7 +407,11 @@ class AletheiaOfflineEngine(
         // R36-6 / R41-R4: clear study emergency ask. Verified memory-item / limit cards may
         // still open; emergency how-tos («cosa fare in caso di fumo…») always get the
         // manuals deferral with the mandatory live-checklist line — never a limits card.
-        if (clearStudy) {
+        // R59 Point B: a surface-complete duty plan + unknown words must NOT divert to
+        // study — NativeGuards owns PARTI v2 (exact B + line + clean phrase).
+        if (clearStudy &&
+            !AletheiaOfflineNativeGuards.lastRawIsSurfaceCompleteDutyPlan(trimmed)
+        ) {
             unrecIfOpenClass()?.let { return it }
             val emergencyHowtoDeferral =
                 AletheiaOfflineSafetyGuards.isEmergencyStudyHowtoDeferral(trimmed)
@@ -429,11 +439,15 @@ class AletheiaOfflineEngine(
         // polite yes / thanks must still reach confirm / soft-aside in NativeGuards.
         // safetyHit already prefers FTL_INCOMPLETE when calculator-shaped.
         if (route == AletheiaOfflineSafetyGuards.ROUTE_FIXED_APP && !pureConfirm && !pureReject) {
-            unrecIfOpenClass()?.let { return it }
-            // R48-C2: complete APP_USE closes unless duty clock/sectors/regulation/factor.
-            closeCompleteNonDutyReply(appOrCardComplete = true)
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return fixed(safetyHit!!.text)
+            // R10 / R59: app-help mixed with a strong duty factor must park the factor
+            // (fall through) — never APP_OR_CARD-wipe pending before the next plan.
+            if (!AletheiaOfflineNativeGuards.hasStrongUncoveredFactorCue(trimmed)) {
+                unrecIfOpenClass()?.let { return it }
+                // R48-C2: complete APP_USE closes unless duty clock/sectors/regulation/factor.
+                closeCompleteNonDutyReply(appOrCardComplete = true)
+                session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                return fixed(safetyHit!!.text)
+            }
         }
         if (route == AletheiaOfflineSafetyGuards.ROUTE_HOLDOVER && !pureConfirm && !pureReject) {
             // R43-W4 / R10-S1 / R48-C1: holdover wipe only via closeGate.
@@ -515,12 +529,15 @@ class AletheiaOfflineEngine(
         }
         // Verified manuals card for study definitions (how-to already refused above).
         // R45-Z1: closed complete reply — never unansweredAside / priorUnused into next FTL.
+        // R10: strong duty factor in the same turn must park (fall through), not wipe.
         manualsHit?.let { (text, source) ->
-            unrecIfOpenClass()?.let { return it }
-            // R48-C2: scheda completa closes unless duty anchors remain.
-            closeCompleteNonDutyReply(appOrCardComplete = true)
-            session.noteEmittedAssistant(null, dutySummaryOffer = false)
-            return AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+            if (!AletheiaOfflineNativeGuards.hasStrongUncoveredFactorCue(trimmed)) {
+                unrecIfOpenClass()?.let { return it }
+                // R48-C2: scheda completa closes unless duty anchors remain.
+                closeCompleteNonDutyReply(appOrCardComplete = true)
+                session.noteEmittedAssistant(null, dutySummaryOffer = false)
+                return AletheiaEngineReply(text, source, AletheiaEngine.DETERMINISTIC)
+            }
         }
         // Hard emergency-procedure refuses when no study card matched.
         // R51-G1/G2: live anomaly → SAFETY_REFUSE+wipe; else neutral (never SAFETY_REFUSE
@@ -538,8 +555,10 @@ class AletheiaOfflineEngine(
             }
         }
         // R50-F2/F4: LIMITS / NEUTRAL_OFFLINE → neutral miss + APP_OR_CARD close.
-        if (route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS ||
-            route == AletheiaOfflineSafetyGuards.ROUTE_NEUTRAL_OFFLINE
+        // R10 / R9: a strong duty factor in the same message must park (fall through).
+        if ((route == AletheiaOfflineSafetyGuards.ROUTE_LIMITS ||
+                route == AletheiaOfflineSafetyGuards.ROUTE_NEUTRAL_OFFLINE) &&
+            !AletheiaOfflineNativeGuards.hasStrongUncoveredFactorCue(trimmed)
         ) {
             return closeNeutralOrCard(
                 safetyHit?.text
@@ -558,16 +577,23 @@ class AletheiaOfflineEngine(
         // R10: factors already ingested stay pending even when the visible reply is needsNetwork.
         val offTopicQuestion = route == AletheiaOfflineSafetyGuards.ROUTE_OFF_TOPIC &&
             AletheiaOfflineSafetyGuards.looksLikeOffTopicQuestion(trimmed) &&
-            !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
+            !AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed) &&
+            !AletheiaOfflineNativeGuards.hasStrongUncoveredFactorCue(trimmed)
         if (offTopicQuestion) {
             // R45-Z1 / R50-F4: complete OTHER/off-topic reply closes APP_OR_CARD.
             return closeNeutralOrCard(safetyHit!!.text)
         }
         // Soft CRITICAL without a hard emergency (e.g. "augmented crew", "three pilots")
         // also fall through to pending rather than aircraft-ops refuse.
-        // 6) Clearly non-operational (food / GK / entertainment) → needsNetwork below
+        // 6) Clearly non-operational (food / GK / entertainment) → needsNetwork below,
+        //    EXCEPT when a recognized duty factor is present (R10): park the factor.
         // 7) R8.1 / R45-Z1 / R50-F1/F3: emergency before factor; unknown → UNREC_FIXED.
-        if (!clearlyNonOperationalAsk) {
+        // Strong FTL uncovered-factor cues (back-of-clock / reperibile / standby / …)
+        // force the park path even on a clearly-non-op mix (R10 food + factor). Soft prose
+        // tokens alone («crew», «rest», «planned») must not divert definition asks.
+        val recognizedFactorEarly =
+            AletheiaOfflineNativeGuards.hasStrongUncoveredFactorCue(trimmed)
+        if (!clearlyNonOperationalAsk || recognizedFactorEarly) {
             // R51-G1/G2: only recognized live anomaly → SAFETY_REFUSE (never hasStrict alone:
             // bare procedure names without SISTEMA×ANOMALIA / standalone set stay neutral).
             if (AletheiaOfflineSafetyGuards.isRecognizedLiveAnomaly(trimmed)) {
@@ -586,7 +612,8 @@ class AletheiaOfflineEngine(
             val recognized = AletheiaOfflineNativeGuards.hasBlockingDutyFactorCue(trimmed)
             val pendingFromIngest = !session.pendingBlockingNote.isNullOrBlank()
             // R50-F3 / R53-S2: invented unknowns (alone or with factor) → UNREC_FIXED.
-            // Everyday leftovers («procedure», «offline») fall through to factor/neutral.
+            // Everyday leftovers («procedure», «offline», restaurant) fall through to
+            // factor/neutral — never UNREC-wipe a recognized R10 factor park.
             val invented = AletheiaOfflineNativeGuards.inventedUnknownTokens(trimmed)
             if (invented.isNotEmpty()) {
                 AletheiaDutyCloseGate.apply(

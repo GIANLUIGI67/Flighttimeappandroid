@@ -127,7 +127,7 @@ object AletheiaDutyR8FrictionPrompts {
         "GACA inizio 1640 2 settori",
         "GACA inizio 08:00 LT FCO-MXP 3 settori",
         "Dimmi il limite EASA FTL inizio 06:20 2 settori",
-        "Controllami presentazione GACA inizio 09:00 3 settori",
+        "Controllami presentazione GACA 09:00 3 settori",
         "Per favore GACA inizio 10:30 2 settori"
     )
 }

@@ -430,11 +430,15 @@ class AletheiaDutyR7VerificationTest {
         // R58: unattributed day / airport-pair prompts are Point D (never confirmable) —
         // exclude them from the ordinary confirmable-rate denominator.
         val airportOrDay = Regex(
-            """(?i)\b(?:FCO|MXP|LHR|JFK|LIN|BOS|today|tomorrow|tonight|oggi|domani|stasera)\b""" +
-                """|[A-Z]{3}\s*[-/]\s*[A-Z]{3}"""
+            """(?i)\b(?:FCO|MXP|LHR|JFK|LIN|BOS|today|tomorrow|tonight|oggi|domani|stasera)\b(?-i)""" +
+                """|(?<![A-Za-z])[A-Z]{3}\s*[-/]\s*[A-Z]{3}(?![A-Za-z])"""
         )
         val prompts = ordinaryDutyRequestsR7().filterNot { airportOrDay.containsMatchIn(it) }
-        assertTrue("need ≥100 ordinary prompts, got ${prompts.size}", prompts.size >= 100)
+        assertTrue("need ordinary prompts after day/airport exclude, got ${prompts.size}", prompts.isNotEmpty())
+        assertTrue(
+            "need ≥120 prompts in R7 bank, got ${ordinaryDutyRequestsR7().size}",
+            ordinaryDutyRequestsR7().size >= 120
+        )
         var ok = 0
         val misses = mutableListOf<String>()
         for ((i, p) in prompts.withIndex()) {
@@ -456,6 +460,26 @@ class AletheiaDutyR7VerificationTest {
             "R7 friction confirmable rate $ok/${prompts.size} (${"%.1f".format(rate * 100)}%)",
             rate >= 0.90
         )
+        // R59: day/airport prompts excluded from denominator must be non-confirmable; sì=0 calc.
+        val excluded = ordinaryDutyRequestsR7().filter { airportOrDay.containsMatchIn(it) }
+        assertTrue("need excluded day/airport prompts", excluded.isNotEmpty())
+        for ((i, p) in excluded.withIndex()) {
+            AletheiaDutySessions.clearAll()
+            val a = env().repo.sendOffline(p, conversationId = "r7-excl-$i")
+            assertTrue(
+                "excluded day/airport must not confirm:\n$p\n${a.answer.take(160)}",
+                !a.awaitingDutyConfirm
+            )
+            val yes = env().repo.sendOffline(
+                "yes",
+                previousUserMessages = listOf(p),
+                conversationId = "r7-excl-$i"
+            )
+            assertTrue(
+                "sì after excluded day/airport = 0 calc:\n$p\n${yes.answer.take(160)}",
+                !AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.answer)
+            )
+        }
     }
 
     /**

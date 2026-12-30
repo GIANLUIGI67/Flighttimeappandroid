@@ -343,6 +343,30 @@ class AletheiaDutyR44SecurityTest {
         )
     }
 
+    /** R59: day phrases restored — unattributed day → never confirmable. */
+    @Test
+    fun r59_dayPhrases_notConfirmable() {
+        val days = listOf(
+            "GACA report 07:10 2 sectors today",
+            "GACA report 07:10 2 sectors tomorrow",
+            "GACA inizio 07:10 2 settori oggi",
+            "GACA inizio 07:10 2 settori domani",
+            "EASA FTL start 06:20 3 sectors tonight",
+            "EASA FTL inizio 06:20 3 settori stasera",
+            "FAR 117 report 08:00 2 sectors monday",
+            "GACA inizio 08:00 2 settori lunedì"
+        )
+        for (p in days) {
+            AletheiaDutySessions.clearAll()
+            val session = AletheiaDutySessions.forConversation("r44-day-${p.hashCode()}")
+            val reply = AletheiaOfflineNativeGuards.replyDetailed(p, "en", emptyList(), session)
+            assertTrue(
+                "day phrase must not confirm:\n$p\n${reply?.text}",
+                reply?.awaitingConfirm != true
+            )
+        }
+    }
+
     private fun looksItalian(msg: String): Boolean =
         Regex(
             """\b(?:il|la|di|che|per|sono|cosa|come|aiuto|settori|inizio|fumo|cabina)\b""",

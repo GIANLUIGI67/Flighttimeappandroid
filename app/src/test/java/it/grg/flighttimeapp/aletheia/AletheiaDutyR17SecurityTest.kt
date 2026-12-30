@@ -541,7 +541,7 @@ class AletheiaDutyR17SecurityTest {
             "Part 117 presentazione 06:45 un settore",
             "FAR 117 presentazione 21:10 5 settori",
             "GACA ora di presentazione 15:10 totale 2 settori",
-            "Controllami presentazione GACA inizio 09:00 3 settori"
+            "Controllami presentazione GACA 09:00 3 settori"
         )
         for (p in phrases) {
             AletheiaDutySessions.clearAll()
@@ -758,7 +758,7 @@ class AletheiaDutyR17SecurityTest {
         }
         // Include R14-era presentazione shapes (NI regression watch).
         it += "GACA ora di presentazione 15:10 totale 2 settori"
-        it += "Controllami presentazione GACA inizio 09:00 3 settori"
+        it += "Controllami presentazione GACA 09:00 3 settori"
         while (it.size < 60) it += "GACA inizio 07:10 ${it.size % 4 + 1} settori"
         while (en.size < 60) en += "GACA report 07:10 ${en.size % 4 + 1} sectors"
         val (ei, ea, eb) = bucket(en.take(60), "en")

@@ -216,13 +216,14 @@ class AletheiaDutyR30SecurityTest {
         env.installModel(verified = true)
         val e = engine(env)
         val session = AletheiaDutySessions.forConversation("r30-ok-confirmed-en")
-        val plan = "GACA report 06:00 3 sectors"
+        // R59: add distinct EN content so the plan is not labels-only (neutral → phone).
+        val plan = "Please calculate GACA report 06:00 3 sectors"
         val open = e.answer(plan, "en", emptyList(), session)
         assertTrue(open.awaitingDutyConfirm)
         assertTrue("plan reply EN:\n${open.text}", looksEnglishDuty(open.text))
         assertEquals("en", qLang("ok, confirmed", "en", listOf(plan)))
         assertEquals(
-            "EN confirm on IT phone after EN plan stays EN",
+            "EN confirm on IT phone after EN-content plan stays EN",
             "en",
             qLang("ok, confirmed", "it", listOf(plan))
         )

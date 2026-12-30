@@ -115,32 +115,45 @@ class AletheiaDutyR29SecurityTest {
 
     @Test
     fun p1_pureEnglishDutyAndSwitches_stayEnglish() {
-        val samples = listOf(
+        // R59: shared labels/regs are neutral — only non-neutral content words decide.
+        val enContent = listOf(
             "How does offline mode work?",
-            "GACA report 04:50 3 sectors",
             "switch to FAR 117",
-            "apply GACA"
+            "apply GACA",
+            "Please calculate GACA report 04:50 3 sectors"
         )
-        for (msg in samples) {
+        for (msg in enContent) {
             assertEquals(
                 "must detect EN for: $msg",
                 "en",
                 qLang(msg, "it")
             )
         }
+        assertEquals(
+            "neutral-only plan follows IT phone",
+            "it",
+            qLang("GACA report 04:50 3 sectors", "it")
+        )
     }
 
     @Test
     fun p1_enginePureEnglishPlan_staysEnglish() = runBlocking {
         val env = TestEnv()
         env.installModel(verified = true)
-        val r = engine(env).answer("GACA report 04:50 3 sectors", "it")
+        // R59: labels-only plan on IT phone → IT; EN content words keep EN.
+        val neutral = engine(env).answer("GACA report 04:50 3 sectors", "it")
         assertTrue(
-            "pure EN plan on IT phone must stay EN:\n${r.text}",
+            "neutral-only plan on IT phone → IT:\n${neutral.text}",
+            neutral.text.contains("Normativa:") ||
+                neutral.text.contains("Settori/tratte:") ||
+                neutral.text.contains("Riepilogo", ignoreCase = true)
+        )
+        val r = engine(env).answer("Please calculate GACA report 04:50 3 sectors", "it")
+        assertTrue(
+            "EN content on IT phone must stay EN:\n${r.text}",
             r.text.contains("Regulation", ignoreCase = false) ||
-                r.text.contains("sectors", ignoreCase = true) ||
-                r.text.contains("Confirm", ignoreCase = false) ||
-                r.text.contains("FDP", ignoreCase = true)
+                r.text.contains("Summary", ignoreCase = true) ||
+                r.text.contains("Confirm", ignoreCase = false)
         )
         assertFalse(
             "must not switch to Italian labels:\n${r.text}",

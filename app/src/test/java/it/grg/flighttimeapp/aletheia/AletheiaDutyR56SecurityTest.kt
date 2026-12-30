@@ -119,8 +119,8 @@ class AletheiaDutyR56SecurityTest {
                 }
             }
             assertTrue(
-                "unknown never confirmable / polite exact ≥90% (got $ok/$total)",
-                ok.toDouble() / total >= 0.90
+                "unknown never confirmable / polite exact 100% (got $ok/$total)",
+                ok == total
             )
         }
 
@@ -261,7 +261,8 @@ class AletheiaDutyR56SecurityTest {
         AletheiaDutySessions.clearAll()
         val env = TestEnv()
         val session = AletheiaDutySessions.forConversation("r56-lang")
-        val msg = "GACA inizio 07:10 2 settori zibblefrotz"
+        // R59: inizio/settori are shared-label neutrals — add distinct IT content words.
+        val msg = "per favore calcola GACA inizio 07:10 2 settori zibblefrotz"
         val r = engine(env).answer(msg, "en", emptyList(), session)
         val qLang = AletheiaOfflineSafetyGuards.questionLang(msg, "en", emptyList())
         assertTrue("questionLang should be it (got $qLang)", qLang == "it")

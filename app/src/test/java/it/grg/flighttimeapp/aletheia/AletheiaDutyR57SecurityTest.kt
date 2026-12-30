@@ -165,7 +165,14 @@ class AletheiaDutyR57SecurityTest {
             "si ma 3 settori" to "it",
             "yes but 3 sectors" to "en",
             "sì, inizio 08:00" to "it",
-            "yes, start 08:00" to "en"
+            "yes, start 08:00" to "en",
+            // R59: adversatives from the single confirm source
+            "si però 3 settori" to "it",
+            "yes however 3 sectors" to "en",
+            "sì though inizio 08:00" to "it",
+            "yes though start 08:00" to "en",
+            "si anzi 3 settori" to "it",
+            "yes and 3 sectors" to "en"
         )
         var ok = 0
         for ((i, pair) in cases.withIndex()) {
@@ -182,16 +189,33 @@ class AletheiaDutyR57SecurityTest {
             val armed = e.answer(seed, lang, emptyList(), session)
             if (!armed.awaitingDutyConfirm) continue
             val updated = e.answer(mod, lang, listOf(seed), session)
-            if (updated.awaitingDutyConfirm && !isCalc(updated.text) &&
+            val summaryOk = updated.awaitingDutyConfirm && !isCalc(updated.text) &&
                 AletheiaOfflineNativeGuards.isDutySummary(updated.text)
-            ) {
+            if (!summaryOk) {
+                java.io.File("/tmp/r57modfails.txt").appendText(
+                    "MOD_FAIL $mod await=${updated.awaitingDutyConfirm} " +
+                        "calc=${isCalc(updated.text)} summary=${AletheiaOfflineNativeGuards.isDutySummary(updated.text)}\n" +
+                        updated.text.take(240) + "\n---\n"
+                )
+                continue
+            }
+            // R59: final confirm after understood modify must calculate.
+            val yes = e.answer(
+                if (lang == "it") "sì" else "yes",
+                lang,
+                listOf(seed, mod),
+                session
+            )
+            if (isCalc(yes.text)) {
                 ok++
             } else {
-                println("R57_MOD_FAIL $mod\n${updated.text.take(240)}")
+                java.io.File("/tmp/r57modfails.txt").appendText(
+                    "MOD_CALC_FAIL $mod\n${yes.text.take(240)}\n---\n"
+                )
             }
         }
         assertTrue(
-            "confirm+modify understood all cases (got $ok/${cases.size})",
+            "confirm+modify understood + final calc all cases (got $ok/${cases.size})",
             ok == cases.size
         )
     }
@@ -201,15 +225,15 @@ class AletheiaDutyR57SecurityTest {
         val env = TestEnv()
         val e = engine(env)
         val session = AletheiaDutySessions.forConversation("r57-lang")
-        // Italian phone locale + English typos + GACA must not force Italian.
+        // R59: shared labels/typos are neutral; English content words decide over IT locale.
         val r = e.answer(
-            "GACA raport 07:10 2 sektors zibblefrotz",
+            "please calculate GACA raport 07:10 2 sektors zibblefrotz",
             "it",
             emptyList(),
             session
         )
         assertTrue(
-            "English-shaped FTL+typos must reply in EN:\n${r.text}",
+            "English content + FTL typos must reply in EN:\n${r.text}",
             r.text.contains("I found some unrecognized words", ignoreCase = true) ||
                 r.text.contains("I did not understand part of your message", ignoreCase = true)
         )

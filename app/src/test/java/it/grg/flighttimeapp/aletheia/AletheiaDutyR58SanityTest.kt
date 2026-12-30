@@ -7,7 +7,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
-/** R58 smoke: elision, factor+day clean rewrite, hedge then yes calculates. */
+/** R58/R59 smoke: elision, factor+day clean rewrite, hedge then sì must NOT calculate. */
 class AletheiaDutyR58SanityTest {
 
     @JvmField
@@ -59,8 +59,12 @@ class AletheiaDutyR58SanityTest {
         assertTrue(rewrite.awaitingDutyConfirm)
     }
 
+    /**
+     * R59: rename of hedge_ifPossible_then_clean_yes_calculates.
+     * «si'/yes» immediately after a hedge/doubt must NOT calculate.
+     */
     @Test
-    fun hedge_ifPossible_then_clean_yes_calculates() {
+    fun hedge_ifPossible_yesImmediatelyAfterDoubt_doesNotCalculate() {
         val session = AletheiaDutySessions.forConversation("r58-hedge")
         AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 07:10 2 sectors", "en", emptyList(), session
@@ -69,20 +73,10 @@ class AletheiaDutyR58SanityTest {
             "switch to FAR 117 if possible", "en",
             listOf("GACA report 07:10 2 sectors"), session
         )
-        var unlocked = AletheiaOfflineNativeGuards.replyDetailed(
-            "FAR 117 report 07:10 2 sectors", "en", emptyList(), session
-        )!!
-        if (!unlocked.awaitingConfirm) {
-            unlocked = AletheiaOfflineNativeGuards.replyDetailed(
-                "FAR 117 report 07:10 2 sectors", "en", emptyList(), session
-            )!!
-        }
-        assertTrue("clean rewrite must confirm:\n${unlocked.text}", unlocked.awaitingConfirm)
         val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)!!
-        assertTrue(
-            "yes after hedge rewrite must calculate:\n${yes.text}",
+        assertFalse(
+            "yes immediately after hedge/doubt must NOT calculate:\n${yes.text}",
             AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes.text)
         )
-        assertFalse(yes.awaitingConfirm)
     }
 }

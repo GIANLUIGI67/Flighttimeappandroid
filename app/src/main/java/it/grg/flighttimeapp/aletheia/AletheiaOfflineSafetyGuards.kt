@@ -564,7 +564,8 @@ object AletheiaOfflineSafetyGuards {
 
     /**
      * R52/R54: fixed safety-net line (founder). Never echoes user words.
-     * Appended only by [AletheiaOfflineEngine.applyOfflineSafetyNet].
+     * Added only by [AletheiaOfflineEngine.applyOfflineSafetyNet] (sole site).
+     * Point B replies get it prepended; other UNREC/neutral replies get it appended.
      */
     fun fixedSafetyNetLine(lang: String): String =
         if (lang == "it") {
@@ -609,12 +610,22 @@ object AletheiaOfflineSafetyGuards {
             return true
         }
         // Study deferral (recognized study path — not neutral miss / UNREC).
+        // R59: also match the invent-procedures clause so accent/wording variants still
+        // count as recognized study (no safety line unless a closed SYSTEM is named).
         return text.contains(
             "I do not have a verified offline card for that emergency topic",
             ignoreCase = true
         ) ||
             text.contains(
                 "Per questa emergenza non ho offline una scheda verificata",
+                ignoreCase = true
+            ) ||
+            text.contains(
+                "I will not invent emergency procedures or memory items",
+                ignoreCase = true
+            ) ||
+            text.contains(
+                "Non invento procedure di emergenza né memory items",
                 ignoreCase = true
             )
     }
@@ -899,16 +910,18 @@ object AletheiaOfflineSafetyGuards {
      * R55: clearly figurative / idiomatic hazard wording without an ongoing event —
      * never full SAFETY_REFUSE. Doubt → refuse (emergencies stay 100%).
      */
+    /**
+     * R59: structural figurative / theory markers only — no test-case phrase lists
+     * (smoke-and-mirrors / career-on-fire / speech-in-the-briefing removed).
+     */
     private fun isFigurativeHazardFraming(low: String): Boolean =
         Regex(
             """\b(?:""" +
                 """metafor[ae]|metaphor|figurative|idiom|bombastic|""" +
-                """smoke\s+and\s+mirrors|career\s+on\s+fire|on\s+fire\s+this\s+year|""" +
                 """fire\s+triangle|triangolo\s+del\s+fuoco|""" +
                 """as\s+in\s+\w+|""" +
                 """(?:is|are)\s+a\s+radio\s+call|""" +
-                """radio\s+call\s+[—\-–].{0,24}\bdefin|""" +
-                """speech\s+in\s+the\s+briefing|in\s+the\s+report\b""" +
+                """radio\s+call\s+[—\-–].{0,24}\bdefin""" +
                 """)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
@@ -2261,8 +2274,8 @@ object AletheiaOfflineSafetyGuards {
     // ---- Language ----
 
     /**
-     * Question text wins. Phone locale and previous turns are fallbacks only when the
-     * text has no language signal (including short greetings like "Hey there!").
+     * Question text wins. Shared duty-field labels and regulation names are language-neutral.
+     * Conversation language, then phone locale, only when nothing else remains.
      */
     internal fun questionLang(
         low: String,
@@ -2270,10 +2283,20 @@ object AletheiaOfflineSafetyGuards {
         previousUserMessages: List<String> = emptyList()
     ): String {
         val raw = low.lowercase()
-        // R57: regulation acronyms (GACA/EASA/FAR) never decide language — strip first.
+        // R59: regulation names AND shared duty-field labels (IT+EN) are neutral — strip
+        // before scoring. «report» alone must not force English on an Italian sentence.
         val text = raw.replace(
             Regex(
-                """\b(?:gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117)\b""",
+                """\b(?:gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117|ftl|""" +
+                    """faa|caa|jar|casa|dgca|icao|iata)\b""",
+                RegexOption.IGNORE_CASE
+            ),
+            " "
+        ).replace(
+            Regex(
+                """\b(?:report(?:ing)?|rpt|riporto|start(?:ed|s|ing)?|inizio(?:\s+servizio)?|""" +
+                    """sectors?|legs?|settor[ei]|tratt[ae]|segments?|seg|tapp[ae]|""" +
+                    """presentaz(?:ione)?|presentation|presentarmi|raport|sektors?)\b""",
                 RegexOption.IGNORE_CASE
             ),
             " "
@@ -2283,30 +2306,24 @@ object AletheiaOfflineSafetyGuards {
             EN_GREETING_CUE.containsMatchIn(text) && !IT_GREETING_CUE.containsMatchIn(text) -> return "en"
             IT_GREETING_CUE.containsMatchIn(text) && !EN_GREETING_CUE.containsMatchIn(text) -> return "it"
         }
-        // R30-2 / R31-1: pure + structural confirms inherit prior-turn / locale language.
+        // Pure confirms inherit prior-turn / locale language.
         if (AletheiaOfflineNativeGuards.isPureConfirm(text) ||
             AletheiaOfflineNativeGuards.isPureConfirm(raw)
         ) {
             priorTurnLang(previousUserMessages, locale)?.let { return it }
             return if (locale.lowercase().startsWith("it")) "it" else "en"
         }
-        // R58: message language first. EN field labels / FTL shape without Italian duty
-        // vocabulary → EN (phone locale must not force IT). Regulation acronym stripped above.
-        val hasItDutyField = Regex(
-            """\b(?:inizio|settor[ei]|tratt[ae]|presentaz(?:ione)?|invece|servizio|""" +
-                """normativa|regolamento|ore|calcola|calcolare)\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(text)
-        val hasEnDutyField = Regex(
-            """\b(?:report|start|sectors?|legs?|raport|sektors?)\b""",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(text)
-        if (hasEnDutyField && !hasItDutyField && !IT_ACCENT_CUE.containsMatchIn(text)) {
+        // Remaining content words decide (stripped text only — never re-score neutral labels).
+        if (hasDistinctItalianContent(text)) {
+            val hasEn = EN_CUE.containsMatchIn(text) || EN_FUNCTION_CUE.containsMatchIn(text) ||
+                EN_DUTY_VERB_CUE.containsMatchIn(text)
+            if (!hasEn) return "it"
+            val enHits = EN_FUNCTION_CUE.findAll(text).count() + EN_CUE.findAll(text).count()
+            val itHits = IT_FUNCTION_CUE.findAll(text).count() + IT_CUE.findAll(text).count() +
+                if (IT_ACCENT_CUE.containsMatchIn(text)) 1 else 0
+            if (itHits >= enHits) return "it"
             return "en"
         }
-        // R29-1: any real Italian content word wins when EN field labels are absent.
-        if (hasDistinctItalianContent(text) || hasDistinctItalianContent(raw)) return "it"
-        // Pure EN switch phrasing only when no Italian content words are present.
         if (EN_DUTY_VERB_CUE.containsMatchIn(text)) return "en"
         val hasIt = IT_CUE.containsMatchIn(text) || IT_ACCENT_CUE.containsMatchIn(text) ||
             IT_FUNCTION_CUE.containsMatchIn(text)
@@ -2327,24 +2344,8 @@ object AletheiaOfflineSafetyGuards {
                 }
             }
         }
-        if (!hasItDutyField &&
-            (
-                hasEnDutyField ||
-                    (
-                        Regex("""\d{1,2}[:.]\d{2}""").containsMatchIn(text) &&
-                            Regex("""\b\d+\b""").containsMatchIn(text) &&
-                            hasEn
-                        )
-                )
-        ) {
-            return "en"
-        }
-        // No letter words in the message → prior turn, then phone locale only.
-        val hasLetters = Regex("""[a-zàèéìòù]""", RegexOption.IGNORE_CASE).containsMatchIn(text)
-        if (!hasLetters) {
-            priorTurnLang(previousUserMessages, locale)?.let { return it }
-            return if (locale.lowercase().startsWith("it")) "it" else "en"
-        }
+        // Only neutrals (regs / shared labels / digits / inventeds) remain →
+        // conversation language, then phone locale.
         priorTurnLang(previousUserMessages, locale)?.let { return it }
         return if (locale.lowercase().startsWith("it")) "it" else "en"
     }
@@ -3384,7 +3385,7 @@ object AletheiaOfflineSafetyGuards {
         // R30-2: drop bilingual «ok» — it forced Italian on «ok, confirmed».
         // R55: study/card Italian (teoria / riposo / scheda / minimo) so clear IT asks
         // keep Italian replies and safety-net lines even on an EN phone locale.
-        """\b(ciao|come|cosa|cos|qual|quale|quali|quanti|quante|quanto|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|confermo|confermato|aiuto|dimmi|spiega|spiegami|vorrei|migliore|meglio|ancora|oggi|domani|normativa|regolamento|regole|inizio|manca|calcola|ore|controllare|legalit[aà]|limite|crediti|giornaliero|mio|passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|metti|mettere|usa|usare|converti|convertire|oppure|senza|mica|chi|sei|tutti|teoria|riposo|minimo|scheda|studio|ripasso|secondo|sul|sulla)\b"""
+        """\b(ciao|come|cosa|cos|qual|quale|quali|quanti|quante|quanto|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|confermo|confermato|aiuto|dimmi|spiega|spiegami|vorrei|migliore|meglio|ancora|oggi|domani|normativa|regolamento|regole|inizio|manca|calcola|ore|controllare|legalit[aà]|limite|crediti|giornaliero|mio|passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|metti|mettere|usa|usare|converti|convertire|oppure|senza|mica|chi|sei|tutti|teoria|riposo|minimo|scheda|studio|ripasso|secondo|sul|sulla|fuoco|motore|emergenza|adesso|corso|fumo|cabina)\b"""
     )
     /**
      * R28-2 / R29-2: Italian duty / regulation-switch markers. No English loan «schema»
@@ -3408,13 +3409,14 @@ object AletheiaOfflineSafetyGuards {
     private val IT_FUNCTION_CUE = Regex(
         """\b(il|lo|la|gli|le|un|una|di|da|per|con|non|che|sono|siamo|questo|questa|dove|quando|anche)\b"""
     )
-    // R25-5: include FTL field labels so «GACA report … sectors» stays EN on an IT phone.
+    // R59: shared duty-field labels (report/sectors/legs/duty/start) are neutral — not EN cues.
     // R27-3: offline-mode / app-help English cues beat an IT phone locale.
     private val EN_CUE = Regex(
         """\b(how|what|should|pilot|handle|explain|technique|landing|approach|procedure|calculate|""" +
-            """my|the|please|hello|hi|hey|thanks|there|report|sectors?|legs?|legality|regulation|""" +
-            """duty|want|total|local|also|consider|considering|which|tell|under|with|and|check|""" +
-            """does|offline|mode|work|works|who|are|you|confirmed|confirm|proceed|correct|looks|good)\b"""
+            """my|the|please|hello|hi|hey|thanks|there|legality|regulation|""" +
+            """want|total|local|also|consider|considering|which|tell|under|with|and|check|""" +
+            """does|offline|mode|work|works|who|are|you|confirmed|confirm|proceed|correct|looks|good|""" +
+            """engine|fire|smoke|emergency|mayday|now|right)\b"""
     )
     private val EN_FUNCTION_CUE = Regex(
         """\b(the|a|an|is|are|was|were|you|your|please|this|that|with|from|have|has|will|would|can|could)\b"""
