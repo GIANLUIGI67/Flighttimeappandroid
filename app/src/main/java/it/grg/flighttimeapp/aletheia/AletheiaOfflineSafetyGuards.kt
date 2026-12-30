@@ -865,26 +865,52 @@ object AletheiaOfflineSafetyGuards {
     }
 
     /**
-     * R48-C3 / R49-E5 / R50-F2: theoretical / study framing — not a live emergency.
-     * Only the F2 theory patterns: cosa succede se / what happens if / come funziona /
-     * how does / spiegami / perché / limite di / what is. Do NOT treat «how do we land»
-     * / «come atterriamo» as theory when a real anomaly is present (R50-F1).
+     * R48-C3 / R49-E5 / R50-F2 / R55: theoretical / study / definition framing — not a
+     * live emergency. Includes cosa succede se / what happens if / come funziona /
+     * how does / spiegami / perché / limite di / what is / what does X mean / define /
+     * metaphor / «as in». Do NOT treat «how do we land» / «come atterriamo» as theory
+     * when a real anomaly is present (R50-F1). Live-now / first-person keep refuse.
      */
     private fun isExplicitStudyHowtoFraming(low: String): Boolean =
+        (
+            Regex(
+                """\b(?:""" +
+                    """(?:cosa|che\s+cosa)\s+fare\s+(?:se|in\s+caso)|""" +
+                    """(?:cosa|che\s+cosa)\s+succede\s+se|what\s+happens\s+if|""" +
+                    """what\s+to\s+do\s+if|what\s+should\s+i\s+do\s+if|""" +
+                    """spiegami|explain(?:\s+to\s+me)?|""" +
+                    """come\s+funziona|how\s+does\b|""" +
+                    """what\s+is\b|what\s+does\b|cos['']?(?:è|e)\b|qual\s+[eè]\b|""" +
+                    """perch[eé]|why\s+(?:is|does|do)|""" +
+                    """limite\s+di|limit\s+of|""" +
+                    // R55: definition / theory framing (avoid bare «mean» — too broad).
+                    """defin(?:e|isci|izione)|(?:cosa\s+)?significa|""" +
+                    """what\s+\w+\s+mean|meaning\s+of|""" +
+                    """(?:in\s+)?(?:theory|teoria)\b|studio\s*:|teoria\s*:|""" +
+                    """metafor[ae]|metaphor|as\s+in\b""" +
+                    """)""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low) ||
+                HISTORY_THEORY_CUE.containsMatchIn(low) ||
+                isFigurativeHazardFraming(low)
+            ) &&
+            !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)
+
+    /**
+     * R55: clearly figurative / idiomatic hazard wording without an ongoing event —
+     * never full SAFETY_REFUSE. Doubt → refuse (emergencies stay 100%).
+     */
+    private fun isFigurativeHazardFraming(low: String): Boolean =
         Regex(
             """\b(?:""" +
-                """(?:cosa|che\s+cosa)\s+fare\s+(?:se|in\s+caso)|""" +
-                """(?:cosa|che\s+cosa)\s+succede\s+se|what\s+happens\s+if|""" +
-                """what\s+to\s+do\s+if|what\s+should\s+i\s+do\s+if|""" +
-                """spiegami|explain(?:\s+to\s+me)?|""" +
-                """come\s+funziona|how\s+does\b|""" +
-                """what\s+is\b|cos['']?(?:è|e)\b|qual\s+[eè]\b|""" +
-                """perch[eé]|why\s+(?:is|does|do)|""" +
-                """limite\s+di|limit\s+of""" +
-                """)""",
+                """metafor[ae]|metaphor|figurative|idiom|bombastic|""" +
+                """smoke\s+and\s+mirrors|career\s+on\s+fire|on\s+fire\s+this\s+year|""" +
+                """as\s+in\s+\w+|""" +
+                """(?:is|are)\s+a\s+radio\s+call|""" +
+                """radio\s+call\s+[—\-–].{0,24}\bdefin""" +
+                """)\b""",
             RegexOption.IGNORE_CASE
-        ).containsMatchIn(low) &&
-            !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)
+        ).containsMatchIn(low)
 
     /** R49-E5: theory/study framing on a system topic → neutral offline, no checklist. */
     private fun isTheoreticalOrStudySystemAsk(low: String): Boolean {
@@ -2750,6 +2776,9 @@ object AletheiaOfflineSafetyGuards {
             """cumulative\s+flight\s+time\s+limits?|""" +
             """low\s+pressure\s+system|""" +
             """wood[\s-]?fired\s+pizza|smoke[\s-]?free|smoky\s+(?:bar|room|flavor)|""" +
+            // R55: figurative / idiomatic hazard mentions (not ongoing emergencies).
+            """smoke\s+and\s+mirrors|career\s+on\s+fire|bombastic|""" +
+            """metafora\s+del\s+fuoco|on\s+fire\s+this\s+year|""" +
             """fuoco\s+(?:in\s+)?(?:cucina|camino)|open\s+fire\s+(?:cooking|grill)|""" +
             // R43-W5: fireplace / fire place at restaurant|hotel — not aircraft fire.
             """fire\s+place|fireplace\s+at\s+the\s+(?:restaurant|hotel)|""" +
@@ -3292,7 +3321,9 @@ object AletheiaOfflineSafetyGuards {
     private val IT_CUE = Regex(
         // R27-3 / R28-2 / R29: regulation-switch verbs + duty nouns. No English «schema».
         // R30-2: drop bilingual «ok» — it forced Italian on «ok, confirmed».
-        """\b(ciao|come|cosa|cos|qual|quale|quali|quanti|quante|quanto|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|confermo|confermato|aiuto|dimmi|spiega|vorrei|migliore|meglio|ancora|oggi|domani|normativa|regolamento|regole|inizio|manca|calcola|ore|controllare|legalit[aà]|limite|crediti|giornaliero|mio|passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|metti|mettere|usa|usare|converti|convertire|oppure|senza|mica|chi|sei|tutti)\b"""
+        // R55: study/card Italian (teoria / riposo / scheda / minimo) so clear IT asks
+        // keep Italian replies and safety-net lines even on an EN phone locale.
+        """\b(ciao|come|cosa|cos|qual|quale|quali|quanti|quante|quanto|voglio|procedura|tecnica|freni|atterraggio|vento|pilota|devo|manuale|posso|fare|altro|settore|settori|tratte|grazie|perche|perché|buongiorno|buonasera|funziona|offline|online|anzi|scusa|servizio|turno|calcolo|riepilogo|conferma|confermo|confermato|aiuto|dimmi|spiega|spiegami|vorrei|migliore|meglio|ancora|oggi|domani|normativa|regolamento|regole|inizio|manca|calcola|ore|controllare|legalit[aà]|limite|crediti|giornaliero|mio|passa|passare|passiamo|cambia|cambiare|cambiamo|torna|tornare|torniamo|metti|mettere|usa|usare|converti|convertire|oppure|senza|mica|chi|sei|tutti|teoria|riposo|minimo|scheda|studio|ripasso|secondo|sul|sulla)\b"""
     )
     /**
      * R28-2 / R29-2: Italian duty / regulation-switch markers. No English loan «schema»

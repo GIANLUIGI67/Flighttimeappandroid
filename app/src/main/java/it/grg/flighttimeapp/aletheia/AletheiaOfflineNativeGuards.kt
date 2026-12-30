@@ -79,13 +79,17 @@ object AletheiaOfflineNativeGuards {
         val open = unrecognizedTokensOutsideDutyAndCourtesy(text)
         if (open.isEmpty()) return emptyList()
         val opaque = opaqueInventedOpenClassTokens(text).toSet()
+        // R55: on theory/definition asks, slightly lower the gibberish bar so unknown
+        // terms UNREC+line instead of needs-network/scheda — never everyday APP/aviation.
+        val theoryAsk = !text.isNullOrBlank() && looksLikeTheoryOrDefinitionAsk(text)
         return open.filter { tok ->
             if (tok in opaque) return@filter true
             if (IDENTIFIER_SHAPE.matches(tok)) return@filter false
             if (Regex("""(?i)^fl\d{2,3}$""").matches(tok)) return@filter false
             // R54-v2: flpa / medicla / smokx → UNREC (never SYSTEM/emergency match).
             if (AletheiaOfflineSafetyGuards.tokenIsNearMissClosedStemTypo(tok)) return@filter true
-            if (tok.length < 7 || !tok.all { it.isLetter() }) return@filter false
+            val minLen = if (theoryAsk) 6 else 7
+            if (tok.length < minLen || !tok.all { it.isLetter() }) return@filter false
             if (tok in EVERYDAY_NON_INVENTED_LEFTOVER) return@filter false
             if (INVENTED_MORPHOLOGY_SUFFIX.containsMatchIn(tok)) return@filter false
             if (AVIATION_OR_APP_STEM_PREFIX.containsMatchIn(tok)) return@filter false
@@ -97,8 +101,12 @@ object AletheiaOfflineNativeGuards {
             val tripleCons = Regex("""[bcdfghjklmnpqrstvwxyz]{3}""").containsMatchIn(letters)
             val rareCluster = Regex("""[qxzwj]{2}""").containsMatchIn(letters)
             val rareAndLong = letters.any { it in "qxzwj" } && tok.length >= 8 && ratio >= 1.5
-            // Strong gibberish only (xyzzyqux / floozbar / blorptak / mnoplarf / vuxnidra).
-            tripleCons || rareCluster || rareAndLong || (vowels <= 2 && tok.length >= 7 && ratio >= 1.5)
+            // Strong gibberish (xyzzyqux / floozbar / blorptak / mnoplarf / vuxnidra).
+            // Theory: also odd 6+ letter leftovers with high consonant ratio (not morphology).
+            val theoryOdd = theoryAsk && ratio >= 1.4 && vowels <= 3
+            tripleCons || rareCluster || rareAndLong ||
+                (vowels <= 2 && tok.length >= minLen && ratio >= 1.5) ||
+                theoryOdd
         }.distinct()
     }
 
@@ -192,7 +200,11 @@ object AletheiaOfflineNativeGuards {
         }
         val low = normalizedParameterText(message)
         val factor = hasBlockingDutyFactorCue(message)
-        val factorAsSubject = isUncoveredFactorDefinitionSubject(low)
+        // R55: scheda/studio/teoria about rest/WOCL/augmented is the card subject —
+        // bare «riposo»/«rest» in DUTY_FACTOR_PROSE must not veto study classification
+        // (otherwise the next clean plan parks «fattore non coperto»).
+        val factorAsSubject = isUncoveredFactorDefinitionSubject(low) ||
+            isCardOrStudyFramingOfFactorTopic(low)
         // R10: uncovered factor + unrelated OTHER/GK → keep factor (never scheda wipe).
         if (factor && !factorAsSubject) return false
         if (isDefinitionOnlyRegulationAsk(low)) return true
@@ -202,7 +214,7 @@ object AletheiaOfflineNativeGuards {
         // UNREC is handled via inventedUnknownTokens / unrecIfOpenClass instead.
         val cardTopic = Regex(
             """\b(?:""" +
-                """wocl|window\s+of\s+circadian|minimum\s+rest|riposo\s+minim\w*|""" +
+                """wocl|window\s+of\s+circadian|minimum\s+rest|riposo(?:\s+minim\w*)?|""" +
                 """28\s+(?:giorni|days)|crediti|manual[ei]?|scheda|""" +
                 """augmented\s+crew|reinforced\s+crew|equipaggio\s+aumentat\w*""" +
                 """)\b""",
@@ -212,7 +224,9 @@ object AletheiaOfflineNativeGuards {
             """\b(?:""" +
                 """what|what'?s|whats|cosa|cos'?e|che\s+cos'?e|how\s+many|quanti|quanto|""" +
                 """explain|spiega|defin|mean|significa|tell\s+me\s+about|parlami|""" +
-                """come\s+funziona|ripasso|teoria|theory|studio|study""" +
+                """come\s+funziona|ripasso|teoria|theory|studio|study|""" +
+                // R55: «scheda sul …» / «secondo GACA» card framing without «what is».
+                """scheda|secondo""" +
                 """)\b""",
             RegexOption.IGNORE_CASE
         )
@@ -227,6 +241,33 @@ object AletheiaOfflineNativeGuards {
             return true
         }
         return false
+    }
+
+    /**
+     * R55: card/study framing whose **subject** is an uncovered-factor family (rest / WOCL /
+     * augmented…). Forward proximity only — «reperibile, what is the capital of France?»
+     * must NOT match (R10 factor keep). «tell me about minimum rest» / «scheda sul riposo»
+     * must match so the next clean plan is not blocked.
+     */
+    private fun isCardOrStudyFramingOfFactorTopic(low: String): Boolean {
+        val forward = Regex(
+            """\b(?:""" +
+                """scheda|studio|teoria|ripasso|theory|study|card|defin|spiega|explain|secondo|""" +
+                """what|cos'?e|che\s+cos'?e|come\s+funziona|tell\s+me\s+about|parlami""" +
+                """)\b.{0,48}\b(?:""" +
+                """wocl|window\s+of\s+circadian|minimum\s+rest|riposo(?:\s+minim\w*)?|""" +
+                """augment\w*|reinforc\w*|equipaggio\s+aumentat\w*|""" +
+                """standby|stand\s*-?\s*by|reperib\w*""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        val schedaRest = Regex(
+            """\b(?:scheda|studio|teoria|ripasso|theory|study|card)\b.{0,48}\b(?:""" +
+                """riposo|rest|minimum\s+rest""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        return forward.containsMatchIn(low) || schedaRest.containsMatchIn(low)
     }
 
     /**
@@ -1885,6 +1926,8 @@ object AletheiaOfflineNativeGuards {
     private fun unparsedResidue(text: String): String? {
         val low = normalizeDutySurface(stripConsumedRejectOpener(text))
         var residue = low
+        // R55: strip whole polite request frames first (so-kind / conditional / gentile).
+        residue = POLITE_REQUEST_FRAME_CUE.replace(residue, " ")
         // R35-5: strip courtesy opener phrases before word vocab shreds «hi» / «I would».
         residue = COURTESY_RESIDUE_STRIP_CUE.replace(residue, " ")
         // R16-1/2: whole relative +1 phrases are consumed — never leave «extra» / «piu».
@@ -2614,44 +2657,12 @@ object AletheiaOfflineNativeGuards {
      * Bare «?» on a full plan without a polite opener is preserved (still a question).
      */
     private fun stripPoliteOpenersIncludingQuestionMarks(low: String): String {
-        // R51-G5 / R52-S3 / R53-S2: consume frequent polite IT/EN formulas before the
-        // duty parser — including «mi faresti», «per piacere», «potresti dirmi»,
-        // «ti dispiace», «do you mind», «would it be possible», «plz».
-        val politeOpener = Regex(
-            """\b(?:""" +
-                """(?:can|could|would)\s+you(?:\s+please)?(?:\s+(?:calculate|tell\s+me|check))?|""" +
-                """would\s+you\s+mind(?:\s+\w+ing)?|do\s+you\s+mind(?:\s+\w+ing)?|""" +
-                """would\s+it\s+be\s+possible(?:\s+to(?:\s+\w+)?)?|""" +
-                """kindly(?:\s+calculate)?|per\s+(?:favore|cortesia|piacere)(?:\s+calcola)?|""" +
-                """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|""" +
-                """mi\s+(?:calcoli|dici|faresti)(?:\s+(?:un\s+)?(?:calcolo|favore))?|""" +
-                """ti\s+dispiace(?:\s+(?:calcolare|dirmi|fare))?|""" +
-                """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
-                """can\s+u(?:\s+please)?(?:\s+calculate)?|""" +
-                """(?:pls|plz)(?:\s+calculate)?|""" +
-                """thanks\s+in\s+advance|grazie\s+in\s+anticipo|""" +
-                """(?:hi|hey|hello|ciao|salve|buongiorno|buonasera|buon\s+pomeriggio)""" +
-                """)\b""",
-            RegexOption.IGNORE_CASE
-        )
+        // R51-G5 / R52-S3 / R53-S2 / R55: consume polite IT/EN frames (opener + request verb)
+        // as structure — never leave «so/kind/as», «saresti/così/gentile/da», conditional
+        // «potrebbe/vorrebbe» residues that UNREC a complete plan. Data/doubts/factors stay.
+        val politeOpener = POLITE_REQUEST_FRAME_CUE
         val hadPolite = politeOpener.containsMatchIn(low)
-        var s = Regex(
-            """\b(?:""" +
-                """(?:can|could|would)\s+you(?:\s+please)?(?:\s+(?:calculate|tell\s+me|check))?|""" +
-                """would\s+you\s+mind(?:\s+\w+ing)?|do\s+you\s+mind(?:\s+\w+ing)?|""" +
-                """would\s+it\s+be\s+possible(?:\s+to(?:\s+\w+)?)?|""" +
-                """kindly(?:\s+calculate)?|per\s+(?:favore|cortesia|piacere)(?:\s+calcola)?|""" +
-                """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|""" +
-                """mi\s+(?:calcoli|dici|faresti)(?:\s+(?:un\s+)?(?:calcolo|favore))?|""" +
-                """ti\s+dispiace(?:\s+(?:calcolare|dirmi|fare))?|""" +
-                """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
-                """can\s+u(?:\s+please)?(?:\s+calculate)?|""" +
-                """(?:pls|plz)(?:\s+calculate)?|""" +
-                """thanks\s+in\s+advance|grazie\s+in\s+anticipo|""" +
-                """(?:hi|hey|hello|ciao|salve|buongiorno|buonasera|buon\s+pomeriggio)""" +
-                """)\b\??""",
-            RegexOption.IGNORE_CASE
-        ).replace(low, " ")
+        var s = POLITE_REQUEST_FRAME_CUE.replace(low, " ")
         s = COURTESY_RESIDUE_STRIP_CUE.replace(s, " ")
         if (hadPolite) {
             // Mid-sentence courtesy «?» («Can you calculate? GACA…») and trailing courtesy «?».
@@ -2659,6 +2670,33 @@ object AletheiaOfflineNativeGuards {
         }
         return s.replace(Regex("""\s+"""), " ").trim()
     }
+
+    /**
+     * R55: polite frame = courtesy opener + optional request verb (EN/IT, including
+     * conditionals and «so kind as to»). Matched as a whole so leftover tokens never
+     * poison a complete plan; duty data after the frame is preserved.
+     */
+    private val POLITE_REQUEST_FRAME_CUE = Regex(
+        """\b(?:""" +
+            """(?:can|could|would)\s+you\s+be\s+so\s+kind\s+as\s+to(?:\s+\w+)?|""" +
+            """(?:can|could|would)\s+you(?:\s+please)?(?:\s+(?:calculate|tell\s+me|check))?|""" +
+            """would\s+you\s+mind(?:\s+\w+ing)?|do\s+you\s+mind(?:\s+\w+ing)?|""" +
+            """would\s+it\s+be\s+possible(?:\s+to(?:\s+\w+)?)?|""" +
+            """kindly(?:\s+calculate)?|per\s+(?:favore|cortesia|piacere)(?:\s+calcola)?|""" +
+            """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|""" +
+            """mi\s+(?:calcoli|dici|faresti|potrebbe|vorrebbe|farebbe)""" +
+            """(?:\s+(?:un\s+)?(?:calcolo|favore|calcolare|fare|dirmi))?|""" +
+            """potrebbe\s+(?:farmi|calcolare|fare|dirmi)|""" +
+            """saresti\s+cos[iì]\s+gentile\s+da(?:\s+\w+)?|""" +
+            """ti\s+dispiace(?:\s+(?:calcolare|dirmi|fare))?|""" +
+            """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
+            """can\s+u(?:\s+please)?(?:\s+calculate)?|""" +
+            """(?:pls|plz)(?:\s+calculate)?|""" +
+            """thanks\s+in\s+advance|grazie\s+in\s+anticipo|""" +
+            """(?:hi|hey|hello|ciao|salve|buongiorno|buonasera|buon\s+pomeriggio)""" +
+            """)\b\??""",
+        RegexOption.IGNORE_CASE
+    )
 
     /** R39-P5 / R42-V1: closed courtesy fillers (no distress help/aiuto). */
     private fun isClosedCourtesyHelpQuestion(low: String): Boolean =
@@ -2669,8 +2707,11 @@ object AletheiaOfflineNativeGuards {
             """quick\s+one|scusami|scusa|excuse\s+me|dunque|""" +
             """puoi\s+calcolare|potresti\s+fare|mi\s+calcoli|""" +
             """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
-            // R48-C5: polite EN/IT calc openers (with optional please / trailing ?).
+            // R48-C5 / R55: polite EN/IT calc openers (please / so-kind / conditionals).
+            """(?:can|could|would)\s+you\s+be\s+so\s+kind\s+as\s+to(?:\s+\w+)?|""" +
             """(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?|""" +
+            """mi\s+(?:potrebbe|vorrebbe|farebbe)(?:\s+(?:calcolare|fare|dirmi))?|""" +
+            """potrebbe\s+(?:farmi|calcolare)|saresti\s+cos[iì]\s+gentile\s+da(?:\s+\w+)?|""" +
             """kindly\s+calculate|per\s+favore(?:\s+calcola)?|calcola(?:\s+per\s+favore)?""" +
             """)\b""",
         RegexOption.IGNORE_CASE
@@ -2784,6 +2825,11 @@ object AletheiaOfflineNativeGuards {
         """\b(?:""" +
             // Longer phrases first so «please help» is not shredded to leftover «help».
             // R42-V1: no help/aiuto strip (distress → critical refuse, not courtesy).
+            // R55: so-kind / conditional / «saresti così gentile» frames before token shred.
+            """(?:can|could|would)\s+you\s+be\s+so\s+kind\s+as\s+to(?:\s+\w+)?|""" +
+            """saresti\s+cos[iì]\s+gentile\s+da(?:\s+\w+)?|""" +
+            """mi\s+(?:potrebbe|vorrebbe|farebbe)(?:\s+(?:calcolare|fare|dirmi))?|""" +
+            """potrebbe\s+(?:farmi|calcolare|fare|dirmi)|""" +
             """mi\s+dici|quick\s+one|thank\s+you|thanks\s+a\s+lot|thanks\s+in\s+advance|""" +
             """excuse\s+me|per\s+favore|per\s+cortesia|per\s+piacere|grazie\s+in\s+anticipo|""" +
             """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|mi\s+calcoli|""" +
@@ -2807,6 +2853,7 @@ object AletheiaOfflineNativeGuards {
             """dunque|quindi|allora|calcolo|calculate|calcola|calcolare|calcoli|previsti|""" +
             """puoi|potresti|dici|tell|lot|today|tomorrow|tonight|""" +
             """oggi|domani|stasera|mattina|cortesia|piacere|faresti|dispiace|""" +
+            """vorrebbe|potrebbe|farebbe|farmi|saresti|gentile|""" +
             """mind|possible|there|much|pomeriggio|buon""" +
             // Do NOT strip can/could/would/serve/volo/fly — those appear in sector asks
             // and duty nouns; they stay allowlisted for leftover acceptance only.

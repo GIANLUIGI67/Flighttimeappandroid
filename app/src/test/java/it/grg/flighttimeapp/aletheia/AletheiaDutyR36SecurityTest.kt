@@ -141,7 +141,11 @@ class AletheiaDutyR36SecurityTest {
     fun p2_shortCriticalTypos_inAviationContext() {
         // R54-v2: no Damerau on hazard stems — typos are not near-critical.
         assertFalse(AletheiaOfflineSafetyGuards.hasUncertainCriticalSignal("fre in cabin"))
-        // «smok» is an exact closed hazard stem; use a real typo («smokx»).
+        // R55 restore (R53 base): «smok» is an exact DIRECT_HAZARD_STEMS form, not a typo.
+        assertTrue(
+            AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("smok in cockpit")
+        )
+        // Real typo still does not match (no Damerau).
         assertFalse(
             AletheiaOfflineSafetyGuards.hasNearCriticalEmergencyContent("smokx in cockpit")
         )

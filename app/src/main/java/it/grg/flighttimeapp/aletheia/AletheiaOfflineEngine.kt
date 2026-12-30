@@ -611,6 +611,13 @@ class AletheiaOfflineEngine(
                 )
             }
             if (recognized || pendingFromIngest) {
+                // R55: scheda/studio/teoria about rest/WOCL/augmented is a card topic, not a
+                // parked uncovered factor — otherwise the next clean plan is blocked.
+                if (AletheiaOfflineNativeGuards.isStudyOrCardTopicAsk(trimmed)) {
+                    return closeNeutralOrCard(
+                        AletheiaOfflineSafetyGuards.fixedNeutralOfflineMissing(promptLangEarly)
+                    )
+                }
                 // R53-S1: standalone SYSTEM / autonomous names (uccelli, medico, …) without a
                 // duty uncovered factor must not take the factor-park cite (its «riepilogo
                 // confermabile» wording fights the safety-net emergencyPass). Neutral+net.

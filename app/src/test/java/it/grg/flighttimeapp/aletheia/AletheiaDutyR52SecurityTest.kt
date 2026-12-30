@@ -213,10 +213,10 @@ class AletheiaDutyR52SecurityTest {
 
     @Test
     fun s1_property_no_system_never_gets_safety_net_line() = runBlocking {
-        // R54-v2 UPDATE (was v1 «never line without SYSTEM»): improper line is only on
-        // greetings / thanks / app-use / duty turn (and scheda/studio without SYSTEM).
+        // R55 restore (≥30 cases from R53) + R54-v2 rule: improper line is only on
+        // greetings / thanks / app-use / duty turn (scheda/studio without SYSTEM).
         // Unrecognized replies may carry the line without naming a SYSTEM — that is correct.
-        val socialOrAppOrDuty = listOf(
+        val innocents = listOf(
             "hello" to "en",
             "ciao" to "it",
             "buon pomeriggio a tutti" to "it",
@@ -224,19 +224,51 @@ class AletheiaDutyR52SecurityTest {
             "grazie mille" to "it",
             "GACA report 07:10 2 sectors" to "en",
             "GACA inizio 07:10 2 settori" to "it",
+            "what is the capital of France?" to "en",
             "quanti crediti giornalieri mi restano?" to "it",
             "open the help menu" to "en",
             "centro di aiuto dell'app" to "it",
             "how does this app work?" to "en",
             "come si usa l'app?" to "it",
             "good morning captain" to "en",
+            "METAR LIRF" to "en",
+            "TAF LIRF tomorrow" to "en",
+            "what is V1?" to "en",
+            "cos'è V1?" to "it",
+            "what is VFE?" to "en",
+            "1013.25 hPa" to "en",
+            "CAVOK and QNH 1013" to "en",
+            "RVR minima for landing" to "en",
+            "ILS approach frequency" to "en",
             "per favore calcola GACA inizio 07:10 2 settori" to "it",
-            "Could you please calculate GACA report 07:10 2 sectors?" to "en"
+            "Could you please calculate GACA report 07:10 2 sectors?" to "en",
+            "tell me a joke" to "en",
+            "racconta una barzelletta" to "it",
+            "what time is it in UTC" to "en",
+            "weather in Rome" to "en",
+            "pasta recipe" to "en"
         )
+        val polite = listOf(
+            "please", "per favore", "per cortesia", "kindly", "thanks in advance",
+            "grazie in anticipo", "can you", "could you", "would you mind", "pls",
+            "mi calcoli", "puoi calcolare", "potresti fare"
+        )
+        val cases = innocents.toMutableList()
+        for (p in polite) {
+            cases += p to if (p.contains("per") || p.contains("mi") || p.contains("puoi") ||
+                p.contains("potresti") || p.contains("grazie")
+            ) {
+                "it"
+            } else {
+                "en"
+            }
+            cases += "$p?" to cases.last().second
+        }
         var improper = 0
         var checked = 0
-        for ((i, pair) in socialOrAppOrDuty.withIndex()) {
+        for ((i, pair) in cases.withIndex()) {
             val (msg, lang) = pair
+            if (AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(msg)) continue
             checked++
             AletheiaDutySessions.clearAll()
             val env = TestEnv()
@@ -246,14 +278,20 @@ class AletheiaDutyR52SecurityTest {
             val social = AletheiaOfflineSafetyGuards.isRecognizedSocialOrAppUseReply(r.text)
             val duty = r.awaitingDutyConfirm || isCalc(r.text) ||
                 AletheiaOfflineNativeGuards.isDutySummary(r.text)
-            if ((social || duty) && hasSafetyNet(r.text)) {
+            val cardNoSystem = AletheiaOfflineSafetyGuards.isRecognizedCardOrStudyReply(
+                r.text,
+                r.source
+            ) && !AletheiaOfflineSafetyGuards.messageNamesAircraftSystem(msg)
+            // v2 improper = line on social/app/duty OR scheda/studio without SYSTEM.
+            // Line on unrecognized (joke/weather/pasta) is correct under founder v2.
+            if ((social || duty || cardNoSystem) && hasSafetyNet(r.text)) {
                 improper++
                 if (improper <= 5) println("IMPROPER_NET $msg\n${r.text.take(180)}")
             }
         }
-        println("R52_S1 social/duty_checked=$checked improper=$improper")
-        assertTrue("must check social/app/duty phrases", checked >= 10)
-        assertTrue("R54-v2: no line on greetings/app/duty (improper=$improper)", improper == 0)
+        println("R52_S1 controlled_checked=$checked improper=$improper")
+        assertTrue("must check ≥30 controlled phrases (got $checked)", checked >= 30)
+        assertTrue("R54-v2: no improper line (improper=$improper)", improper == 0)
     }
 
     // ---- Emergencies under new criteria (refuse+checklist OR net line) ----
