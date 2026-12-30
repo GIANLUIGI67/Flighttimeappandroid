@@ -262,56 +262,36 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun d89_wordsAck_thenRewrite_keepsUnrecognizedMemory() {
-        // R38-S1 assertion change: open-class invented tokens (zibblefrotz) must NOT offer
-        // words-ack unlock. Fixed unrecognized rewrite; turn stays non-confirmable until a
-        // clean plan. (Pre-R38 kept word memory across words-ack — that path is removed as
-        // a calc unlock; typo tolerance is UX-only, not security.)
+        // R56 PARTI NON CAPITE (replaces R38-S1 closed-vocab block for case A):
+        // complete data + non-data unknown → confirmable summary + fixed warning;
+        // never words-ack unlock; never echo leftover; calc only after pure confirm.
         val session = AletheiaDutySessions.forConversation("r11-d89")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 05:10 2 sectors zibblefrotz", "en", emptyList(), session
         )
         assertFalse(
-            "R38-S1: open-class leftover must not offer words-ack:\n${first?.text}",
+            "R56: open-class leftover must not offer words-ack:\n${first?.text}",
             first?.awaitingWordsAck == true
         )
-        assertFalse(first?.awaitingConfirm == true)
-        // R40-Q1: fixed unrecognized phrase only — never echo the invented token.
         assertTrue(
-            "fixed unrecognized rewrite:\n${first?.text}",
-            first!!.text.contains("unrecognized words", ignoreCase = true) ||
-                first.text.contains("parole non riconosciute", ignoreCase = true) ||
-                first.text.contains("do not recognise", ignoreCase = true) ||
-                first.text.contains("non riconosco", ignoreCase = true)
+            "R56 PARTI: complete data + unknown → confirmable:\n${first?.text}",
+            first?.awaitingConfirm == true
+        )
+        assertTrue(
+            "R56 PARTI fixed warning:\n${first?.text}",
+            AletheiaOfflineNativeGuards.replyHasPartiNonCapiteWarning(first!!.text)
         )
         assertFalse(
             "must not echo invented leftover:\n${first.text}",
             first.text.contains("zibblefrotz", ignoreCase = true)
         )
-        val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
-            "en", first.fingerprint, session
-        )
-        assertFalse(ack.awaitingConfirm)
-        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ack.text))
-        // Clean rewrite without the invented token must reach confirmable summary.
-        val rewrite = AletheiaOfflineNativeGuards.replyDetailed(
-            "GACA report 05:10 2 sectors", "en", emptyList(), session
-        )
-        assertNotNull(rewrite)
-        assertTrue(
-            "clean rewrite after S1 gate must confirm:\n${rewrite!!.text}",
-            rewrite.awaitingConfirm
-        )
         assertFalse(
-            "must not re-cite wiped invented leftover:\n${rewrite.text}",
-            rewrite.text.contains("zibblefrotz", ignoreCase = true)
-        )
-        assertTrue(
-            "R38-S1: invented leftover wiped — clean plan has no pending block",
-            session.pendingBlockingNote.isNullOrBlank()
+            "R56-B: no calc before confirm:\n${first.text}",
+            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first.text)
         )
         val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
         assertTrue(
-            "yes on clean rewrite must calculate:\n${yes?.text}",
+            "R56-B: pure confirm after PARTI warning must calculate:\n${yes?.text}",
             AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty())
         )
     }

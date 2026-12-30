@@ -611,9 +611,11 @@ class AletheiaOfflineEngine(
                 )
             }
             if (recognized || pendingFromIngest) {
-                // R55: scheda/studio/teoria about rest/WOCL/augmented is a card topic, not a
-                // parked uncovered factor — otherwise the next clean plan is blocked.
-                if (AletheiaOfflineNativeGuards.isStudyOrCardTopicAsk(trimmed)) {
+                // R55 / R56-G: scheda/studio/teoria or topic-only factor (no duty anchors)
+                // closes as card/neutral — never parks a hanging theme on the next plan.
+                if (AletheiaOfflineNativeGuards.isStudyOrCardTopicAsk(trimmed) ||
+                    AletheiaOfflineNativeGuards.isFactorTopicOnlyClosedAsk(trimmed)
+                ) {
                     return closeNeutralOrCard(
                         AletheiaOfflineSafetyGuards.fixedNeutralOfflineMissing(promptLangEarly)
                     )

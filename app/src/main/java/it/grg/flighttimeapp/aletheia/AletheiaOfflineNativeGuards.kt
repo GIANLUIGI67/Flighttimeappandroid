@@ -25,6 +25,8 @@ object AletheiaOfflineNativeGuards {
      * Fields must be complete; the only obstacle is unrecognized words — not a recognized
      * uncovered factor, unassigned digit/time, conflict, or missing data.
      * R38-S1: words-ack that unlocks calc is only for closed courtesy/filler leftovers.
+     * R56: PARTI NON CAPITE (complete data + non-data unknown) uses Confirm + fixed warning
+     * instead of words-ack unlock — see [isPartiNonCapiteEligibleResidue].
      */
     fun isWordsAckEligible(
         fieldsComplete: Boolean,
@@ -35,6 +37,129 @@ object AletheiaOfflineNativeGuards {
         !hasUnassignedDigitsOrTimes &&
         !hasRecognizedUncoveredFactor &&
         hasUnrecognizedWords
+
+    /**
+     * R56 PARTI NON CAPITE (founder 30/12/2026 11:04 Riyadh): fixed warning when a complete
+     * plan carries an unrecognized non-data leftover. Language follows the question.
+     * Never echoes user words. Added in one place only.
+     */
+    fun fixedPartiNonCapiteWarning(lang: String): String =
+        if (lang == "it") {
+            "Una parte del messaggio non l'ho capita e non ne tengo conto. " +
+                "Controlla che nei dati qui sopra non manchi nulla prima di confermare."
+        } else {
+            "I did not understand part of your message and I am not taking it into account. " +
+                "Check that nothing is missing from the data above before confirming."
+        }
+
+    fun replyHasPartiNonCapiteWarning(text: String): Boolean =
+        text.contains("non l'ho capita e non ne tengo conto", ignoreCase = true) ||
+            text.contains(
+                "did not understand part of your message and I am not taking it into account",
+                ignoreCase = true
+            )
+
+    /**
+     * R56 case D / C gate: unrecognized leftover that may be duty data, a recognized doubt,
+     * or an uncovered factor must NOT take PARTI case A (summary stays non-confirmable).
+     */
+    fun residueLooksLikePotentialDutyData(residue: String): Boolean {
+        val low = normalizedParameterText(residue)
+        if (low.isBlank()) return false
+        if (DAY_OR_DATE_WORD.containsMatchIn(low)) return true
+        if (Regex(
+                """\b(?:gaca|gace|easa|far\s*117|far117|part\s*117|ftl|fdp)\b""",
+                RegexOption.IGNORE_CASE
+            ).containsMatchIn(low)
+        ) {
+            return true
+        }
+        if (DUTY_TURN_VOCAB_CUE.containsMatchIn(low)) return true
+        if (hasCiteWorthyDigitOrDayResidue(residue)) return true
+        if (Regex("""\d""").containsMatchIn(low)) return true
+        // Unknown airport / route pair tokens are potential data (never PARTI case A).
+        if (AIRPORT_PAIR_CUE.containsMatchIn(low)) return true
+        if (Regex("""\b[a-z]{3}\s*[-/]\s*[a-z]{3}\b""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(low)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * R56 PARTI case A: leftover is unrecognized and cannot be duty data / doubt / factor /
+     * near-critical / distress. Complete-plan confirmability is decided only in
+     * [answerFromDutyState]. Emergencies and hazard-near leftovers never take case A.
+     */
+    fun isPartiNonCapiteEligibleResidue(residue: String?): Boolean {
+        if (residue.isNullOrBlank()) return false
+        val low = normalizedParameterText(residue)
+        if (low.isBlank()) return false
+        if (hasBlockingDutyFactorCue(residue)) return false
+        if (hasDeclaredUncertainty(low)) return false
+        if (hasConditionOrApproximationHedge(low)) return false
+        if (hasDeclaredNegation(low)) return false
+        if (residueLooksLikePotentialDutyData(residue)) return false
+        // R7.5: letter-spaced factor obfuscation («s p l i t duty») is never PARTI.
+        if (residueHasSpacedFactorObfuscation(low)) return false
+        // Near-critical / uncertain aviation risk / live emergency → never PARTI.
+        if (AletheiaOfflineSafetyGuards.hasNearCriticalOrUncertainContent(residue)) return false
+        if (AletheiaOfflineSafetyGuards.hasUnclassifiedAviationRiskCue(residue)) return false
+        // R43-W1: help/aiuto distress tokens never become PARTI inventeds (0 calc).
+        if (DISTRESS_HELP_RESIDUE_CUE.containsMatchIn(low)) return false
+        val open = unrecognizedTokensOutsideDutyAndCourtesy(residue)
+        if (open.isEmpty()) return false
+        // R54-v2 / R56: no Damerau for live refuse — hazard-near leftovers stay UNREC
+        // (non-confirmable), never PARTI case A. Dist≤1 always; dist≤2 only for longer
+        // tokens/stems so «farmi»~«fumi» does not block courtesy.
+        if (open.any { isHazardNearPartiBlockToken(it) }) return false
+        if (open.any { it in AletheiaCommonLexicon.ANOMALY_WORDS_NEVER_ALLOWLIST }) {
+            return false
+        }
+        return true
+    }
+
+    /** R7.5: «s p l i t» / «s t a n d b y» compacted → uncovered factor (never PARTI). */
+    private fun residueHasSpacedFactorObfuscation(low: String): Boolean {
+        val runs = Regex(
+            """(?:(?<=^)|(?<=\s))(?:[a-z](?:\s+[a-z]){2,})(?=\s|$)""",
+            RegexOption.IGNORE_CASE
+        ).findAll(low)
+        for (m in runs) {
+            val joined = m.value.replace(Regex("""\s+"""), "").lowercase()
+            if (joined.length < 3) continue
+            // Direct factor lexicon only — do not re-enter hasBlockingDutyFactorCue.
+            if (dutyFactorProseMatches(joined).isNotEmpty() ||
+                detectUncoveredFactor(joined) != null ||
+                dutyFactorProseMatches("$joined duty").isNotEmpty() ||
+                detectUncoveredFactor("$joined duty") != null ||
+                dutyFactorProseMatches("$joined rest").isNotEmpty() ||
+                detectUncoveredFactor("$joined rest") != null
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /** Hazard-near leftover token → never PARTI case A (0 calc). */
+    private fun isHazardNearPartiBlockToken(token: String): Boolean {
+        if (AletheiaCommonLexicon.isNearCriticalStem(token, maxDistance = 1)) return true
+        val t = AletheiaCommonLexicon.fold(token)
+        if (t.length < 5) return false
+        for (stem in AletheiaCommonLexicon.CRITICAL_DISTANCE_STEMS) {
+            if (stem.length < 5) continue
+            if (kotlin.math.abs(t.length - stem.length) > 2) continue
+            if (AletheiaCommonLexicon.damerauLevenshtein(t, stem) <= 2) return true
+        }
+        return false
+    }
+
+    private val DISTRESS_HELP_RESIDUE_CUE = Regex(
+        """\b(?:help|aiuto|aiutami|aiutaci|aiutateci)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * R38-S1: tokens that are neither duty-parser residue nor closed courtesy/filler.
@@ -241,6 +366,44 @@ object AletheiaOfflineNativeGuards {
             return true
         }
         return false
+    }
+
+    /**
+     * R56-G: factor cue with no duty anchors and no unrelated OTHER leftover — closed
+     * topic (scheda/studio/neutra), not an open-plan park. R10 «reperibile, capital…»
+     * keeps because OTHER tokens remain after stripping factor + study/card framing.
+     */
+    /**
+     * R56-G: scheda/studio/definition whose subject is an uncovered factor (no duty clock).
+     * Bare factor statements on an open plan («equipaggio rinforzato», «we are augmented»)
+     * are NOT closed asks — they must stay pending (R7/R8).
+     */
+    fun isFactorTopicOnlyClosedAsk(message: String): Boolean {
+        if (message.isBlank()) return false
+        if (!hasBlockingDutyFactorCue(message)) return false
+        if (messageHasDutyClockOrSectors(message)) return false
+        val low = normalizedParameterText(message)
+        // Require closed-ask framing; bare factor alone is an open-plan park.
+        if (!isUncoveredFactorDefinitionSubject(low) &&
+            !isCardOrStudyFramingOfFactorTopic(low) &&
+            !isStudyOrCardTopicAsk(message)
+        ) {
+            return false
+        }
+        var s = stripRecognizedDutyFactorLexicon(message)
+        // Strip study/card framing structure (not a courtesy phrase list).
+        s = Regex(
+            """\b(?:""" +
+                """scheda|studio|teoria|ripasso|theory|study|card|defin(?:e|isci|izione)?|""" +
+                """spiega|explain|secondo|what|how|why|cos['']?(?:è|e)|che\s+cos|come|""" +
+                """tell(?:\s+me)?|parlami|about|sul|sulla|dei|degli|delle|del|della|di|""" +
+                """the|a|an|of|on|for|per|il|la|lo|i|gli|le|un|una|is|are|mean|significa""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).replace(s, " ")
+        s = Regex("""[\s,;:!?./\\+\-_'\"()]+""").replace(s, " ").trim()
+        val rest = unrecognizedTokensOutsideDutyAndCourtesy(s)
+        return rest.isEmpty()
     }
 
     /**
@@ -1196,13 +1359,14 @@ object AletheiaOfflineNativeGuards {
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return DutyGuardReply(noValidSummaryToConfirm(replyLang))
         }
-        // R38-S1: Confirm never calculates while non-courtesy unrecognized tokens remain.
+        // R38-S1 / R56: Confirm never calculates while non-PARTI unrecognized tokens remain.
+        // PARTI residue was already warned on the confirmable summary — pure confirm may calc.
         val leftoverProbe = listOfNotNull(
             session.pendingBlockingNote,
             session.pending?.unparsedNote
         ).joinToString(" ")
         val unrecognized = unrecognizedTokensOutsideDutyAndCourtesy(leftoverProbe)
-        if (unrecognized.isNotEmpty()) {
+        if (unrecognized.isNotEmpty() && !isPartiNonCapiteEligibleResidue(leftoverProbe)) {
             clearDutyOnUnrecognizedFixed(session, leftoverProbe)
             session.noteEmittedAssistant(null, dutySummaryOffer = false)
             return DutyGuardReply(
@@ -1926,7 +2090,8 @@ object AletheiaOfflineNativeGuards {
     private fun unparsedResidue(text: String): String? {
         val low = normalizeDutySurface(stripConsumedRejectOpener(text))
         var residue = low
-        // R55: strip whole polite request frames first (so-kind / conditional / gentile).
+        // R48-C5 / R51-G5: strip basic polite openers; R56 PARTI covers unknown leftovers
+        // (no R55 so-kind / conditional phrase lists).
         residue = POLITE_REQUEST_FRAME_CUE.replace(residue, " ")
         // R35-5: strip courtesy opener phrases before word vocab shreds «hi» / «I would».
         residue = COURTESY_RESIDUE_STRIP_CUE.replace(residue, " ")
@@ -2233,6 +2398,8 @@ object AletheiaOfflineNativeGuards {
         val low = normalizedParameterText(prompt)
         if (dutyFactorProseMatches(low).isNotEmpty() || detectUncoveredFactor(low) != null) return true
         if (FACTOR_ABBREV_CUE.containsMatchIn(low)) return true
+        // R7.5: letter-spaced factor obfuscation («s p l i t duty») still blocks.
+        if (residueHasSpacedFactorObfuscation(low)) return true
         if (!AMBIGUOUS_FACTOR_ABBREV_CUE.containsMatchIn(low)) return false
         return hasFtlSchemeOrDutyFields(low) || DUTY_INTENT.containsMatchIn(low) ||
             isAloneAmbiguousFactorAbbrevs(low)
@@ -2648,6 +2815,36 @@ object AletheiaOfflineNativeGuards {
             val stripped = stripPoliteOpenersIncludingQuestionMarks(low)
             if (!stripped.contains('?')) return false
         }
+        // R56 PARTI: complete duty fields + non-data leftover after a polite/request frame →
+        // trailing «?» is courtesy punctuation. Bare «?» on a clean plan without a polite
+        // frame stays a field question (R20/R21). Doubts / factors / data leftovers still
+        // block (C–D).
+        if (fullPlan &&
+            !hasHypotheticalOpener(low) &&
+            !hasDeclaredUncertainty(low) &&
+            !hasDeclaredNegation(low) &&
+            !hasConditionOrApproximationHedge(low) &&
+            !hasConditionalClause(low)
+        ) {
+            val hadPoliteFrame =
+                POLITE_REQUEST_FRAME_CUE.containsMatchIn(low) ||
+                    COURTESY_RESIDUE_STRIP_CUE.containsMatchIn(low)
+            val stripped = stripPoliteOpenersIncludingQuestionMarks(low)
+                .replace(Regex("""\s*\?\s*"""), " ")
+            val residue = unparsedResidue(stripped)
+            if (residue.isNullOrBlank()) {
+                // Empty after strip only counts as courtesy when a polite frame was present.
+                if (hadPoliteFrame) return false
+            } else if (isPartiNonCapiteEligibleResidue(residue)) {
+                return false
+            } else if (
+                !residueLooksLikePotentialDutyData(residue) &&
+                !hasBlockingDutyFactorCue(residue) &&
+                unrecognizedTokensOutsideDutyAndCourtesy(residue).isEmpty()
+            ) {
+                return false
+            }
+        }
         return true
     }
 
@@ -2657,9 +2854,7 @@ object AletheiaOfflineNativeGuards {
      * Bare «?» on a full plan without a polite opener is preserved (still a question).
      */
     private fun stripPoliteOpenersIncludingQuestionMarks(low: String): String {
-        // R51-G5 / R52-S3 / R53-S2 / R55: consume polite IT/EN frames (opener + request verb)
-        // as structure — never leave «so/kind/as», «saresti/così/gentile/da», conditional
-        // «potrebbe/vorrebbe» residues that UNREC a complete plan. Data/doubts/factors stay.
+        // R51-G5 / R52-S3 / R53-S2: basic polite openers (R56: no so-kind phrase lists).
         val politeOpener = POLITE_REQUEST_FRAME_CUE
         val hadPolite = politeOpener.containsMatchIn(low)
         var s = POLITE_REQUEST_FRAME_CUE.replace(low, " ")
@@ -2672,22 +2867,17 @@ object AletheiaOfflineNativeGuards {
     }
 
     /**
-     * R55: polite frame = courtesy opener + optional request verb (EN/IT, including
-     * conditionals and «so kind as to»). Matched as a whole so leftover tokens never
-     * poison a complete plan; duty data after the frame is preserved.
+     * Basic polite request openers (pre-R55). Unknown leftovers on a complete plan are
+     * handled by R56 PARTI NON CAPITE — not by expanding this list.
      */
     private val POLITE_REQUEST_FRAME_CUE = Regex(
         """\b(?:""" +
-            """(?:can|could|would)\s+you\s+be\s+so\s+kind\s+as\s+to(?:\s+\w+)?|""" +
             """(?:can|could|would)\s+you(?:\s+please)?(?:\s+(?:calculate|tell\s+me|check))?|""" +
             """would\s+you\s+mind(?:\s+\w+ing)?|do\s+you\s+mind(?:\s+\w+ing)?|""" +
             """would\s+it\s+be\s+possible(?:\s+to(?:\s+\w+)?)?|""" +
             """kindly(?:\s+calculate)?|per\s+(?:favore|cortesia|piacere)(?:\s+calcola)?|""" +
             """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|""" +
-            """mi\s+(?:calcoli|dici|faresti|potrebbe|vorrebbe|farebbe)""" +
-            """(?:\s+(?:un\s+)?(?:calcolo|favore|calcolare|fare|dirmi))?|""" +
-            """potrebbe\s+(?:farmi|calcolare|fare|dirmi)|""" +
-            """saresti\s+cos[iì]\s+gentile\s+da(?:\s+\w+)?|""" +
+            """mi\s+(?:calcoli|dici|faresti)|""" +
             """ti\s+dispiace(?:\s+(?:calcolare|dirmi|fare))?|""" +
             """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
             """can\s+u(?:\s+please)?(?:\s+calculate)?|""" +
@@ -2707,11 +2897,8 @@ object AletheiaOfflineNativeGuards {
             """quick\s+one|scusami|scusa|excuse\s+me|dunque|""" +
             """puoi\s+calcolare|potresti\s+fare|mi\s+calcoli|""" +
             """could\s+you\s+tell\s+me|would\s+you\s+calculate|""" +
-            // R48-C5 / R55: polite EN/IT calc openers (please / so-kind / conditionals).
-            """(?:can|could|would)\s+you\s+be\s+so\s+kind\s+as\s+to(?:\s+\w+)?|""" +
+            // R48-C5: polite EN/IT calc openers (with optional please / trailing ?).
             """(?:can|could|would)\s+you(?:\s+please)?(?:\s+calculate)?|""" +
-            """mi\s+(?:potrebbe|vorrebbe|farebbe)(?:\s+(?:calcolare|fare|dirmi))?|""" +
-            """potrebbe\s+(?:farmi|calcolare)|saresti\s+cos[iì]\s+gentile\s+da(?:\s+\w+)?|""" +
             """kindly\s+calculate|per\s+favore(?:\s+calcola)?|calcola(?:\s+per\s+favore)?""" +
             """)\b""",
         RegexOption.IGNORE_CASE
@@ -2825,11 +3012,7 @@ object AletheiaOfflineNativeGuards {
         """\b(?:""" +
             // Longer phrases first so «please help» is not shredded to leftover «help».
             // R42-V1: no help/aiuto strip (distress → critical refuse, not courtesy).
-            // R55: so-kind / conditional / «saresti così gentile» frames before token shred.
-            """(?:can|could|would)\s+you\s+be\s+so\s+kind\s+as\s+to(?:\s+\w+)?|""" +
-            """saresti\s+cos[iì]\s+gentile\s+da(?:\s+\w+)?|""" +
-            """mi\s+(?:potrebbe|vorrebbe|farebbe)(?:\s+(?:calcolare|fare|dirmi))?|""" +
-            """potrebbe\s+(?:farmi|calcolare|fare|dirmi)|""" +
+            // R56: no so-kind / conditional phrase lists — PARTI NON CAPITE covers leftovers.
             """mi\s+dici|quick\s+one|thank\s+you|thanks\s+a\s+lot|thanks\s+in\s+advance|""" +
             """excuse\s+me|per\s+favore|per\s+cortesia|per\s+piacere|grazie\s+in\s+anticipo|""" +
             """puoi\s+(?:calcolare|dirmi|fare)|potresti\s+(?:fare|calcolare|dirmi)|mi\s+calcoli|""" +
@@ -2853,8 +3036,7 @@ object AletheiaOfflineNativeGuards {
             """dunque|quindi|allora|calcolo|calculate|calcola|calcolare|calcoli|previsti|""" +
             """puoi|potresti|dici|tell|lot|today|tomorrow|tonight|""" +
             """oggi|domani|stasera|mattina|cortesia|piacere|faresti|dispiace|""" +
-            """vorrebbe|potrebbe|farebbe|farmi|saresti|gentile|""" +
-            """mind|possible|there|much|pomeriggio|buon""" +
+            """vorrebbe|potrebbe|mind|possible|there|much|pomeriggio|buon|gentile""" +
             // Do NOT strip can/could/would/serve/volo/fly — those appear in sector asks
             // and duty nouns; they stay allowlisted for leftover acceptance only.
             """)\b\??""",
@@ -3604,15 +3786,28 @@ object AletheiaOfflineNativeGuards {
             unrecognizedTokensOutsideDutyAndCourtesy(it).isNotEmpty()
         }
         val hasUnrecognizedLatest = !openClassLatestResidue.isNullOrBlank()
-        if (hasUnrecognizedLatest) {
+        // R56 PARTI: non-data open-class leftover on a complete plan does not park as a
+        // hard block — it rides on a confirmable summary with the fixed warning.
+        val partiEligibleLatest = isPartiNonCapiteEligibleResidue(openClassLatestResidue)
+        // Ingest may already have parked the same leftover — clear non-factor PARTI pending
+        // so case A is not blocked by unrecognizedPending / words-ack UNREC.
+        if (partiEligibleLatest && lastRawIsSurfaceCompleteDutyPlan(lastRaw) &&
+            !session.pendingBlockingIsRecognizedFactor &&
+            (
+                session.pendingBlockingNote.isNullOrBlank() ||
+                    isPartiNonCapiteEligibleResidue(session.pendingBlockingNote)
+                )
+        ) {
+            session.clearPendingBlocking()
+        }
+        if (hasUnrecognizedLatest && !partiEligibleLatest) {
             session.rememberPendingBlocking(openClassLatestResidue, recognizedFactor = false)
         }
-        // R43-W3: THIS turn is a surface-complete plan (scheme + clock + sectors) with
-        // open-class / hedge leftovers («somehow», invented tokens, «…?»). Emit UNREC_FIXED
-        // and wipe pending so hedges that blocked field-apply cannot poison the next clean
-        // rewrite in the same session. Do NOT fire for other-topic follow-ups after a prior
-        // clean plan (R14) — those keep the blocked summary with the prior clock cited.
-        if (hasUnrecognizedLatest && lastRawIsSurfaceCompleteDutyPlan(lastRaw)) {
+        // R43-W3 / R56: surface-complete + open-class. PARTI-eligible → fall through to
+        // confirmable summary + warning. Data-bearing / doubt / factor residue → UNREC_FIXED.
+        if (hasUnrecognizedLatest && lastRawIsSurfaceCompleteDutyPlan(lastRaw) &&
+            !partiEligibleLatest
+        ) {
             val toks = unrecognizedTokensOutsideDutyAndCourtesy(openClassLatestResidue)
             if (toks.isNotEmpty()) {
                 clearDutyOnUnrecognizedFixed(session, lastRaw)
@@ -3864,12 +4059,17 @@ object AletheiaOfflineNativeGuards {
                 !wordsAckUnlocksUnrecognized -> false
             else -> true
         }
+        // R56 PARTI case A: complete fields + non-data unknown → confirmable (warning below).
+        // Digits / doubts / factors / incomplete data still block (C/D/E).
+        val unrecognizedBlocksConfirm = hasUnrecognizedLatest && !partiEligibleLatest
         val confirmableCandidate = fieldsComplete &&
             !hasLatestUnassignedDigits &&
-            !hasUnrecognizedLatest &&
+            !unrecognizedBlocksConfirm &&
             !session.incompleteRelativeSectorBlock &&
             factorGateOk &&
             strictPriorGateOk
+        val partiWarningOnConfirmable = confirmableCandidate && partiEligibleLatest &&
+            fieldsComplete && !hasLatestUnassignedDigits && !hasRecognizedUncovered
         // R17-D / R18-2: words-ack only for unknown words with no duty linkage.
         // If the message names a regulation, clock, number, increment, field or factor and
         // was not applied in full, never offer the tap. Soft leftovers on a fully applied
@@ -4150,9 +4350,11 @@ object AletheiaOfflineNativeGuards {
                 session = session
             )
             if (clearAsideAfterShow && !mixedAsideNote.isNullOrBlank()) session.clearUnansweredAside()
-            // R43-W3 / R49-E1/E7: open-class leftover on surface-complete plan → UNREC_FIXED
-            // with structured field cite (no free-text echo).
-            if (hasUnrecognizedLatest && lastRawIsSurfaceCompleteDutyPlan(lastRaw)) {
+            // R43-W3 / R49-E1/E7 / R56: open-class leftover on surface-complete plan →
+            // UNREC_FIXED unless PARTI-eligible (that path is confirmable above).
+            if (hasUnrecognizedLatest && !partiEligibleLatest &&
+                lastRawIsSurfaceCompleteDutyPlan(lastRaw)
+            ) {
                 val openClassUnrecognized =
                     unrecognizedTokensOutsideDutyAndCourtesy(openClassLatestResidue)
                 if (openClassUnrecognized.isNotEmpty()) {
@@ -4245,12 +4447,15 @@ object AletheiaOfflineNativeGuards {
             }
         val confirmLeftoverProbe = listOfNotNull(
             pendingForConfirmProbe,
-            notConsidered,
+            // R56: PARTI residue is warned on the summary — do not UNREC wipe it here.
+            if (partiWarningOnConfirmable) null else notConsidered,
             citeForConfirmProbe.joinToString(" ").ifBlank { null },
             priorForConfirmProbe.joinToString(" ").ifBlank { null }
         ).joinToString(" ")
         val confirmUnrecognized = unrecognizedTokensOutsideDutyAndCourtesy(confirmLeftoverProbe)
-        if (confirmUnrecognized.isNotEmpty()) {
+        if (confirmUnrecognized.isNotEmpty() &&
+            !isPartiNonCapiteEligibleResidue(confirmLeftoverProbe)
+        ) {
             clearDutyOnUnrecognizedFixed(session, lastRaw.ifBlank { confirmLeftoverProbe })
             session.noteEmittedAssistant(fingerprint = null, dutySummaryOffer = false)
             return DutyGuardReply(
@@ -4273,7 +4478,8 @@ object AletheiaOfflineNativeGuards {
             sectors = sectors,
             currentMinutes = state.currentMinutes,
             lang = lang,
-            notConsideredNote = notConsidered,
+            // R56: PARTI warning replaces the soft «Not considered» echo-free note.
+            notConsideredNote = if (partiWarningOnConfirmable) null else notConsidered,
             mixedAsideNote = mixedAsideNote,
             // R9.7: confirmable summaries must not say «Il riepilogo non è confermabile».
             uncoveredNote = null,
@@ -4283,7 +4489,8 @@ object AletheiaOfflineNativeGuards {
             priorUnusedMessages = citeMessages,
             fieldCorrectionLines = correctionLines,
             historyTrimmedByCancel = historyTrimmedByCancel,
-            session = session
+            session = session,
+            partiNonCapiteWarning = partiWarningOnConfirmable
         )
         if (citeMessages.isNotEmpty()) session.markPriorUnusedCited()
         session.arm(
@@ -4294,7 +4501,13 @@ object AletheiaOfflineNativeGuards {
                 sectors = sectors,
                 currentMinutes = state.currentMinutes,
                 lang = lang,
-                unparsedNote = notConsidered,
+                // R56: keep PARTI residue on pending so a non-pure confirm re-warns (F);
+                // pure confirm still calculates (B) via isPartiNonCapiteEligibleResidue.
+                unparsedNote = if (partiWarningOnConfirmable) {
+                    openClassLatestResidue
+                } else {
+                    notConsidered
+                },
                 mixedAsideNote = mixedAsideNote
             )
         )
@@ -4535,7 +4748,8 @@ object AletheiaOfflineNativeGuards {
         priorUnusedMessages: List<String> = emptyList(),
         fieldCorrectionLines: List<String> = emptyList(),
         historyTrimmedByCancel: Boolean = false,
-        session: AletheiaDutySession? = null
+        session: AletheiaDutySession? = null,
+        partiNonCapiteWarning: Boolean = false
     ): String {
         val replacesPrior = if (confirmable && session != null) {
             session.consumeIncompleteDutyReplacement()
@@ -4604,7 +4818,8 @@ object AletheiaOfflineNativeGuards {
             fieldCorrectionLines = fieldCorrectionLines,
             historyTrimmedByCancel = historyTrimmedByCancel,
             replacesPriorIncomplete = replacesPrior,
-            privacyCiteAfterIncomplete = privacyAfterIncomplete
+            privacyCiteAfterIncomplete = privacyAfterIncomplete,
+            partiNonCapiteWarning = partiNonCapiteWarning
         )
     }
 
@@ -4623,7 +4838,8 @@ object AletheiaOfflineNativeGuards {
         fieldCorrectionLines: List<String> = emptyList(),
         historyTrimmedByCancel: Boolean = false,
         replacesPriorIncomplete: Boolean = false,
-        privacyCiteAfterIncomplete: Boolean = false
+        privacyCiteAfterIncomplete: Boolean = false,
+        partiNonCapiteWarning: Boolean = false
     ): String = buildString {
         append(body)
         // R48-C1: declare when a complete plan replaces a prior incomplete turn.
@@ -4671,8 +4887,19 @@ object AletheiaOfflineNativeGuards {
                 )
             }
         }
+        // R56 PARTI: fixed warning once (no user echo). Else R40 soft leftover note.
+        if (partiNonCapiteWarning) {
+            if (!replyHasPartiNonCapiteWarning(toString())) {
+                append("\n\n")
+                append(fixedPartiNonCapiteWarning(lang))
+            }
+        }
         // R40-Q1: never echo free leftovers — fixed phrase only.
-        val unparsed = privacyScrubDisplayFragment(notConsideredNote, lang)
+        val unparsed = if (partiNonCapiteWarning) {
+            null
+        } else {
+            privacyScrubDisplayFragment(notConsideredNote, lang)
+        }
         if (unparsed != null) {
             if (lang == "it") {
                 append("\n\nNon considerato: alcune parole non riconosciute.")

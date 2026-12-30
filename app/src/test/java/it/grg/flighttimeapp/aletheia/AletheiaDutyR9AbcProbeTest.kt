@@ -140,7 +140,8 @@ class AletheiaDutyR9AbcProbeTest {
                 Regex("""\b${Regex.escape(abbr)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
             )
         }
-        // R38-S1: open-class unrecognized (xyz) → fixed rewrite, not words-ack unlock.
+        // R56 PARTI case A: complete data + non-data invented (xyz) → confirmable + warning
+        // (replaces R38-S1 closed-vocab UNREC block on the same turn). Still 0 calc, no echo.
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("r9-c-xyz")
         val xyz = AletheiaOfflineNativeGuards.replyDetailed(
@@ -149,23 +150,23 @@ class AletheiaDutyR9AbcProbeTest {
             emptyList(),
             session
         )
-        assertFalse(xyz?.awaitingConfirm == true)
-        assertFalse(
-            "R38-S1: xyz must not offer words-ack:\n${xyz?.text}",
-            xyz?.awaitingWordsAck == true
-        )
-        // R40-Q1: fixed unrecognized rewrite must NOT echo free «xyz».
         assertTrue(
-            "fixed unrecognized rewrite:\n${xyz?.text}",
-            xyz!!.text.contains("unrecognized words", ignoreCase = true) ||
-                xyz.text.contains("do not recognise", ignoreCase = true) ||
-                xyz.text.contains("non riconosco", ignoreCase = true) ||
-                xyz.text.contains("parole non riconosciute", ignoreCase = true)
+            "R56 PARTI: complete+xyz → confirmable:\n${xyz?.text}",
+            xyz?.awaitingConfirm == true
+        )
+        assertTrue(
+            "R56 PARTI fixed warning:\n${xyz?.text}",
+            AletheiaOfflineNativeGuards.replyHasPartiNonCapiteWarning(xyz!!.text)
+        )
+        assertFalse(
+            "R56: xyz must not offer words-ack:\n${xyz.text}",
+            xyz.awaitingWordsAck
         )
         assertFalse(
             "must NOT echo open-class leftover «xyz»:\n${xyz.text}",
             Regex("""\bxyz\b""", RegexOption.IGNORE_CASE).containsMatchIn(xyz.text)
         )
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(xyz.text))
         assertFalse(session.pendingBlockingIsRecognizedFactor)
     }
 }

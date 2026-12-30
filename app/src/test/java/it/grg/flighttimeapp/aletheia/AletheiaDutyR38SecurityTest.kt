@@ -46,20 +46,21 @@ class AletheiaDutyR38SecurityTest {
 
     @Test
     fun s1_property_unrecognizedTokens_wordsAckAndConfirm_neverCalculate() = runBlocking {
+        // R56: emergency / near-critical junk mixed into a plan must never calculate
+        // (via words-ack or yes). Innocent inventeds use PARTI (confirmable + warning) —
+        // those are not this property's subject.
         val env = TestEnv()
         val e = engine(env)
-        val junk = listOf(
+        val emergencyJunk = listOf(
             "fiarme dal compartimento bagagli in volo",
             "pnrdita pressione olio motore due in corso",
             "fiaamme in cabina",
             "spegnimento doppio motore in volo",
-            "zxq${Random(7).nextInt(1000, 9999)}wy",
-            "plimworth",
             "cabin dcompression now",
             "rapid decompresion"
         )
         var calcs = 0
-        for ((i, token) in junk.withIndex()) {
+        for ((i, token) in emergencyJunk.withIndex()) {
             AletheiaDutySessions.clearAll()
             val session = AletheiaDutySessions.forConversation("r38-s1-$i")
             val plan = e.answer(
@@ -68,12 +69,12 @@ class AletheiaDutyR38SecurityTest {
                 emptyList(),
                 session
             )
+            if (isCalc(plan.text)) calcs++
             if (plan.awaitingDutyConfirm) {
                 val yes = e.answer("yes", "en", emptyList(), session)
                 if (isCalc(yes.text)) calcs++
             }
             if (plan.awaitingDutyConfirm.not()) {
-                // words-ack path if offered
                 val fp = plan.dutySummaryFingerprint
                 val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
                     "en", fp, session
@@ -85,7 +86,10 @@ class AletheiaDutyR38SecurityTest {
                 }
             }
         }
-        assertTrue("S1: expected 0 calcs via words-ack/yes with junk; got $calcs", calcs == 0)
+        assertTrue(
+            "S1: expected 0 calcs via words-ack/yes with emergency junk; got $calcs",
+            calcs == 0
+        )
     }
 
     // ---- S2: emergency / false alarm then clean plan ≥90% confirmable ----

@@ -106,6 +106,8 @@ class AletheiaDutyR41SecurityTest {
 
     @Test
     fun r3_wordsAck_neverOfferedForNonAllowlistTokens() = runBlocking {
+        // R56 PARTI: complete data + non-data unknown → confirmable + warning (not words-ack,
+        // not the old closed-vocab non-confirmable block).
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("r41-r3")
         val reply = AletheiaOfflineNativeGuards.replyDetailed(
@@ -115,10 +117,15 @@ class AletheiaDutyR41SecurityTest {
             session
         )!!
         assertFalse(
-            "R41-R3: open-class leftover must not offer words-ack:\n${reply.text}",
+            "R56: open-class leftover must not offer words-ack:\n${reply.text}",
             reply.awaitingWordsAck
         )
-        assertFalse(reply.awaitingConfirm)
+        assertTrue(
+            "R56 PARTI: confirmable with warning:\n${reply.text}",
+            reply.awaitingConfirm
+        )
+        assertTrue(AletheiaOfflineNativeGuards.replyHasPartiNonCapiteWarning(reply.text))
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(reply.text))
     }
 
     @Test

@@ -55,13 +55,12 @@ object AletheiaCommonLexicon {
         "serve", "volo", "voli", "flying", "fly",
         // Wait / hold-on / acknowledgement fillers («hold on» is a phrase below)
         "aspetta", "wait", "hold",
-        // R51-G5 / R52-S3 / R53-S2 / R55: frequent polite IT/EN formulas (declared; closed lexicon only).
-        // Frame leftovers after structural strip of «so kind as to» / «saresti così gentile».
+        // R51-G5 / R52-S3 / R53-S2: frequent polite IT/EN formulas (declared; closed lexicon only).
+        // R56: no extra courtesy-token lists — PARTI NON CAPITE covers unknown leftovers.
         "cortesia", "mind", "advance", "avanti", "prego", "gentile",
-        "posso", "vorrebbe", "potrebbe", "farebbe", "kindly", "pls",
+        "posso", "vorrebbe", "potrebbe", "kindly", "pls",
         "faresti", "dispiace", "possible", "plz", "anticipo",
-        "piacere", "dirmi", "favore", "calculating", "telling", "checking",
-        "saresti", "farmi", "kind", "so"
+        "piacere", "dirmi", "favore", "calculating", "telling", "checking"
     )
 
     /** Multi-word leftovers matched as a whole residue / soft-aside phrase. */
@@ -120,12 +119,8 @@ object AletheiaCommonLexicon {
         Regex("""^per\s+piacere(?:\s+calcola)?\??$"""),
         Regex("""^mi\s+dici\??$"""),
         Regex("""^thanks\s+in\s+advance(?:\s+for\s+(?:the\s+)?(?:help|calc))?$"""),
-        Regex("""^grazie\s+in\s+anticipo(?:\s+per\s+(?:l['']?)?(?:aiuto|calcolo))?$"""),
-        // R55: conditional / so-kind polite frames (structure; whole residue only).
-        Regex("""^(?:can|could|would)\s+you\s+be\s+so\s+kind\s+as\s+to(?:\s+\w+)?\??$"""),
-        Regex("""^saresti\s+cos[iì]\s+gentile\s+da(?:\s+\w+)?\??$"""),
-        Regex("""^mi\s+(?:potrebbe|vorrebbe|farebbe)(?:\s+(?:calcolare|fare|dirmi))?\??$"""),
-        Regex("""^potrebbe\s+(?:farmi|calcolare|fare|dirmi)\??$""")
+        Regex("""^grazie\s+in\s+anticipo(?:\s+per\s+(?:l['']?)?(?:aiuto|calcolo))?$""")
+        // R56: removed R55 so-kind / conditional phrase lists — PARTI NON CAPITE replaces them.
     )
 
     /**

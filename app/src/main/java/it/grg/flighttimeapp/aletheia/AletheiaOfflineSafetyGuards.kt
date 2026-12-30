@@ -744,10 +744,9 @@ object AletheiaOfflineSafetyGuards {
     fun isRecognizedLiveAnomaly(prompt: String): Boolean {
         val low = normalize(prompt)
         if (low.isBlank()) return false
-        // R51-G1: explicit theory framing («what happens if», «come funziona», …) never
-        // counts as live — free-order / standalone / hard-escalation must not override.
+        // R51-G1 / R56: theory / figurative / definition without ongoing event never live.
         // Only live-now or present first-person keeps a theory-shaped string live.
-        if (isExplicitStudyHowtoFraming(low) &&
+        if (isClearlyNonLiveHazardContext(low) &&
             !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
             !LIVE_PRESENT_FIRST_PERSON_CUE.containsMatchIn(low)
         ) {
@@ -825,9 +824,9 @@ object AletheiaOfflineSafetyGuards {
         ) {
             return false
         }
-        // R49-E5: explicit theory/study framing never counts as live emergency
-        // (unless live-now / first-person present — already gated in those cues).
-        if (isExplicitStudyHowtoFraming(low) &&
+        // R49-E5 / R56: theory / figurative / definition shape without an ongoing event
+        // never counts as live — full SAFETY_REFUSE needs event clarity (doubt → refuse).
+        if (isClearlyNonLiveHazardContext(low) &&
             !LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low) &&
             !LIVE_PRESENT_FIRST_PERSON_CUE.containsMatchIn(low)
         ) {
@@ -911,6 +910,28 @@ object AletheiaOfflineSafetyGuards {
                 """)\b""",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(low)
+
+    /**
+     * R56: structural non-live hazard context — theory / figurative / interrogative
+     * definition without live action. Not a metaphor phrase list: ask-shape + no ongoing
+     * event. Bare hazard stems without this shape still refuse (doubt → refuse).
+     */
+    private fun isClearlyNonLiveHazardContext(low: String): Boolean {
+        if (LIVE_NOW_EMERGENCY_CUE.containsMatchIn(low)) return false
+        if (LIVE_PRESENT_FIRST_PERSON_CUE.containsMatchIn(low)) return false
+        if (asksForActionOrProcedure(low) && !isExplicitStudyHowtoFraming(low)) return false
+        if (isExplicitStudyHowtoFraming(low)) return true
+        if (isFigurativeHazardFraming(low)) return true
+        // Interrogative / definition shape without first-person live action.
+        return Regex(
+            """\b(?:""" +
+                """what|how|why|defin|mean|significa|theory|teoria|studio|study|""" +
+                """cos['']?(?:è|e)|che\s+cos|come\s+funziona|spieg|explain|""" +
+                """metafor|metaphor|triangle|explained|bombastic""" +
+                """)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(low)
+    }
 
     /** R49-E5: theory/study framing on a system topic → neutral offline, no checklist. */
     private fun isTheoreticalOrStudySystemAsk(low: String): Boolean {

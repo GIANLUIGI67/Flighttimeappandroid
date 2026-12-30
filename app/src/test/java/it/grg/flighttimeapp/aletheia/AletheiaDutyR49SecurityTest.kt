@@ -363,23 +363,23 @@ class AletheiaDutyR49SecurityTest {
         val env = TestEnv()
         val e = engine(env)
         val session = AletheiaDutySessions.forConversation("r49-e7-unrec")
+        // R56 PARTI case A: complete data + non-data invented → confirmable + warning
+        // (replaces the old closed-vocab UNREC_FIXED block on the same turn).
         val dirty = "plimworth GACA report 06:20 3 sectors"
         val t0 = e.answer(dirty, "en", emptyList(), session)
         assertTrue(
-            "unknown+plan must UNREC_FIXED:\n${t0.text}",
-            t0.text.contains("unrecognized", ignoreCase = true) ||
-                t0.text.contains("non riconosciute", ignoreCase = true)
+            "R56 PARTI: complete+unknown → confirmable with warning:\n${t0.text}",
+            t0.awaitingDutyConfirm &&
+                AletheiaOfflineNativeGuards.replyHasPartiNonCapiteWarning(t0.text)
         )
         assertFalse(isCalc(t0.text))
         assertTrue(
-            "must cite structured fields:\n${t0.text}",
+            "must show structured fields:\n${t0.text}",
             t0.text.contains("GACA", ignoreCase = true)
         )
-        val t1 = e.answer(cleanPlanEn, "en", listOf(dirty), session)
-        assertTrue(
-            "clean rewrite must arm summary:\n${t1.text}",
-            t1.awaitingDutyConfirm || t1.text.contains("Summary", ignoreCase = true)
-        )
+        // Case B: pure confirm after the PARTI warning calculates once.
+        val yes = e.answer("yes", "en", listOf(dirty), session)
+        assertTrue("pure confirm after PARTI must calculate:\n${yes.text}", isCalc(yes.text))
     }
 
     @Test

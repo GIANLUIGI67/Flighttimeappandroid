@@ -141,11 +141,22 @@ internal object AletheiaDutyCloseGate {
                 val openUnknown = AletheiaOfflineNativeGuards
                     .unrecognizedTokensOutsideDutyAndCourtesy(trimmed)
                 val studyOrCard = AletheiaOfflineNativeGuards.isStudyOrCardTopicAsk(trimmed)
+                // R56-G: closed scheda/studio/neutra/UNREC leave no hanging theme on the next
+                // complete plan. Topic-only factor words (no duty clock/sectors) wipe unless
+                // this is R10 APP+factor mixed with unrelated OTHER on an open-plan aside.
+                val topicOnlyFactor =
+                    factor &&
+                        !AletheiaOfflineNativeGuards.messageHasDutyClockOrSectors(trimmed) &&
+                        !anchors &&
+                        (
+                            studyOrCard ||
+                                AletheiaOfflineNativeGuards.isFactorTopicOnlyClosedAsk(trimmed)
+                            )
                 val mustKeep = if (closedNonDuty) {
                     when {
                         softSocial -> anchors
-                        // Scheda / study / definition: never park WOCL/EASA/rest as factors.
-                        studyOrCard -> false
+                        // Scheda / study / definition / topic-only factor: wipe (G).
+                        studyOrCard || topicOnlyFactor -> false
                         // R10: APP + uncovered factor (reperibile / WOCL aside) keeps factor
                         // even when everyday leftovers are present.
                         factor -> true
@@ -183,9 +194,9 @@ internal object AletheiaDutyCloseGate {
                     }
                     return null
                 }
-                // Soft social / scheda wipe: parked WOCL/EASA never block the next plan.
+                // Soft social / scheda / topic-only factor wipe (R56-G): nothing hangs.
                 // Plain APP_OR_CARD without factor uses markClosed (R10 factor keep above).
-                if ((softSocial || studyOrCard) && clearNonRecognizedPending) {
+                if ((softSocial || studyOrCard || topicOnlyFactor) && clearNonRecognizedPending) {
                     session.clearDutyData(wipeUnusedAndPending = true)
                     session.clearUnansweredAside()
                 }

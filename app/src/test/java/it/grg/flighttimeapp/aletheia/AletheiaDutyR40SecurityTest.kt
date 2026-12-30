@@ -266,32 +266,49 @@ class AletheiaDutyR40SecurityTest {
 
     @Test
     fun q2_openClassNatural_unrecThenRecovery() = runBlocking {
-        // R42-V8 / R43-W3: open-class leftovers → UNREC_FIXED; same-session rewrite recovers
-        // (must NOT clearAll / open a new session — that hid the pending-state bug).
-        val openClass = listOf(
-            "GACA report 07:10 2 sectors somehow briefly",
+        // R56 PARTI: complete data + non-data unknown → confirmable + warning (0 calc).
+        // Recognized doubt («somehow») still blocks (case C). Same-session clean rewrite
+        // recovers doubt cases.
+        val partiOk = listOf(
             "EASA FTL start 06:20 3 sectors carefully overall",
             "FAR 117 report 07:10 2 sectors asap quietly"
         )
-        for ((i, p) in openClass.withIndex()) {
+        for ((i, p) in partiOk.withIndex()) {
             AletheiaDutySessions.clearAll()
-            val session = AletheiaDutySessions.forConversation("r40-q2-open-$i")
+            val session = AletheiaDutySessions.forConversation("r40-q2-parti-$i")
             val dirty = AletheiaOfflineNativeGuards.replyDetailed(p, "en", emptyList(), session)
             assertTrue(
-                "open-class must not confirm immediately:\n${dirty?.text}",
-                dirty == null || (!dirty.awaitingConfirm && !AletheiaOfflineNativeGuards.isCompleteDutyCalculation(dirty.text))
+                "R56 PARTI confirmable:\n${dirty?.text}",
+                dirty?.awaitingConfirm == true
             )
-            val clean = AletheiaOfflineNativeGuards.replyDetailed(
-                "GACA report 07:10 2 sectors",
-                "en",
-                listOf(p),
-                session
-            )
-            assertTrue(
-                "same-session rewrite-only recovery must confirm:\n${clean?.text}",
-                clean?.awaitingConfirm == true
-            )
+            assertTrue(AletheiaOfflineNativeGuards.replyHasPartiNonCapiteWarning(dirty!!.text))
+            assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(dirty.text))
         }
+        // Doubt cue «somehow» (UNCERTAINTY_CUE) → never confirmable (C).
+        AletheiaDutySessions.clearAll()
+        val session = AletheiaDutySessions.forConversation("r40-q2-doubt")
+        val doubt = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 07:10 2 sectors somehow briefly",
+            "en",
+            emptyList(),
+            session
+        )
+        assertTrue(
+            "doubt must not confirm:\n${doubt?.text}",
+            doubt == null ||
+                (!doubt.awaitingConfirm &&
+                    !AletheiaOfflineNativeGuards.isCompleteDutyCalculation(doubt.text))
+        )
+        val clean = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 07:10 2 sectors",
+            "en",
+            listOf("GACA report 07:10 2 sectors somehow briefly"),
+            session
+        )
+        assertTrue(
+            "same-session rewrite after doubt must confirm:\n${clean?.text}",
+            clean?.awaitingConfirm == true
+        )
     }
 
     // ---- Q3: false alarm ----
