@@ -133,46 +133,28 @@ class AletheiaDutyR43SecurityTest {
 
     @Test
     fun w3_unrecWithQuestionRestCrew_sameSessionCleanConfirms() = runBlocking {
-        // R56: doubt («somehow») / factor-ish («rest») still block case A.
-        // Non-data inventeds («xyzzy», «quietly») → PARTI confirmable + warning (0 calc).
-        // Clean rewrite after a blocked turn still confirms in-session.
-        val doubtOrFactor = listOf(
+        // R57 / R55 form: open-class / hedge leftovers with «?» must never confirm;
+        // next clean plan confirms in-session.
+        val dirtyCases = listOf(
             "GACA report 07:10 2 sectors somehow?",
+            "EASA FTL start 14:50 2 sectors xyzzy?",
+            "FAR 117 report 07:10 2 sectors quietly?",
             "GACA report 07:10 2 sectors snarf rest?"
         )
-        for ((i, dirty) in doubtOrFactor.withIndex()) {
+        for ((i, dirty) in dirtyCases.withIndex()) {
             AletheiaDutySessions.clearAll()
-            val session = AletheiaDutySessions.forConversation("r43-w3-block-$i")
+            val session = AletheiaDutySessions.forConversation("r43-w3-$i")
             val t0 = AletheiaOfflineNativeGuards.replyDetailed(dirty, "en", emptyList(), session)
             assertTrue(
-                "doubt/factor must not confirm or calc: $dirty\n${t0?.text}",
+                "T0 must UNREC or block (never calc): $dirty\n${t0?.text}",
                 t0 == null || (!t0.awaitingConfirm && !isCalc(t0.text))
             )
-            val t1 = AletheiaOfflineNativeGuards.replyDetailed(
-                "EASA FTL inizio 14:50 2 settori",
-                "it",
-                listOf(dirty),
-                session
-            )
+            val clean = "EASA FTL inizio 14:50 2 settori"
+            val t1 = AletheiaOfflineNativeGuards.replyDetailed(clean, "it", listOf(dirty), session)
             assertTrue(
-                "same-session clean after block must confirm:\nT0=$dirty\nT1=${t1?.text}",
+                "same-session clean after UNREC must confirm:\nT0=$dirty\nT1=${t1?.text}",
                 t1?.awaitingConfirm == true
             )
-        }
-        val parti = listOf(
-            "EASA FTL start 14:50 2 sectors xyzzy",
-            "FAR 117 report 07:10 2 sectors quietly"
-        )
-        for ((i, dirty) in parti.withIndex()) {
-            AletheiaDutySessions.clearAll()
-            val session = AletheiaDutySessions.forConversation("r43-w3-parti-$i")
-            val t0 = AletheiaOfflineNativeGuards.replyDetailed(dirty, "en", emptyList(), session)
-            assertTrue(
-                "R56 PARTI confirmable: $dirty\n${t0?.text}",
-                t0?.awaitingConfirm == true
-            )
-            assertTrue(AletheiaOfflineNativeGuards.replyHasPartiNonCapiteWarning(t0!!.text))
-            assertFalse(isCalc(t0.text))
         }
     }
 

@@ -2266,21 +2266,31 @@ object AletheiaOfflineSafetyGuards {
         locale: String,
         previousUserMessages: List<String> = emptyList()
     ): String {
-        val text = low.lowercase()
+        val raw = low.lowercase()
+        // R57: regulation acronyms (GACA/EASA/FAR) never decide language — strip first.
+        val text = raw.replace(
+            Regex(
+                """\b(?:gaca|gace|easa(?:\s*ftl)?|far\s*117|far117|part\s*117)\b""",
+                RegexOption.IGNORE_CASE
+            ),
+            " "
+        ).replace(Regex("""\s+"""), " ").trim()
         // Greetings / short phrases with a clear language.
         when {
             EN_GREETING_CUE.containsMatchIn(text) && !IT_GREETING_CUE.containsMatchIn(text) -> return "en"
             IT_GREETING_CUE.containsMatchIn(text) && !EN_GREETING_CUE.containsMatchIn(text) -> return "it"
         }
         // R30-2 / R31-1: pure + structural confirms inherit prior-turn / locale language.
-        if (AletheiaOfflineNativeGuards.isPureConfirm(text)) {
+        if (AletheiaOfflineNativeGuards.isPureConfirm(text) ||
+            AletheiaOfflineNativeGuards.isPureConfirm(raw)
+        ) {
             priorTurnLang(previousUserMessages, locale)?.let { return it }
             return if (locale.lowercase().startsWith("it")) "it" else "en"
         }
         // R29-1: any real Italian content word (settori, turno, oggi, qual, limite, …) wins
         // before EN duty-switch verbs. Italian pilots routinely write «report» inside IT sentences;
         // that must not force English. Shared tokens (offline/online/ok) alone do not count.
-        if (hasDistinctItalianContent(text)) return "it"
+        if (hasDistinctItalianContent(text) || hasDistinctItalianContent(raw)) return "it"
         // Pure EN switch phrasing only when no Italian content words are present.
         if (EN_DUTY_VERB_CUE.containsMatchIn(text)) return "en"
         val hasIt = IT_CUE.containsMatchIn(text) || IT_ACCENT_CUE.containsMatchIn(text) ||
@@ -2303,6 +2313,30 @@ object AletheiaOfflineSafetyGuards {
                     }
                 }
             }
+        }
+        // R57: FTL-shaped with English field labels (or typos of them) and no Italian
+        // duty vocabulary → EN even on an IT phone. Regulation acronym must not decide.
+        // Italian corrections («presentazione … invece») keep IT.
+        val hasItDutyField = Regex(
+            """\b(?:inizio|settor[ei]|tratt[ae]|presentaz(?:ione)?|invece|servizio|""" +
+                """normativa|regolamento|ore|calcola|calcolare)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(text) || hasDistinctItalianContent(text)
+        val hasEnDutyField = Regex(
+            """\b(?:report|start|sectors?|legs?|raport|sektors?)\b""",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(text)
+        if (!hasItDutyField &&
+            (
+                hasEnDutyField ||
+                    (
+                        Regex("""\d{1,2}[:.]\d{2}""").containsMatchIn(text) &&
+                            Regex("""\b\d+\b""").containsMatchIn(text) &&
+                            hasEn
+                        )
+                )
+        ) {
+            return "en"
         }
         // No signal in the current text: try previous user turn, then phone locale.
         priorTurnLang(previousUserMessages, locale)?.let { return it }

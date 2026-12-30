@@ -140,8 +140,8 @@ class AletheiaDutyR9AbcProbeTest {
                 Regex("""\b${Regex.escape(abbr)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
             )
         }
-        // R56 PARTI case A: complete data + non-data invented (xyz) → confirmable + warning
-        // (replaces R38-S1 closed-vocab UNREC block on the same turn). Still 0 calc, no echo.
+        // R57 PARTI v2 / R55 form: open-class unrecognized (xyz) → never confirmable;
+        // fixed rewrite / v2 body; never words-ack unlock; never echo.
         AletheiaDutySessions.clearAll()
         val session = AletheiaDutySessions.forConversation("r9-c-xyz")
         val xyz = AletheiaOfflineNativeGuards.replyDetailed(
@@ -150,17 +150,18 @@ class AletheiaDutyR9AbcProbeTest {
             emptyList(),
             session
         )
-        assertTrue(
-            "R56 PARTI: complete+xyz → confirmable:\n${xyz?.text}",
-            xyz?.awaitingConfirm == true
-        )
-        assertTrue(
-            "R56 PARTI fixed warning:\n${xyz?.text}",
-            AletheiaOfflineNativeGuards.replyHasPartiNonCapiteWarning(xyz!!.text)
-        )
+        assertFalse(xyz?.awaitingConfirm == true)
         assertFalse(
-            "R56: xyz must not offer words-ack:\n${xyz.text}",
-            xyz.awaitingWordsAck
+            "R38-S1: xyz must not offer words-ack:\n${xyz?.text}",
+            xyz?.awaitingWordsAck == true
+        )
+        assertTrue(
+            "fixed unrecognized / PARTI v2 rewrite:\n${xyz?.text}",
+            xyz!!.text.contains("unrecognized words", ignoreCase = true) ||
+                xyz.text.contains("do not recognise", ignoreCase = true) ||
+                xyz.text.contains("non riconosco", ignoreCase = true) ||
+                xyz.text.contains("parole non riconosciute", ignoreCase = true) ||
+                AletheiaOfflineNativeGuards.replyHasPartiNonCapiteV2Body(xyz.text)
         )
         assertFalse(
             "must NOT echo open-class leftover «xyz»:\n${xyz.text}",

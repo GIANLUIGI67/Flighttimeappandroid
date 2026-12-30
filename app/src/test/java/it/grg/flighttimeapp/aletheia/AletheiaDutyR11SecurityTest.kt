@@ -262,37 +262,44 @@ class AletheiaDutyR11SecurityTest {
 
     @Test
     fun d89_wordsAck_thenRewrite_keepsUnrecognizedMemory() {
-        // R56 PARTI NON CAPITE (replaces R38-S1 closed-vocab block for case A):
-        // complete data + non-data unknown → confirmable summary + fixed warning;
-        // never words-ack unlock; never echo leftover; calc only after pure confirm.
+        // R57 / R55 form (R38-S1): open-class inventeds never unlock Confirm / words-ack.
+        // Fixed unrecognized or PARTI v2 body; turn stays non-confirmable until a clean plan.
         val session = AletheiaDutySessions.forConversation("r11-d89")
         val first = AletheiaOfflineNativeGuards.replyDetailed(
             "GACA report 05:10 2 sectors zibblefrotz", "en", emptyList(), session
         )
         assertFalse(
-            "R56: open-class leftover must not offer words-ack:\n${first?.text}",
+            "R38-S1: open-class leftover must not offer words-ack:\n${first?.text}",
             first?.awaitingWordsAck == true
         )
+        assertFalse(first?.awaitingConfirm == true)
         assertTrue(
-            "R56 PARTI: complete data + unknown → confirmable:\n${first?.text}",
-            first?.awaitingConfirm == true
-        )
-        assertTrue(
-            "R56 PARTI fixed warning:\n${first?.text}",
-            AletheiaOfflineNativeGuards.replyHasPartiNonCapiteWarning(first!!.text)
+            "fixed unrecognized / PARTI v2 rewrite:\n${first?.text}",
+            first!!.text.contains("unrecognized words", ignoreCase = true) ||
+                first.text.contains("parole non riconosciute", ignoreCase = true) ||
+                first.text.contains("do not recognise", ignoreCase = true) ||
+                first.text.contains("non riconosco", ignoreCase = true) ||
+                AletheiaOfflineNativeGuards.replyHasPartiNonCapiteV2Body(first.text)
         )
         assertFalse(
             "must not echo invented leftover:\n${first.text}",
             first.text.contains("zibblefrotz", ignoreCase = true)
         )
-        assertFalse(
-            "R56-B: no calc before confirm:\n${first.text}",
-            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(first.text)
+        val ack = AletheiaOfflineNativeGuards.acknowledgeWordsDontChangeDuty(
+            "en", first.fingerprint, session
         )
-        val yes = AletheiaOfflineNativeGuards.replyDetailed("yes", "en", emptyList(), session)
+        assertFalse(ack.awaitingConfirm)
+        assertFalse(AletheiaOfflineNativeGuards.isCompleteDutyCalculation(ack.text))
+        val rewrite = AletheiaOfflineNativeGuards.replyDetailed(
+            "GACA report 05:10 2 sectors", "en", emptyList(), session
+        )
         assertTrue(
-            "R56-B: pure confirm after PARTI warning must calculate:\n${yes?.text}",
-            AletheiaOfflineNativeGuards.isCompleteDutyCalculation(yes?.text.orEmpty())
+            "clean rewrite after S1 gate must confirm:\n${rewrite?.text}",
+            rewrite?.awaitingConfirm == true
+        )
+        assertFalse(
+            "must not re-cite wiped invented leftover:\n${rewrite!!.text}",
+            rewrite.text.contains("zibblefrotz", ignoreCase = true)
         )
     }
 

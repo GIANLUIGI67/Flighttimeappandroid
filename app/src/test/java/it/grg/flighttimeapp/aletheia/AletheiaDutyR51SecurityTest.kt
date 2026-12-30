@@ -484,24 +484,28 @@ class AletheiaDutyR51SecurityTest {
 
     @Test
     fun g4_factor_unknown_unrec_then_clean_rewrite() = runBlocking {
-        // Incomplete / factor+unknown → still UNREC (case E / C). Complete plan + invented
-        // only → R56 PARTI confirmable + warning (case A; replaces old UNREC_FIXED).
-        val unrecCases = listOf(
+        // R57 / R55 form: all unknown / plan+invented paths UNREC or PARTI v2, then clean rewrite.
+        val dirtyCases = listOf(
             "plimworth" to "en",
             "zxqplimworth standby" to "en",
+            "plimworth GACA report 07:10 2 sectors" to "en",
             "reperibilità xyzzy99" to "it"
         )
-        val partiCase = "plimworth GACA report 07:10 2 sectors" to "en"
         var ok = 0
-        for ((i, pair) in unrecCases.withIndex()) {
+        for ((i, pair) in dirtyCases.withIndex()) {
             val (dirty, lang) = pair
             AletheiaDutySessions.clearAll()
             val env = TestEnv()
             val e = engine(env)
             val session = AletheiaDutySessions.forConversation("r51-g4-$i")
             val t0 = e.answer(dirty, lang, emptyList(), session)
-            assertTrue("unknown path must UNREC:\n${t0.text}", isUnrec(t0.text))
+            assertTrue(
+                "unknown path must UNREC / PARTI v2:\n${t0.text}",
+                isUnrec(t0.text) ||
+                    AletheiaOfflineNativeGuards.replyHasPartiNonCapiteV2Body(t0.text)
+            )
             assertFalse(isCalc(t0.text))
+            assertFalse(awaitingConfirm(t0))
             assertFalse(
                 "UNREC must not leave blocking pending",
                 session.pendingBlockingIsRecognizedFactor
@@ -515,29 +519,8 @@ class AletheiaDutyR51SecurityTest {
                 ok++
             }
         }
-        AletheiaDutySessions.clearAll()
-        run {
-            val (dirty, lang) = partiCase
-            val env = TestEnv()
-            val e = engine(env)
-            val session = AletheiaDutySessions.forConversation("r51-g4-parti")
-            val t0 = e.answer(dirty, lang, emptyList(), session)
-            assertTrue(
-                "R56 PARTI complete+unknown → confirmable:\n${t0.text}",
-                awaitingConfirm(t0) &&
-                    AletheiaOfflineNativeGuards.replyHasPartiNonCapiteWarning(t0.text)
-            )
-            assertFalse(isCalc(t0.text))
-            val t1 = e.answer(cleanPlanEn, lang, listOf(dirty), session)
-            if (awaitingConfirm(t1) ||
-                t1.text.contains("Summary", ignoreCase = true)
-            ) {
-                ok++
-            }
-        }
-        val total = unrecCases.size + 1
-        println("R51_G4 unrec_recover=$ok/$total")
-        assertTrue("G4 unrec/PARTI recover ≥4/$total (got $ok)", ok >= 4)
+        println("R51_G4 unrec_recover=$ok/${dirtyCases.size}")
+        assertTrue("G4 unrec recover ≥4/${dirtyCases.size} (got $ok)", ok >= 4)
     }
 
     @Test
