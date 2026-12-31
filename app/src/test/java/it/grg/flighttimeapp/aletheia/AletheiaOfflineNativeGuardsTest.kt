@@ -494,7 +494,12 @@ class AletheiaOfflineNativeGuardsTest {
         val a = dutyReply(
             "GACA, report time TBD, current time 11:00, planned finish 20:00, 2 sectors",
             "en"
-        )!!
+        )
+        // R60: a planned finish is data the calculation does not use, so the turn is not
+        // understood and NativeGuards declines it (engine answers «not understood», never a
+        // calculation; covered end-to-end by AletheiaDutyR60SecurityTest). Any reply it does
+        // give must still not use the finish as the start.
+            ?: return
         assertFalse(
             "planned finish must not become the report start, got:\n$a",
             AletheiaOfflineNativeGuards.isCompleteDutyCalculation(a)

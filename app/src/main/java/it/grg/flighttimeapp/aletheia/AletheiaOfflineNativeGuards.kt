@@ -2377,8 +2377,23 @@ object AletheiaOfflineNativeGuards {
             if (a !in out) out += a
             if (b !in out) out += b
         }
+        // R60: every finish / landing / arrival / end clock is a field the calculation does
+        // not use — always uncovered, even when an ask frame covered «end time» above.
+        for ((tokenRaw, range) in dutyQuantities(low)) {
+            val clean = tokenRaw.trim().replace(Regex("""\.+$"""), "")
+            if (dutyClock(clean) == null) continue
+            val before = low.substring(0, range.first)
+            if (!Regex("""\b$DUTY_FINISH_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before)) continue
+            val label = Regex("""\b$DUTY_FINISH_LABEL\b""").findAll(before).lastOrNull()?.value
+            out += (label ?: "finish").lowercase()
+        }
+        // R60: «check out» / «check-out» / «checkout» names the end of the duty: never
+        // covered by the grammatical tokens «check» and «out».
+        CHECK_OUT_CUE.find(low)?.let { out += "check out" }
         return out.distinct()
     }
+
+    private val CHECK_OUT_CUE = Regex("""\bcheck[\s-]*out\b""", RegexOption.IGNORE_CASE)
 
     private val LETTER_TOKEN_FINDER = Regex(
         """[A-Za-zÀ-ÿ]+(?:[''][A-Za-zÀ-ÿ]+)?|\d[\w.:]*""",
@@ -2524,10 +2539,10 @@ object AletheiaOfflineNativeGuards {
                     )
                 }
                 Regex("""\b$DUTY_FINISH_LABEL\b$DUTY_SEPARATOR$""").containsMatchIn(before) -> {
-                    // Finish clock assigned (ignored for start) — cover finish label + value.
-                    pairedLabel = findAdjacentUnusedLabel(
-                        before, after, afterOrigin, FINISH_LABEL_WORD_RX, usedLabelStarts
-                    )
+                    // R60: a finish / landing / arrival clock is NOT used by the calculation.
+                    // Data the calculation ignores is not understood: neither the label nor the
+                    // value is covered, so the turn stays Point D (never confirmable).
+                    continue
                 }
                 else -> {
                     // Other assigned quantity (reg number, identifier digit) — cover value only.
