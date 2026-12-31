@@ -49,6 +49,8 @@ class AletheiaHubActivity : AppCompatActivity() {
         lifecycleScope.launch {
             // Same server status as iOS (aletheiaGetStatus): plan limit, usage, credits.
             if (repo.refreshStatus() != null) showQuota()
+            // Also flush pending turns/votes from the hub (chat need not be open).
+            runCatching { repo.flushOutbox() }
         }
     }
 

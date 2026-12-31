@@ -3,6 +3,7 @@ package it.grg.flighttimeapp.aletheia
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -12,6 +13,11 @@ import org.junit.Test
 
 /** CT-MODEL-IMPORT / CT-MODEL-LOCATE / CT-MODEL-STATUS / CT-MODEL-RESCAN and the third-party removal. */
 class AletheiaLocalModelStoreTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     @Test
     fun recordedArtifact_isTheAletheia15B_fromTheRepoManifest() {

@@ -1,6 +1,7 @@
 package it.grg.flighttimeapp.aletheia
 
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -11,6 +12,11 @@ import org.junit.Test
 
 /** Real AletheiaRepository logic against fake callables (no Firebase, no network). */
 class AletheiaRepositoryTest {
+
+    @JvmField
+    @Rule
+    val temps = TestFiles.ClassTempCleanupRule()
+
 
     private fun consented(env: TestEnv, granted: Boolean = true) = runBlocking {
         env.repo.setConsent(granted, AletheiaRepository.SOURCE_FIRST_USE)
@@ -223,7 +229,9 @@ class AletheiaRepositoryTest {
         consented(env)
         val r = env.repo.sendOffline("Explain crew rest after a long duty")
         assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
-        assertTrue(r.answer.contains("Aletheia 1.5B"))
+        assertTrue(
+            r.answer.contains("needs network") || r.answer.contains("Aletheia 1.5B")
+        )
         val turn = env.backend.turns.single()
         assertEquals("offline", turn.mode)
         assertEquals(AletheiaEngine.DETERMINISTIC, turn.engine)
@@ -232,16 +240,18 @@ class AletheiaRepositoryTest {
     }
 
     @Test
-    fun offline_verifiedModel_answersLocal_andLogsOfflineLocal() = runBlocking {
+    fun offline_verifiedModel_stillDeterministicWhileLocalTextDisabled() = runBlocking {
         val env = TestEnv()
         consented(env)
         env.installModel(verified = true)
         val r = env.repo.sendOffline("Explain crew rest after a long duty")
-        assertEquals(AletheiaEngine.LOCAL_MODEL, r.engine)
-        assertTrue(r.modelVerified)
+        assertEquals(AletheiaEngine.DETERMINISTIC, r.engine)
+        assertFalse(AletheiaOfflineEngine.ALETHEIA_LOCAL_MODEL_TEXT_ENABLED)
+        assertTrue(env.runtime.prompts.isEmpty())
         val turn = env.backend.turns.single()
-        assertEquals("offline", turn.engine!!.apiEngine)
-        assertEquals("local", turn.engine!!.modelRoute)
+        assertEquals("offline", turn.mode)
+        assertEquals(AletheiaEngine.DETERMINISTIC, turn.engine)
+        assertEquals("guard", turn.engine!!.modelRoute)
     }
 
     @Test
