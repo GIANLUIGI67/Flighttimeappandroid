@@ -105,6 +105,47 @@ class AletheiaDutyR60SecurityTest {
         assertTrue(first.text, !(first.text.contains("20:00") && first.text.contains("Reference maximum FDP")))
     }
 
+    /** R60b: residues found by the independent R1 (Gemini, 31/12) on fe1ec90. */
+    @Test
+    fun r1Residues_checkingOutDashesUnderscoreOrphanEndTime_neverConfirmable() = runBlocking {
+        val msgs = listOf(
+            "GACA, report 07:10, 2 sectors, checking out",
+            "FAR 117, start 20:30, 3 sectors, checking-out",
+            "GACA, report 07:10, 2 sectors, check\u2013out",
+            "GACA, report 07:10, 2 sectors, check\u2014out",
+            "GACA, report 07:10, 2 sectors, check_out",
+            "GACA, report 07:10, 2 sectors, checked out",
+            "GACA, report 07:10, 2 sectors, end time",
+            "EASA, report 12:40, 6 sectors, end time: 19:30"
+        )
+        val fails = mutableListOf<String>()
+        for ((i, msg) in msgs.withIndex()) {
+            AletheiaDutySessions.clearAll()
+            val env = TestEnv()
+            val e = engine(env)
+            val session = AletheiaDutySessions.forConversation("r60b-$i")
+            val first = e.answer(msg, "en", emptyList(), session)
+            val yes = e.answer("yes", "en", listOf(msg), session)
+            if (first.awaitingDutyConfirm || isCalc(first.text) || isCalc(yes.text)) {
+                fails += "await=${first.awaitingDutyConfirm} yesCalc=${isCalc(yes.text)} msg=$msg"
+            }
+        }
+        assertTrue(fails.joinToString("\n"), fails.isEmpty())
+    }
+
+    /** R60b: a real ask for the legality end time still calculates (no over-blocking). */
+    @Test
+    fun legalityEndTimeAsk_stillConfirmsAndCalculates() = runBlocking {
+        val msg = "What is my legality end time? GACA, report 07:10, 2 sectors"
+        val env = TestEnv()
+        val e = engine(env)
+        val session = AletheiaDutySessions.forConversation("r60b-ask")
+        val first = e.answer(msg, "en", emptyList(), session)
+        val yes = e.answer("yes", "en", listOf(msg), session)
+        assertTrue(first.text, first.awaitingDutyConfirm || isCalc(first.text))
+        assertTrue(yes.text, isCalc(first.text) || isCalc(yes.text))
+    }
+
     @Test
     fun uncoveredTokens_reportFinishLabelAndCheckOut() {
         val a = AletheiaOfflineNativeGuards.uncoveredDutyTokens("GACA, start 12:40, 6 sectors, check out")

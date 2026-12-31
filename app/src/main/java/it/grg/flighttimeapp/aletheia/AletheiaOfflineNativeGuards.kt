@@ -2303,6 +2303,11 @@ object AletheiaOfflineNativeGuards {
                 ),
                 covered
             )
+        }
+        // R60b: «legality end time» / «end time» is covered only inside an explicit ask frame
+        // («what is my legality end time?»). DUTY_INTENT matches every complete plan, so an
+        // orphan «end time» after a plan stays uncovered (never confirmable).
+        if (DUTY_TURN_ASK_FRAME_CUE.containsMatchIn(low)) {
             coverAllMatches(
                 low,
                 Regex(
@@ -2393,7 +2398,11 @@ object AletheiaOfflineNativeGuards {
         return out.distinct()
     }
 
-    private val CHECK_OUT_CUE = Regex("""\bcheck[\s-]*out\b""", RegexOption.IGNORE_CASE)
+    // R60b: also «checking out», «checked out», Unicode dashes from phone keyboards and «check_out».
+    private val CHECK_OUT_CUE = Regex(
+        """\bcheck(?:ing|ed)?[\s\-\u2010-\u2015_]*out\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     private val LETTER_TOKEN_FINDER = Regex(
         """[A-Za-zÀ-ÿ]+(?:[''][A-Za-zÀ-ÿ]+)?|\d[\w.:]*""",
